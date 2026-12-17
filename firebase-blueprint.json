@@ -1,0 +1,240 @@
+{
+  "entities": {
+    "ChapbookProject": {
+      "title": "ChapbookProject",
+      "description": "Poetry chapbook project with global print layout, imposition settings, and sharing configuration.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "subtitle": {
+          "type": "string",
+          "maxLength": 180
+        },
+        "author": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "shareCode": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 16,
+          "pattern": "^[A-Z0-9]+$"
+        },
+        "isShared": {
+          "type": "boolean"
+        },
+        "settings": {
+          "type": "object",
+          "description": "Global print format, sheet count, margins, creep, bleed, headers/footers, and default typography."
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "subtitle",
+        "author",
+        "ownerId",
+        "ownerName",
+        "shareCode",
+        "isShared",
+        "settings",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChapbookPage": {
+      "title": "ChapbookPage",
+      "description": "Single page in a poetry chapbook with WYSIWYG text content and per-page style overrides.",
+      "type": "object",
+      "properties": {
+        "pageNumber": {
+          "type": "integer"
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["cover", "title", "poem", "epigraph", "colophon", "blank"]
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "epigraph": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "body": {
+          "type": "string",
+          "maxLength": 12000
+        },
+        "footerNote": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "style": {
+          "type": "object",
+          "description": "Per-page typography and decoration overrides."
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "pageNumber",
+        "kind",
+        "title",
+        "epigraph",
+        "body",
+        "footerNote",
+        "style",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "ProjectMember": {
+      "title": "ProjectMember",
+      "description": "Active collaborator membership and presence state for a chapbook project (no PII).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "role": {
+          "type": "string",
+          "enum": ["owner", "editor"]
+        },
+        "inviteCode": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 16,
+          "pattern": "^[A-Z0-9]+$"
+        },
+        "activePageNumber": {
+          "type": "integer"
+        },
+        "color": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 16,
+          "pattern": "^#[0-9a-fA-F]{3,8}$"
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "role",
+        "inviteCode",
+        "activePageNumber",
+        "color",
+        "joinedAt",
+        "updatedAt"
+      ]
+    },
+    "UserProjectRef": {
+      "title": "UserProjectRef",
+      "description": "Private index of shared projects joined by a user.",
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["owner", "editor"]
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["projectId", "title", "role", "joinedAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/ChapbookProject" },
+      "description": "Poetry chapbook projects owned by a user and optionally shared with collaborators."
+    },
+    "/projects/{projectId}/pages/{pageId}": {
+      "schema": { "$ref": "#/entities/ChapbookPage" },
+      "description": "Individual pages within a chapbook project for granular real-time collaborative editing."
+    },
+    "/projects/{projectId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/ProjectMember" },
+      "description": "Collaborator memberships and live active-page presence for a project."
+    },
+    "/users/{userId}/memberships/{projectId}": {
+      "schema": { "$ref": "#/entities/UserProjectRef" },
+      "description": "User's private list of shared chapbook project references."
+    }
+  }
+}

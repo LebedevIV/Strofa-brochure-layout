@@ -1,0 +1,326 @@
+import type {
+  BookletSettings,
+  BookletSpread,
+  ChapbookPage,
+  ImpositionSheet,
+  PageStyleOverrides,
+} from '../types/chapbook';
+import { CHAPBOOK_FONTS } from '../types/chapbook';
+
+export const MIN_SHEETS = 1;
+export const MAX_SHEETS = 25;
+
+export function clampNumber(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) return min;
+  return Math.min(max, Math.max(min, value));
+}
+
+export function calculateTotalPages(sheetCount: number): number {
+  const safeSheets = Math.round(clampNumber(sheetCount, MIN_SHEETS, MAX_SHEETS));
+  return safeSheets * 4;
+}
+
+export function calculateSheetCountFromPages(desiredPages: number): number {
+  const safePages = clampNumber(Math.ceil(desiredPages), MIN_SHEETS * 4, MAX_SHEETS * 4);
+  return Math.ceil(safePages / 4);
+}
+
+export interface PrintGeometryMm {
+  sheetWidthMm: number;
+  sheetHeightMm: number;
+  pageWidthMm: number;
+  pageHeightMm: number;
+  bleedMm: number;
+  cropMarginMm: number;
+  totalCreepMm: number;
+  pdfSheetWidthMm: number;
+  pdfSheetHeightMm: number;
+}
+
+export function computePrintGeometry(
+  settings: BookletSettings,
+  options?: { includeBleed?: boolean; includeCropMarks?: boolean }
+): PrintGeometryMm {
+  const sheetWidthMm = clampNumber(settings.sheetWidthMm, 80, 600);
+  const sheetHeightMm = clampNumber(settings.sheetHeightMm, 80, 600);
+  const pageWidthMm = sheetWidthMm / 2;
+  const pageHeightMm = sheetHeightMm;
+  const bleedMm = options?.includeBleed === false ? 0 : clampNumber(settings.bleedMm, 0, 15);
+  const cropMarginMm = options?.includeCropMarks ? 8 : 0;
+  const safeSheets = Math.round(clampNumber(settings.sheetCount, MIN_SHEETS, MAX_SHEETS));
+  const totalCreepMm = Number(((safeSheets - 1) * clampNumber(settings.creepPerSheetMm, 0, 5)).toFixed(2));
+
+  return {
+    sheetWidthMm,
+    sheetHeightMm,
+    pageWidthMm,
+    pageHeightMm,
+    bleedMm,
+    cropMarginMm,
+    totalCreepMm,
+    pdfSheetWidthMm: sheetWidthMm + (bleedMm + cropMarginMm) * 2,
+    pdfSheetHeightMm: sheetHeightMm + (bleedMm + cropMarginMm) * 2,
+  };
+}
+
+/**
+ * Computes saddle-stitch (в накидку / скобой по сгибу) imposition for N folded sheets.
+ * Sheet 1 is outermost (Front: [totalPages | 1], Back: [2 | totalPages - 1]).
+ * Last sheet is innermost centerfold (Back: [totalPages/2 | totalPages/2 + 1]).
+ */
+export function calculateSaddleStitchImposition(
+  sheetCount: number,
+  creepPerSheetMm = 0
+): ImpositionSheet[] {
+  const safeSheets = Math.round(clampNumber(sheetCount, MIN_SHEETS, MAX_SHEETS));
+  const totalPages = safeSheets * 4;
+  const safeCreep = clampNumber(creepPerSheetMm, 0, 5);
+  const sheets: ImpositionSheet[] = [];
+
+  for (let k = 0; k < safeSheets; k += 1) {
+    const frontLeft = totalPages - 2 * k;
+    const frontRight = 2 * k + 1;
+    const backLeft = 2 * k + 2;
+    const backRight = totalPages - 2 * k - 1;
+
+    sheets.push({
+      sheetIndex: k + 1,
+      front: {
+        leftPage: frontLeft,
+        rightPage: frontRight,
+      },
+      back: {
+        leftPage: backLeft,
+        rightPage: backRight,
+      },
+      creepOffsetMm: Number((k * safeCreep).toFixed(2)),
+      isCenterfold: k === safeSheets - 1,
+    });
+  }
+
+  return sheets;
+}
+
+/**
+ * Computes reader spreads for WYSIWYG editing and 3D booklet flipping:
+ * Spread 0: Front Cover (null | 1)
+ * Spreads 1..(totalPages/2 - 1): Interior spreads (2|3, 4|5, ...)
+ * Final spread: Back Cover (totalPages | null)
+ */
+export function getBookletSpreads(totalPages: number): BookletSpread[] {
+  const safePages = Math.max(4, Math.ceil(totalPages / 4) * 4);
+  const spreads: BookletSpread[] = [];
+
+  spreads.push({
+    spreadIndex: 0,
+    leftPage: null,
+    rightPage: 1,
+    label: 'Обложка (стр. 1)',
+  });
+
+  let idx = 1;
+  for (let left = 2; left < safePages; left += 2) {
+    spreads.push({
+      spreadIndex: idx,
+      leftPage: left,
+      rightPage: left + 1,
+      label: `Разворот ${left}–${left + 1}`,
+    });
+    idx += 1;
+  }
+
+  spreads.push({
+    spreadIndex: idx,
+    leftPage: safePages,
+    rightPage: null,
+    label: `Задняя обложка (стр. ${safePages})`,
+  });
+
+  return spreads;
+}
+
+/**
+ * Finds which physical sheet and side a given 1-indexed page sits on,
+ * returning its creep offset and whether it is a left (verso/even) or right (recto/odd) page.
+ */
+export function getPageSheetPosition(
+  pageNumber: number,
+  sheetCount: number,
+  creepPerSheetMm: number
+): {
+  sheetIndex: number;
+  side: 'front' | 'back';
+  half: 'left' | 'right';
+  creepOffsetMm: number;
+} | null {
+  const sheets = calculateSaddleStitchImposition(sheetCount, creepPerSheetMm);
+  for (const sheet of sheets) {
+    if (sheet.front.leftPage === pageNumber) {
+      return { sheetIndex: sheet.sheetIndex, side: 'front', half: 'left', creepOffsetMm: sheet.creepOffsetMm };
+    }
+    if (sheet.front.rightPage === pageNumber) {
+      return { sheetIndex: sheet.sheetIndex, side: 'front', half: 'right', creepOffsetMm: sheet.creepOffsetMm };
+    }
+    if (sheet.back.leftPage === pageNumber) {
+      return { sheetIndex: sheet.sheetIndex, side: 'back', half: 'left', creepOffsetMm: sheet.creepOffsetMm };
+    }
+    if (sheet.back.rightPage === pageNumber) {
+      return { sheetIndex: sheet.sheetIndex, side: 'back', half: 'right', creepOffsetMm: sheet.creepOffsetMm };
+    }
+  }
+  return null;
+}
+
+export function createBlankPage(pageNumber: number): ChapbookPage {
+  return {
+    pageNumber,
+    kind: 'poem',
+    title: '',
+    epigraph: '',
+    body: '',
+    footerNote: '',
+    style: {},
+  };
+}
+
+/**
+ * Resizes the page array cleanly when the user changes folded sheet count.
+ * Keeps existing pages up to the new total and moves the back cover to the final page if shrinking/expanding.
+ */
+export function resizePagesForSheetCount(
+  existingPages: ChapbookPage[],
+  newSheetCount: number
+): ChapbookPage[] {
+  const targetCount = calculateTotalPages(newSheetCount);
+  const byNumber = new Map<number, ChapbookPage>();
+  for (const p of existingPages) {
+    byNumber.set(p.pageNumber, p);
+  }
+
+  const oldLastPage = existingPages.length > 0 ? existingPages[existingPages.length - 1] : null;
+  const oldColophon = existingPages.length > 1 ? existingPages[existingPages.length - 2] : null;
+
+  const result: ChapbookPage[] = [];
+  for (let num = 1; num <= targetCount; num += 1) {
+    const found = byNumber.get(num);
+    if (found) {
+      result.push({ ...found, pageNumber: num });
+    } else {
+      result.push(createBlankPage(num));
+    }
+  }
+
+  // Relocate back cover and colophon to the new final pages when resizing in either direction
+  if (targetCount !== existingPages.length && oldLastPage) {
+    const lastIsCoverOrColophon =
+      oldLastPage.kind === 'cover' || oldLastPage.kind === 'colophon';
+    if (lastIsCoverOrColophon && oldLastPage.pageNumber !== targetCount) {
+      result[targetCount - 1] = { ...oldLastPage, pageNumber: targetCount };
+      if (oldLastPage.pageNumber <= targetCount) {
+        result[oldLastPage.pageNumber - 1] = createBlankPage(oldLastPage.pageNumber);
+      }
+    }
+    if (
+      oldColophon &&
+      oldColophon.kind === 'colophon' &&
+      oldColophon.pageNumber !== targetCount - 1 &&
+      targetCount >= 4
+    ) {
+      result[targetCount - 2] = { ...oldColophon, pageNumber: targetCount - 1 };
+      if (oldColophon.pageNumber <= targetCount) {
+        result[oldColophon.pageNumber - 1] = createBlankPage(oldColophon.pageNumber);
+      }
+    }
+  }
+
+  return result;
+}
+
+export interface ResolvedPageStyle {
+  fontFamily: string;
+  cssFontFamily: string;
+  fontSizePt: number;
+  titleFontSizePt: number;
+  lineHeight: number;
+  align: 'left' | 'center' | 'right';
+  verticalAlign: 'top' | 'center' | 'bottom';
+  textColor: string;
+  accentColor: string;
+  backgroundColor: string;
+  ornament: 'none' | 'asterism' | 'fleuron' | 'rule' | 'diamond' | 'frame';
+  showPageNumber: boolean;
+  showHeader: boolean;
+  headerText: string;
+  letterSpacingEm: number;
+  dropCap: boolean;
+}
+
+export function resolveFontCssFamily(fontName: string): string {
+  const found = CHAPBOOK_FONTS.find((f) => f.id === fontName || f.name === fontName);
+  return found ? found.cssFamily : "'Cormorant Garamond', Georgia, serif";
+}
+
+export function resolvePageStyle(
+  page: ChapbookPage,
+  settings: BookletSettings
+): ResolvedPageStyle {
+  const st: PageStyleOverrides = page.style || {};
+  const fontFamily = st.fontFamily || settings.defaultFont;
+  const isSpecial = page.kind === 'cover' || page.kind === 'title' || page.kind === 'blank';
+
+  return {
+    fontFamily,
+    cssFontFamily: resolveFontCssFamily(fontFamily),
+    fontSizePt: st.fontSizePt ?? settings.defaultFontSizePt,
+    titleFontSizePt: st.titleFontSizePt ?? Math.round((st.fontSizePt ?? settings.defaultFontSizePt) * 1.45),
+    lineHeight: st.lineHeight ?? settings.defaultLineHeight,
+    align: st.align ?? (page.kind === 'cover' || page.kind === 'title' || page.kind === 'epigraph' ? 'center' : 'left'),
+    verticalAlign: st.verticalAlign ?? (page.kind === 'cover' || page.kind === 'title' || page.kind === 'epigraph' ? 'center' : 'top'),
+    textColor: st.textColor || settings.defaultTextColor,
+    accentColor: st.accentColor || '#B4532A',
+    backgroundColor: st.backgroundColor || settings.paperTint,
+    ornament: st.ornament ?? (page.kind === 'cover' ? 'frame' : page.kind === 'poem' ? 'asterism' : 'none'),
+    showPageNumber: st.showPageNumber ?? (settings.showPageNumbers && !isSpecial),
+    showHeader: st.showHeader ?? (!isSpecial && settings.headerText.trim().length > 0),
+    headerText: st.customHeader !== undefined ? st.customHeader : settings.headerText,
+    letterSpacingEm: st.letterSpacingEm ?? 0,
+    dropCap: st.dropCap ?? false,
+  };
+}
+
+/**
+ * Strips undefined keys from style overrides so Firestore rules & setDoc stay strictly compliant.
+ */
+export function sanitizePageStyle(style: PageStyleOverrides): PageStyleOverrides {
+  const clean: PageStyleOverrides = {};
+  if (style.fontFamily !== undefined) clean.fontFamily = style.fontFamily.slice(0, 64);
+  if (style.fontSizePt !== undefined) clean.fontSizePt = clampNumber(style.fontSizePt, 6, 36);
+  if (style.titleFontSizePt !== undefined) clean.titleFontSizePt = clampNumber(style.titleFontSizePt, 8, 48);
+  if (style.lineHeight !== undefined) clean.lineHeight = clampNumber(style.lineHeight, 1.0, 3.0);
+  if (style.align !== undefined) clean.align = style.align;
+  if (style.verticalAlign !== undefined) clean.verticalAlign = style.verticalAlign;
+  if (style.textColor !== undefined) clean.textColor = style.textColor.slice(0, 16);
+  if (style.accentColor !== undefined) clean.accentColor = style.accentColor.slice(0, 16);
+  if (style.backgroundColor !== undefined) clean.backgroundColor = style.backgroundColor.slice(0, 16);
+  if (style.ornament !== undefined) clean.ornament = style.ornament;
+  if (style.showPageNumber !== undefined) clean.showPageNumber = Boolean(style.showPageNumber);
+  if (style.showHeader !== undefined) clean.showHeader = Boolean(style.showHeader);
+  if (style.customHeader !== undefined) clean.customHeader = style.customHeader.slice(0, 120);
+  if (style.letterSpacingEm !== undefined) clean.letterSpacingEm = clampNumber(style.letterSpacingEm, -0.05, 0.4);
+  if (style.dropCap !== undefined) clean.dropCap = Boolean(style.dropCap);
+  return clean;
+}
+
+export function generateShareCode(length = 8): string {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let out = '';
+  for (let i = 0; i < length; i += 1) {
+    out += alphabet[Math.floor(Math.random() * alphabet.length)];
+  }
+  return out;
+}
+
+export function generateProjectId(): string {
+  const rand = Math.random().toString(36).slice(2, 10);
+  return `chapbook_${Date.now().toString(36)}_${rand}`;
+}

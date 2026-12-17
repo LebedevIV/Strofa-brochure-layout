@@ -1,0 +1,362 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Default-deny global safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Global Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidShareCode(code) {
+      return code is string && code.size() >= 6 && code.size() <= 16 && code.matches('^[A-Z0-9]+$');
+    }
+
+    function projectPath(projectId) {
+      return /databases/$(database)/documents/projects/$(projectId);
+    }
+
+    function memberPath(projectId, uid) {
+      return /databases/$(database)/documents/projects/$(projectId)/members/$(uid);
+    }
+
+    function isProjectOwnerById(projectId) {
+      return exists(projectPath(projectId)) &&
+        get(projectPath(projectId)).data.ownerId == request.auth.uid;
+    }
+
+    function isProjectMemberById(projectId) {
+      return exists(memberPath(projectId, request.auth.uid));
+    }
+
+    function canAccessProjectById(projectId) {
+      return isProjectOwnerById(projectId) || isProjectMemberById(projectId);
+    }
+
+    // --- Validation Blueprints (Anti-Update-Gap) ---
+    function isValidSettings(s) {
+      return s is map
+        && s.keys().hasAll([
+          'formatId', 'sheetWidthMm', 'sheetHeightMm', 'sheetCount',
+          'marginTopMm', 'marginBottomMm', 'marginInnerMm', 'marginOuterMm',
+          'creepPerSheetMm', 'bleedMm', 'showCropMarks', 'showFoldLine',
+          'showPageNumbers', 'headerText', 'footerText', 'paperTint',
+          'defaultFont', 'defaultFontSizePt', 'defaultLineHeight', 'defaultTextColor'
+        ])
+        && s.keys().hasOnly([
+          'formatId', 'sheetWidthMm', 'sheetHeightMm', 'sheetCount',
+          'marginTopMm', 'marginBottomMm', 'marginInnerMm', 'marginOuterMm',
+          'creepPerSheetMm', 'bleedMm', 'showCropMarks', 'showFoldLine',
+          'showPageNumbers', 'headerText', 'footerText', 'paperTint',
+          'defaultFont', 'defaultFontSizePt', 'defaultLineHeight', 'defaultTextColor'
+        ])
+        && s.formatId is string && s.formatId.size() >= 1 && s.formatId.size() <= 32
+        && s.sheetWidthMm is number && s.sheetWidthMm >= 80 && s.sheetWidthMm <= 600
+        && s.sheetHeightMm is number && s.sheetHeightMm >= 80 && s.sheetHeightMm <= 600
+        && s.sheetCount is int && s.sheetCount >= 1 && s.sheetCount <= 25
+        && s.marginTopMm is number && s.marginTopMm >= 0 && s.marginTopMm <= 60
+        && s.marginBottomMm is number && s.marginBottomMm >= 0 && s.marginBottomMm <= 60
+        && s.marginInnerMm is number && s.marginInnerMm >= 0 && s.marginInnerMm <= 60
+        && s.marginOuterMm is number && s.marginOuterMm >= 0 && s.marginOuterMm <= 60
+        && s.creepPerSheetMm is number && s.creepPerSheetMm >= 0 && s.creepPerSheetMm <= 5
+        && s.bleedMm is number && s.bleedMm >= 0 && s.bleedMm <= 15
+        && s.showCropMarks is bool
+        && s.showFoldLine is bool
+        && s.showPageNumbers is bool
+        && s.headerText is string && s.headerText.size() <= 120
+        && s.footerText is string && s.footerText.size() <= 120
+        && s.paperTint is string && s.paperTint.size() >= 4 && s.paperTint.size() <= 16
+        && s.defaultFont is string && s.defaultFont.size() >= 1 && s.defaultFont.size() <= 64
+        && s.defaultFontSizePt is number && s.defaultFontSizePt >= 6 && s.defaultFontSizePt <= 36
+        && s.defaultLineHeight is number && s.defaultLineHeight >= 1.0 && s.defaultLineHeight <= 3.0
+        && s.defaultTextColor is string && s.defaultTextColor.size() >= 4 && s.defaultTextColor.size() <= 16;
+    }
+
+    function isValidProject(data) {
+      return data.keys().hasAll([
+          'id', 'title', 'subtitle', 'author', 'ownerId', 'ownerName',
+          'shareCode', 'isShared', 'settings', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'title', 'subtitle', 'author', 'ownerId', 'ownerName',
+          'shareCode', 'isShared', 'settings', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.subtitle is string && data.subtitle.size() <= 180
+        && data.author is string && data.author.size() <= 100
+        && isValidId(data.ownerId)
+        && data.ownerName is string && data.ownerName.size() <= 80
+        && isValidShareCode(data.shareCode)
+        && data.isShared is bool
+        && isValidSettings(data.settings)
+        && isValidId(data.updatedBy)
+        && data.updatedBy == request.auth.uid
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPageStyle(st) {
+      return st is map
+        && st.keys().hasOnly([
+          'fontFamily', 'fontSizePt', 'titleFontSizePt', 'lineHeight',
+          'align', 'verticalAlign', 'textColor', 'accentColor', 'backgroundColor',
+          'ornament', 'showPageNumber', 'showHeader', 'customHeader',
+          'letterSpacingEm', 'dropCap'
+        ])
+        && (!('fontFamily' in st) || (st.fontFamily is string && st.fontFamily.size() <= 64))
+        && (!('fontSizePt' in st) || (st.fontSizePt is number && st.fontSizePt >= 6 && st.fontSizePt <= 36))
+        && (!('titleFontSizePt' in st) || (st.titleFontSizePt is number && st.titleFontSizePt >= 8 && st.titleFontSizePt <= 48))
+        && (!('lineHeight' in st) || (st.lineHeight is number && st.lineHeight >= 1.0 && st.lineHeight <= 3.0))
+        && (!('align' in st) || (st.align in ['left', 'center', 'right']))
+        && (!('verticalAlign' in st) || (st.verticalAlign in ['top', 'center', 'bottom']))
+        && (!('textColor' in st) || (st.textColor is string && st.textColor.size() <= 16))
+        && (!('accentColor' in st) || (st.accentColor is string && st.accentColor.size() <= 16))
+        && (!('backgroundColor' in st) || (st.backgroundColor is string && st.backgroundColor.size() <= 16))
+        && (!('ornament' in st) || (st.ornament in ['none', 'asterism', 'fleuron', 'rule', 'diamond', 'frame']))
+        && (!('showPageNumber' in st) || (st.showPageNumber is bool))
+        && (!('showHeader' in st) || (st.showHeader is bool))
+        && (!('customHeader' in st) || (st.customHeader is string && st.customHeader.size() <= 120))
+        && (!('letterSpacingEm' in st) || (st.letterSpacingEm is number && st.letterSpacingEm >= -0.05 && st.letterSpacingEm <= 0.4))
+        && (!('dropCap' in st) || (st.dropCap is bool));
+    }
+
+    function isValidPage(data) {
+      return data.keys().hasAll([
+          'pageNumber', 'kind', 'title', 'epigraph', 'body', 'footerNote', 'style', 'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'pageNumber', 'kind', 'title', 'epigraph', 'body', 'footerNote', 'style', 'updatedBy', 'updatedAt'
+        ])
+        && data.pageNumber is int && data.pageNumber >= 1 && data.pageNumber <= 100
+        && data.kind in ['cover', 'title', 'poem', 'epigraph', 'colophon', 'blank']
+        && data.title is string && data.title.size() <= 200
+        && data.epigraph is string && data.epigraph.size() <= 500
+        && data.body is string && data.body.size() <= 12000
+        && data.footerNote is string && data.footerNote.size() <= 200
+        && isValidPageStyle(data.style)
+        && isValidId(data.updatedBy)
+        && data.updatedBy == request.auth.uid
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMember(data, memberUid) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'role', 'inviteCode', 'activePageNumber', 'color', 'joinedAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'role', 'inviteCode', 'activePageNumber', 'color', 'joinedAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == memberUid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.role in ['owner', 'editor']
+        && isValidShareCode(data.inviteCode)
+        && data.activePageNumber is int && data.activePageNumber >= 1 && data.activePageNumber <= 100
+        && data.color is string && data.color.size() >= 4 && data.color.size() <= 16 && data.color.matches('^#[0-9a-fA-F]{3,8}$')
+        && data.joinedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMembership(data, projectId) {
+      return data.keys().hasAll(['projectId', 'title', 'role', 'joinedAt', 'updatedAt'])
+        && data.keys().hasOnly(['projectId', 'title', 'role', 'joinedAt', 'updatedAt'])
+        && isValidId(data.projectId)
+        && data.projectId == projectId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.role in ['owner', 'editor']
+        && data.joinedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection: /projects/{projectId} ---
+    match /projects/{projectId} {
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+
+      allow get: if isSignedIn()
+        && isValidId(projectId)
+        && (existing().ownerId == request.auth.uid || isProjectMemberById(projectId));
+
+      allow create: if isVerified()
+        && isValidId(projectId)
+        && isValidProject(incoming())
+        && incoming().id == projectId
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isValidId(projectId)
+        && isValidProject(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Tier 1: Owner can edit metadata, settings, and sharing config
+          (
+            existing().ownerId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'subtitle', 'author', 'ownerName', 'shareCode', 'isShared', 'settings', 'updatedBy', 'updatedAt'
+            ])
+          )
+          ||
+          // Tier 2: Collaborator editor can edit metadata and layout settings, never sharing controls
+          (
+            isProjectMemberById(projectId)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'subtitle', 'author', 'settings', 'updatedBy', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isVerified()
+        && isValidId(projectId)
+        && existing().ownerId == request.auth.uid;
+
+      // --- Subcollection: /projects/{projectId}/pages/{pageId} ---
+      match /pages/{pageId} {
+        allow list: if isSignedIn()
+          && isValidId(projectId)
+          && canAccessProjectById(projectId);
+
+        allow get: if isSignedIn()
+          && isValidId(projectId)
+          && isValidId(pageId)
+          && canAccessProjectById(projectId);
+
+        allow create: if isVerified()
+          && isValidId(projectId)
+          && isValidId(pageId)
+          && isValidPage(incoming())
+          && incoming().updatedAt == request.time
+          && exists(projectPath(projectId))
+          && canAccessProjectById(projectId);
+
+        allow update: if isVerified()
+          && isValidId(projectId)
+          && isValidId(pageId)
+          && isValidPage(incoming())
+          && incoming().pageNumber == existing().pageNumber
+          && incoming().updatedAt == request.time
+          && canAccessProjectById(projectId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'kind', 'title', 'epigraph', 'body', 'footerNote', 'style', 'updatedBy', 'updatedAt'
+          ]);
+
+        allow delete: if isVerified()
+          && isValidId(projectId)
+          && isValidId(pageId)
+          && canAccessProjectById(projectId);
+      }
+
+      // --- Subcollection: /projects/{projectId}/members/{memberUid} ---
+      match /members/{memberUid} {
+        allow list: if isSignedIn()
+          && isValidId(projectId)
+          && canAccessProjectById(projectId);
+
+        allow get: if isSignedIn()
+          && isValidId(projectId)
+          && isValidId(memberUid)
+          && (request.auth.uid == memberUid || canAccessProjectById(projectId));
+
+        allow create: if isVerified()
+          && isValidId(projectId)
+          && isValidId(memberUid)
+          && request.auth.uid == memberUid
+          && isValidMember(incoming(), memberUid)
+          && incoming().joinedAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(projectPath(projectId))
+          && (
+            (
+              get(projectPath(projectId)).data.ownerId == request.auth.uid
+              && incoming().role == 'owner'
+              && incoming().inviteCode == get(projectPath(projectId)).data.shareCode
+            )
+            ||
+            (
+              get(projectPath(projectId)).data.isShared == true
+              && incoming().role == 'editor'
+              && incoming().inviteCode == get(projectPath(projectId)).data.shareCode
+            )
+          );
+
+        allow update: if isVerified()
+          && isValidId(projectId)
+          && isValidId(memberUid)
+          && request.auth.uid == memberUid
+          && isValidMember(incoming(), memberUid)
+          && incoming().uid == existing().uid
+          && incoming().role == existing().role
+          && incoming().inviteCode == existing().inviteCode
+          && incoming().joinedAt == existing().joinedAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'activePageNumber', 'color', 'updatedAt'
+          ]);
+
+        allow delete: if isVerified()
+          && isValidId(projectId)
+          && isValidId(memberUid)
+          && (request.auth.uid == memberUid || isProjectOwnerById(projectId));
+      }
+    }
+
+    // --- Collection: /users/{userId}/memberships/{projectId} ---
+    match /users/{userId}/memberships/{projectId} {
+      allow list: if isSignedIn() && request.auth.uid == userId;
+
+      allow get: if isSignedIn()
+        && isValidId(userId)
+        && isValidId(projectId)
+        && request.auth.uid == userId;
+
+      allow create: if isVerified()
+        && isValidId(userId)
+        && isValidId(projectId)
+        && request.auth.uid == userId
+        && isValidMembership(incoming(), projectId)
+        && incoming().joinedAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isValidId(projectId)
+        && request.auth.uid == userId
+        && isValidMembership(incoming(), projectId)
+        && incoming().projectId == existing().projectId
+        && incoming().joinedAt == existing().joinedAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'role', 'updatedAt'
+        ]);
+
+      allow delete: if isVerified()
+        && isValidId(userId)
+        && isValidId(projectId)
+        && request.auth.uid == userId;
+    }
+  }
+}
