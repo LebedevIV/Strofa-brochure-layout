@@ -3,9 +3,11 @@ import type {
   BookletSpread,
   ChapbookPage,
   ImpositionSheet,
+  PageIllustration,
   PageStyleOverrides,
+  PaperFormatId,
 } from '../types/chapbook';
-import { CHAPBOOK_FONTS } from '../types/chapbook';
+import { CHAPBOOK_FONTS, PAPER_FORMATS } from '../types/chapbook';
 
 export const MIN_SHEETS = 1;
 export const MAX_SHEETS = 25;
@@ -41,8 +43,8 @@ export function computePrintGeometry(
   settings: BookletSettings,
   options?: { includeBleed?: boolean; includeCropMarks?: boolean }
 ): PrintGeometryMm {
-  const sheetWidthMm = clampNumber(settings.sheetWidthMm, 80, 600);
-  const sheetHeightMm = clampNumber(settings.sheetHeightMm, 80, 600);
+  const sheetWidthMm = clampNumber(settings.sheetWidthMm, 60, 600);
+  const sheetHeightMm = clampNumber(settings.sheetHeightMm, 60, 600);
   const pageWidthMm = sheetWidthMm / 2;
   const pageHeightMm = sheetHeightMm;
   const bleedMm = options?.includeBleed === false ? 0 : clampNumber(settings.bleedMm, 0, 15);
@@ -288,14 +290,34 @@ export function resolvePageStyle(
   };
 }
 
+export function getRecommendedSettingsForFormat(
+  formatId: PaperFormatId
+): Partial<BookletSettings> {
+  const preset = PAPER_FORMATS.find((f) => f.id === formatId);
+  if (!preset || formatId === 'custom') {
+    return { formatId };
+  }
+  return {
+    formatId,
+    sheetWidthMm: preset.sheetWidthMm,
+    sheetHeightMm: preset.sheetHeightMm,
+    marginTopMm: preset.recommendedMarginsMm.top,
+    marginBottomMm: preset.recommendedMarginsMm.bottom,
+    marginInnerMm: preset.recommendedMarginsMm.inner,
+    marginOuterMm: preset.recommendedMarginsMm.outer,
+    defaultFontSizePt: preset.recommendedFontSizePt,
+    bleedMm: preset.recommendedBleedMm,
+  };
+}
+
 /**
  * Strips undefined keys from style overrides so Firestore rules & setDoc stay strictly compliant.
  */
 export function sanitizePageStyle(style: PageStyleOverrides): PageStyleOverrides {
   const clean: PageStyleOverrides = {};
   if (style.fontFamily !== undefined) clean.fontFamily = style.fontFamily.slice(0, 64);
-  if (style.fontSizePt !== undefined) clean.fontSizePt = clampNumber(style.fontSizePt, 6, 36);
-  if (style.titleFontSizePt !== undefined) clean.titleFontSizePt = clampNumber(style.titleFontSizePt, 8, 48);
+  if (style.fontSizePt !== undefined) clean.fontSizePt = clampNumber(style.fontSizePt, 5, 36);
+  if (style.titleFontSizePt !== undefined) clean.titleFontSizePt = clampNumber(style.titleFontSizePt, 6.5, 48);
   if (style.lineHeight !== undefined) clean.lineHeight = clampNumber(style.lineHeight, 1.0, 3.0);
   if (style.align !== undefined) clean.align = style.align;
   if (style.verticalAlign !== undefined) clean.verticalAlign = style.verticalAlign;
@@ -308,6 +330,37 @@ export function sanitizePageStyle(style: PageStyleOverrides): PageStyleOverrides
   if (style.customHeader !== undefined) clean.customHeader = style.customHeader.slice(0, 120);
   if (style.letterSpacingEm !== undefined) clean.letterSpacingEm = clampNumber(style.letterSpacingEm, -0.05, 0.4);
   if (style.dropCap !== undefined) clean.dropCap = Boolean(style.dropCap);
+  return clean;
+}
+
+export function sanitizePageIllustration(
+  illustration: PageIllustration | null | undefined,
+  maxDataUrlLen = 220000
+): PageIllustration | null {
+  if (!illustration || !illustration.dataUrl || typeof illustration.dataUrl !== 'string') {
+    return null;
+  }
+  if (illustration.dataUrl.length > maxDataUrlLen) {
+    return null;
+  }
+  const placement =
+    illustration.placement === 'top' ||
+    illustration.placement === 'bottom' ||
+    illustration.placement === 'background' ||
+    illustration.placement === 'full-bleed'
+      ? illustration.placement
+      : 'top';
+  const clean: PageIllustration = {
+    dataUrl: illustration.dataUrl,
+    naturalWidth: Math.round(clampNumber(illustration.naturalWidth, 16, 12000)),
+    naturalHeight: Math.round(clampNumber(illustration.naturalHeight, 16, 12000)),
+    placement,
+    scalePercent: Math.round(clampNumber(illustration.scalePercent, 20, 100)),
+    opacity: Number(clampNumber(illustration.opacity, 0.08, 1).toFixed(2)),
+  };
+  if (illustration.caption && illustration.caption.trim()) {
+    clean.caption = illustration.caption.trim().slice(0, 160);
+  }
   return clean;
 }
 

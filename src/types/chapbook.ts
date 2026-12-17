@@ -1,4 +1,11 @@
-export type PaperFormatId = 'a5-half' | 'a4-half' | 'a6-half' | 'b5-half' | 'letter-half' | 'custom';
+export type PaperFormatId =
+  | 'a5-half'
+  | 'a4-half'
+  | 'a6-half'
+  | 'a7-half'
+  | 'b5-half'
+  | 'letter-half'
+  | 'custom';
 
 export interface PaperFormatPreset {
   id: PaperFormatId;
@@ -7,6 +14,14 @@ export interface PaperFormatPreset {
   sheetWidthMm: number;
   sheetHeightMm: number;
   description: string;
+  recommendedMarginsMm: {
+    top: number;
+    bottom: number;
+    inner: number;
+    outer: number;
+  };
+  recommendedFontSizePt: number;
+  recommendedBleedMm: number;
 }
 
 export const PAPER_FORMATS: PaperFormatPreset[] = [
@@ -17,6 +32,9 @@ export const PAPER_FORMATS: PaperFormatPreset[] = [
     sheetWidthMm: 210,
     sheetHeightMm: 148,
     description: 'Классическая карманная микрокнижка: лист 210×148 мм, полоса 105×148 мм',
+    recommendedMarginsMm: { top: 14, bottom: 16, inner: 14, outer: 11 },
+    recommendedFontSizePt: 10.5,
+    recommendedBleedMm: 3,
   },
   {
     id: 'a4-half',
@@ -25,14 +43,31 @@ export const PAPER_FORMATS: PaperFormatPreset[] = [
     sheetWidthMm: 297,
     sheetHeightMm: 210,
     description: 'Стандартный поэтический сборник: лист 297×210 мм, полоса 148.5×210 мм',
+    recommendedMarginsMm: { top: 18, bottom: 20, inner: 18, outer: 15 },
+    recommendedFontSizePt: 11.5,
+    recommendedBleedMm: 3,
   },
   {
     id: 'a6-half',
-    label: 'A6 согнутый пополам (мини-книжка A7)',
+    label: 'A6 согнутый пополам (страница A7)',
     shortLabel: 'A6 → A7',
     sheetWidthMm: 148,
     sheetHeightMm: 105,
-    description: 'Миниатюрное издание: лист 148×105 мм, полоса 74×105 мм',
+    description: 'Карманный формат A7: лист 148×105 мм, полоса 74×105 мм',
+    recommendedMarginsMm: { top: 10, bottom: 11, inner: 10, outer: 8 },
+    recommendedFontSizePt: 8.5,
+    recommendedBleedMm: 2.5,
+  },
+  {
+    id: 'a7-half',
+    label: 'A7 согнутый пополам (микрокнижка A8)',
+    shortLabel: 'A7 → A8',
+    sheetWidthMm: 105,
+    sheetHeightMm: 74,
+    description: 'Миниатюрный формат A7 на сгиб: лист 105×74 мм, полоса 52.5×74 мм',
+    recommendedMarginsMm: { top: 6.5, bottom: 7.5, inner: 7, outer: 5.5 },
+    recommendedFontSizePt: 7,
+    recommendedBleedMm: 2,
   },
   {
     id: 'b5-half',
@@ -41,6 +76,9 @@ export const PAPER_FORMATS: PaperFormatPreset[] = [
     sheetWidthMm: 250,
     sheetHeightMm: 176,
     description: 'Уютный формат блокнота: лист 250×176 мм, полоса 125×176 мм',
+    recommendedMarginsMm: { top: 16, bottom: 18, inner: 16, outer: 13 },
+    recommendedFontSizePt: 11,
+    recommendedBleedMm: 3,
   },
   {
     id: 'letter-half',
@@ -49,6 +87,9 @@ export const PAPER_FORMATS: PaperFormatPreset[] = [
     sheetWidthMm: 279.4,
     sheetHeightMm: 215.9,
     description: 'Американский зин-формат: лист 279.4×215.9 мм',
+    recommendedMarginsMm: { top: 17, bottom: 19, inner: 17, outer: 14 },
+    recommendedFontSizePt: 11,
+    recommendedBleedMm: 3,
   },
   {
     id: 'custom',
@@ -57,6 +98,9 @@ export const PAPER_FORMATS: PaperFormatPreset[] = [
     sheetWidthMm: 210,
     sheetHeightMm: 148,
     description: 'Произвольные размеры развёрнутого листа до сгиба',
+    recommendedMarginsMm: { top: 14, bottom: 16, inner: 14, outer: 11 },
+    recommendedFontSizePt: 10.5,
+    recommendedBleedMm: 3,
   },
 ];
 
@@ -142,6 +186,18 @@ export interface PageStyleOverrides {
   dropCap?: boolean;
 }
 
+export type IllustrationPlacement = 'top' | 'bottom' | 'background' | 'full-bleed';
+
+export interface PageIllustration {
+  dataUrl: string;
+  naturalWidth: number;
+  naturalHeight: number;
+  placement: IllustrationPlacement;
+  scalePercent: number; // 20..100 for top/bottom vignette width relative to content box
+  opacity: number; // 0.08..1
+  caption?: string;
+}
+
 export interface ChapbookPage {
   pageNumber: number; // 1-indexed
   kind: PageKind;
@@ -150,6 +206,9 @@ export interface ChapbookPage {
   body: string;
   footerNote: string;
   style: PageStyleOverrides;
+  illustration?: PageIllustration | null;
+  updatedAtMs?: number;
+  updatedBy?: string;
 }
 
 export interface ChapbookProject {
@@ -189,6 +248,7 @@ export interface BookletSpread {
 
 export interface PdfExportOptions {
   mode: 'duplex-imposed' | 'single-pages';
+  renderEngine: 'vector' | 'raster';
   duplexFlip: 'short-edge' | 'long-edge';
   dpi: 300 | 450 | 600;
   includeBleed: boolean;
@@ -218,4 +278,4 @@ export interface CloudProjectSummary {
   updatedAtMs: number;
 }
 
-export type WorkspaceTab = 'editor' | 'imposition' | 'preview3d' | 'projects';
+export type WorkspaceTab = 'editor' | 'imposition' | 'preview3d' | 'projects' | 'help';

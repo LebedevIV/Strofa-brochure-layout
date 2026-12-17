@@ -1,0 +1,104 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { build } from 'vite';
+import react from '@vitejs/plugin-react';
+import tailwindcss from '@tailwindcss/vite';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const rootDir = path.resolve(__dirname, '..');
+
+const GOOGLE_FONTS_LINK =
+  'https://fonts.googleapis.com/css2?family=Bad+Script&family=Caveat:wght@400;600&family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400;1,600&family=EB+Garamond:ital,wght@0,400;0,600;1,400&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;1,7..72,400&family=Lora:ital,wght@0,400;0,600;1,400&family=Manrope:wght@400;500;600;700&family=Marck+Script&family=PT+Serif:ital,wght@0,400;0,700;1,400&family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,400&display=swap';
+
+async function buildStandaloneHtml() {
+  const result = await build({
+    root: rootDir,
+    configFile: false,
+    publicDir: false,
+    logLevel: 'warn',
+    plugins: [react(), tailwindcss()],
+    resolve: {
+      dedupe: ['react', 'react-dom'],
+      alias: {
+        '@': rootDir,
+      },
+    },
+    define: {
+      'process.env.NODE_ENV': JSON.stringify('production'),
+    },
+    build: {
+      write: false,
+      minify: 'esbuild',
+      sourcemap: false,
+      cssCodeSplit: false,
+      // Inline all generated Help photographs and fonts/assets into the single JS bundle
+      assetsInlineLimit: 12 * 1024 * 1024,
+      rollupOptions: {
+        input: path.resolve(rootDir, 'src/main.tsx'),
+        output: {
+          format: 'iife',
+          name: 'StrofaStandaloneApp',
+          inlineDynamicImports: true,
+        },
+      },
+    },
+  });
+
+  const outputs = Array.isArray(result) ? result : [result];
+  let jsCode = '';
+  let cssCode = '';
+
+  for (const out of outputs) {
+    if (!('output' in out)) continue;
+    for (const chunk of out.output) {
+      if (chunk.type === 'chunk') {
+        jsCode += `${chunk.code}\n`;
+      } else if (chunk.type === 'asset' && chunk.fileName.endsWith('.css')) {
+        cssCode += `${typeof chunk.source === 'string' ? chunk.source : Buffer.from(chunk.source).toString('utf8')}\n`;
+      }
+    }
+  }
+
+  if (!jsCode.trim()) {
+    throw new Error('Standalone build produced empty JS output.');
+  }
+
+  // Safely escape closing tags so inline script/style blocks never terminate prematurely
+  const safeJs = jsCode.replace(/<\/script/gi, '<\\/script');
+  const safeCss = cssCode.replace(/<\/style/gi, '<\\/style');
+
+  const standaloneHtml = `<!doctype html>
+<html lang="ru" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Строфа — Автономная студия вёрстки микрокнижек</title>
+    <meta name="description" content="Полная автономная версия студии «Строфа» для вёрстки, спуска полос, 3D-просмотра и печати поэтических микрокнижек." />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="${GOOGLE_FONTS_LINK}" />
+    <style data-strofa-standalone-css="true">${safeCss}</style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script>window.__STROFA_STANDALONE__ = true;</script>
+    <script data-strofa-standalone-bundle="true">${safeJs}</script>
+  </body>
+</html>
+`;
+
+  const publicDir = path.resolve(rootDir, 'public');
+  fs.mkdirSync(publicDir, { recursive: true });
+  const publicTarget = path.resolve(publicDir, 'strofa-standalone.html');
+  fs.writeFileSync(publicTarget, standaloneHtml, 'utf8');
+
+  const sizeMb = (Buffer.byteLength(standaloneHtml, 'utf8') / (1024 * 1024)).toFixed(2);
+  console.log(`[strofa] Standalone HTML bundle generated: public/strofa-standalone.html (${sizeMb} MB)`);
+}
+
+buildStandaloneHtml().catch((err) => {
+  console.error('[strofa] Failed to build standalone HTML:', err);
+  process.exit(1);
+});

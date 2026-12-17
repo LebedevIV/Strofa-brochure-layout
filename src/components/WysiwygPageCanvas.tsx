@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ChevronLeft,
   ChevronRight,
   Columns2,
@@ -152,10 +153,57 @@ const EditablePaperSheet: React.FC<EditablePaperSheetProps> = ({
         ? 'text-right items-end'
         : 'text-left items-start';
 
+  const contentBoxRef = useRef<HTMLDivElement | null>(null);
+  const bodyTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const [isOverflowing, setIsOverflowing] = useState(false);
+
   const spineGradient =
     side === 'left'
       ? 'linear-gradient(to left, rgba(0,0,0,0.14) 0%, rgba(0,0,0,0.03) 12%, transparent 22%)'
       : 'linear-gradient(to right, rgba(0,0,0,0.14) 0%, rgba(0,0,0,0.03) 12%, transparent 22%)';
+
+  // Auto-size textarea for center/bottom vertical alignment (matching PDF & 3D 1:1) and detect safe-box text overflow
+  useLayoutEffect(() => {
+    const textarea = bodyTextareaRef.current;
+    const contentBox = contentBoxRef.current;
+    if (!textarea || !contentBox) {
+      setIsOverflowing(false);
+      return;
+    }
+
+    if (resolved.verticalAlign === 'top') {
+      textarea.style.height = '';
+    } else {
+      textarea.style.height = 'auto';
+      const innerAvailable = Math.max(
+        36,
+        contentBox.clientHeight - padTop - padBottom
+      );
+      const naturalH = Math.max(Math.ceil(bodyFontPx * resolved.lineHeight * 1.3), textarea.scrollHeight);
+      textarea.style.height = `${Math.min(naturalH, innerAvailable)}px`;
+    }
+
+    const overflow =
+      textarea.scrollHeight > textarea.clientHeight + 3 ||
+      contentBox.scrollHeight > contentBox.clientHeight + 3;
+    setIsOverflowing(overflow);
+  }, [
+    page.body,
+    page.title,
+    page.epigraph,
+    page.footerNote,
+    page.kind,
+    resolved.verticalAlign,
+    resolved.fontSizePt,
+    resolved.titleFontSizePt,
+    resolved.lineHeight,
+    resolved.fontFamily,
+    resolved.letterSpacingEm,
+    pxPerMm,
+    padTop,
+    padBottom,
+    bodyFontPx,
+  ]);
 
   return (
     <div
@@ -205,6 +253,18 @@ const EditablePaperSheet: React.FC<EditablePaperSheetProps> = ({
           style={{ background: spineGradient }}
         />
 
+        {/* Background / Full-Bleed Illustration Layer */}
+        {page.illustration?.dataUrl &&
+          (page.illustration.placement === 'background' ||
+            page.illustration.placement === 'full-bleed') && (
+            <img
+              src={page.illustration.dataUrl}
+              alt={page.illustration.caption || `Иллюстрация страницы ${page.pageNumber}`}
+              className="pointer-events-none absolute inset-0 w-full h-full object-cover z-0 select-none"
+              style={{ opacity: page.illustration.opacity }}
+            />
+          )}
+
         {/* Classic Frame Ornament */}
         {resolved.ornament === 'frame' && (
           <div
@@ -251,7 +311,8 @@ const EditablePaperSheet: React.FC<EditablePaperSheetProps> = ({
 
         {/* Editable WYSIWYG Content Box */}
         <div
-          className={`relative z-10 w-full h-full flex flex-col ${justifyClass} ${alignClass}`}
+          ref={contentBoxRef}
+          className={`relative z-10 w-full h-full flex flex-col overflow-hidden ${justifyClass} ${alignClass}`}
           style={{
             paddingTop: `${padTop}px`,
             paddingBottom: `${padBottom}px`,
@@ -259,6 +320,32 @@ const EditablePaperSheet: React.FC<EditablePaperSheetProps> = ({
             paddingRight: `${padRight}px`,
           }}
         >
+          {/* Top Vignette Illustration */}
+          {page.illustration?.dataUrl && page.illustration.placement === 'top' && (
+            <div
+              className="w-full flex mb-2 shrink-0 pointer-events-none select-none"
+              style={{
+                justifyContent:
+                  resolved.align === 'left'
+                    ? 'flex-start'
+                    : resolved.align === 'right'
+                      ? 'flex-end'
+                      : 'center',
+              }}
+            >
+              <img
+                src={page.illustration.dataUrl}
+                alt={page.illustration.caption || `Виньетка страницы ${page.pageNumber}`}
+                className="object-contain max-h-[38%] rounded-xs"
+                style={{
+                  width: `${Math.max(20, Math.min(100, page.illustration.scalePercent))}%`,
+                  maxHeight: `${Math.round((heightPx - padTop - padBottom) * 0.4)}px`,
+                  opacity: page.illustration.opacity,
+                }}
+              />
+            </div>
+          )}
+
           {/* Page Title */}
           {(page.kind !== 'blank' || page.title) && (
             <input
@@ -311,6 +398,7 @@ const EditablePaperSheet: React.FC<EditablePaperSheetProps> = ({
           {/* Poem Body (WYSIWYG Textarea) */}
           {page.kind !== 'blank' ? (
             <textarea
+              ref={bodyTextareaRef}
               value={page.body}
               onFocus={onSelect}
               onChange={(e) => onUpdate({ body: e.target.value })}
@@ -322,7 +410,9 @@ const EditablePaperSheet: React.FC<EditablePaperSheetProps> = ({
                     : 'Текст полосы…'
               }
               aria-label={`Текст страницы ${page.pageNumber}`}
-              className="w-full flex-1 min-h-[48px] bg-transparent outline-none resize-none placeholder:opacity-25 focus:bg-black/[0.03] rounded px-0.5 mt-1 overflow-y-auto"
+              className={`w-full bg-transparent outline-none resize-none placeholder:opacity-25 focus:bg-black/[0.03] rounded px-0.5 mt-1 overflow-y-auto ${
+                resolved.verticalAlign === 'top' ? 'flex-1 min-h-[48px]' : 'shrink min-h-[28px]'
+              }`}
               style={{
                 fontSize: `${bodyFontPx}px`,
                 lineHeight: resolved.lineHeight,
@@ -351,6 +441,32 @@ const EditablePaperSheet: React.FC<EditablePaperSheetProps> = ({
             page.body.trim().length > 0 &&
             renderOrnamentNode(resolved.ornament, resolved.accentColor, bodyFontPx)}
 
+          {/* Bottom Vignette Illustration */}
+          {page.illustration?.dataUrl && page.illustration.placement === 'bottom' && (
+            <div
+              className="w-full flex mt-2 shrink-0 pointer-events-none select-none"
+              style={{
+                justifyContent:
+                  resolved.align === 'left'
+                    ? 'flex-start'
+                    : resolved.align === 'right'
+                      ? 'flex-end'
+                      : 'center',
+              }}
+            >
+              <img
+                src={page.illustration.dataUrl}
+                alt={page.illustration.caption || `Виньетка страницы ${page.pageNumber}`}
+                className="object-contain rounded-xs"
+                style={{
+                  width: `${Math.max(20, Math.min(100, page.illustration.scalePercent))}%`,
+                  maxHeight: `${Math.round((heightPx - padTop - padBottom) * 0.36)}px`,
+                  opacity: page.illustration.opacity,
+                }}
+              />
+            </div>
+          )}
+
           {/* Footer Note / Date */}
           {page.kind !== 'blank' && (
             <input
@@ -370,8 +486,8 @@ const EditablePaperSheet: React.FC<EditablePaperSheetProps> = ({
           )}
         </div>
 
-        {/* Running Page Number / Footer */}
-        {resolved.showPageNumber && (
+        {/* Running Page Number or Global Footer (mirrors pageRenderer.ts 1:1) */}
+        {resolved.showPageNumber ? (
           <div
             className="pointer-events-none absolute left-0 right-0 text-center opacity-60 z-10 font-mono-tabular"
             style={{
@@ -381,18 +497,48 @@ const EditablePaperSheet: React.FC<EditablePaperSheetProps> = ({
           >
             {page.pageNumber}
           </div>
+        ) : (
+          settings.footerText.trim() &&
+          page.kind !== 'cover' &&
+          page.kind !== 'blank' && (
+            <div
+              className="pointer-events-none absolute left-0 right-0 text-center opacity-50 z-10 truncate px-3"
+              style={{
+                bottom: `${Math.round(Math.max(4, settings.marginBottomMm * 0.42) * pxPerMm)}px`,
+                fontSize: `${ptToPx(7.5)}px`,
+              }}
+            >
+              {settings.footerText}
+            </div>
+          )
         )}
       </div>
 
-      {/* Subtle page number caption beneath the sheet */}
+      {/* Subtle page number caption & prepress alerts beneath the sheet */}
       <div
-        className={`mt-2.5 flex items-center justify-between text-[11px] text-[#6B6760] dark:text-[#8E8E98] font-mono-tabular ${
+        className={`mt-2.5 flex items-center justify-between gap-2 text-[11px] text-[#6B6760] dark:text-[#8E8E98] font-mono-tabular ${
           side === 'left' ? 'pl-1 pr-3' : 'pl-3 pr-1'
         }`}
       >
-        <span>Стр. {page.pageNumber}</span>
-        {showGuides && creepOffsetMm > 0 && (
-          <span>Сгиб +{creepOffsetMm.toFixed(2)} мм</span>
+        <div className="flex items-center gap-2 min-w-0">
+          <span>Стр. {page.pageNumber}</span>
+          {resolved.dropCap && resolved.align === 'left' && page.body.trim().length > 0 && (
+            <span className="text-[10px] text-[#C85A32] dark:text-[#F08860] font-sans">
+              Буквица
+            </span>
+          )}
+        </div>
+        {isOverflowing ? (
+          <span
+            className="inline-flex items-center gap-1 text-[10px] text-[#C43E2F] dark:text-[#F07163] font-sans font-medium truncate"
+            title="Текст выходит за безопасные поля и может обрезаться в PDF — уменьшите кегль или перенесите часть строф"
+          >
+            <AlertTriangle className="w-3 h-3 shrink-0" />
+            <span>Выходит за поля</span>
+          </span>
+        ) : (
+          showGuides &&
+          creepOffsetMm > 0 && <span>Сгиб +{creepOffsetMm.toFixed(2)} мм</span>
         )}
       </div>
     </div>

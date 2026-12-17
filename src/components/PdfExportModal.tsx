@@ -1,5 +1,16 @@
-import React, { useMemo, useState } from 'react';
-import { Check, Download, Printer, X } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  AlertCircle,
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  Code2,
+  Download,
+  Info,
+  Printer,
+  Smartphone,
+  X,
+} from 'lucide-react';
 import type { ChapbookProject, PdfExportOptions } from '../types/chapbook';
 import { computePrintGeometry } from '../utils/imposition';
 import {
@@ -7,21 +18,36 @@ import {
   triggerBlobDownload,
   type PdfProgress,
 } from '../utils/pdfExporter';
+import { runPreflightChecks } from '../utils/preflight';
+import {
+  exportFullAppAsStandaloneHtml,
+  isRunningStandaloneHtml,
+} from '../utils/standaloneHtml';
+
+export type ExportModalTab = 'pdf' | 'html';
 
 interface PdfExportModalProps {
   project: ChapbookProject;
+  isDarkTheme: boolean;
   isOpen: boolean;
+  initialTab?: ExportModalTab;
   onClose: () => void;
+  onJumpToPage?: (pageNumber: number) => void;
 }
 
 export const PdfExportModal: React.FC<PdfExportModalProps> = ({
   project,
+  isDarkTheme,
   isOpen,
+  initialTab = 'pdf',
   onClose,
+  onJumpToPage,
 }) => {
+  const [activeTab, setActiveTab] = useState<ExportModalTab>(initialTab);
   const [options, setOptions] = useState<PdfExportOptions>({
     mode: 'duplex-imposed',
     duplexFlip: 'short-edge',
+    renderEngine: 'vector',
     dpi: 300,
     includeBleed: project.settings.bleedMm > 0,
     includeCropMarks: project.settings.showCropMarks,
@@ -29,10 +55,19 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
     includeSheetLabels: true,
   });
 
+  const [embedCurrentProject, setEmbedCurrentProject] = useState<boolean>(true);
   const [exporting, setExporting] = useState(false);
   const [progress, setProgress] = useState<PdfProgress | null>(null);
   const [doneMessage, setDoneMessage] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (isOpen) {
+      setActiveTab(initialTab);
+      setDoneMessage(null);
+      setErrorMsg(null);
+    }
+  }, [isOpen, initialTab]);
 
   const geom = useMemo(
     () =>
@@ -43,6 +78,11 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
     [project.settings, options.includeBleed, options.includeCropMarks]
   );
 
+  const preflight = useMemo(
+    () => runPreflightChecks(project, options),
+    [project, options]
+  );
+
   if (!isOpen) return null;
 
   const pdfPagesCount =
@@ -50,7 +90,9 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
       ? project.settings.sheetCount * 2
       : project.pages.length;
 
-  const handleGenerate = async () => {
+  const runningStandalone = isRunningStandaloneHtml();
+
+  const handleGeneratePdf = async () => {
     setExporting(true);
     setErrorMsg(null);
     setDoneMessage(null);
@@ -61,11 +103,41 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
         .replace(/[^a-zа-яё0-9]+/gi, '_')
         .replace(/^_|_$/g, '');
       const suffix = options.mode === 'duplex-imposed' ? 'duplex_print' : 'pages';
-      const filename = `${safeName || 'strofa'}_${suffix}_${options.dpi}dpi.pdf`;
+      const engineTag = options.renderEngine === 'vector' ? 'vector' : `${options.dpi}dpi`;
+      const filename = `${safeName || 'strofa'}_${suffix}_${engineTag}.pdf`;
       triggerBlobDownload(blob, filename);
-      setDoneMessage(`Файл ${filename} сформирован (${(blob.size / (1024 * 1024)).toFixed(2)} МБ).`);
+      const sizeStr =
+        blob.size >= 1024 * 1024
+          ? `${(blob.size / (1024 * 1024)).toFixed(2)} МБ`
+          : `${Math.max(1, Math.round(blob.size / 1024))} КБ`;
+      setDoneMessage(`Файл ${filename} сформирован (${sizeStr}).`);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Не удалось сформировать PDF.');
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const handleGenerateStandaloneHtml = async () => {
+    setExporting(true);
+    setErrorMsg(null);
+    setDoneMessage(null);
+    try {
+      const { blob, filename, sizeBytes } = await exportFullAppAsStandaloneHtml(
+        project,
+        isDarkTheme,
+        embedCurrentProject
+      );
+      triggerBlobDownload(blob, filename);
+      setDoneMessage(
+        `Автономная HTML-копия «${filename}» готова (${(sizeBytes / (1024 * 1024)).toFixed(2)} МБ). Откройте файл в браузере на любом устройстве.`
+      );
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'Не удалось сформировать автономную HTML-копию программы.'
+      );
     } finally {
       setExporting(false);
     }
@@ -78,202 +150,410 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
       aria-labelledby="pdf-export-title"
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60"
     >
-      <div className="w-full max-w-lg rounded-xl border border-[#DDD9CE] dark:border-[#27272E] bg-[#FAF9F6] dark:bg-[#131317] text-[#171717] dark:text-[#EDEDEA] shadow-2xl overflow-hidden">
+      <div className="w-full max-w-xl rounded-xl border border-[#DDD9CE] dark:border-[#27272E] bg-[#FAF9F6] dark:bg-[#131317] text-[#171717] dark:text-[#EDEDEA] shadow-2xl overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-[#E6E3DA] dark:border-[#222228]">
           <div className="flex items-center gap-2.5">
-            <Printer className="w-4 h-4 text-[#C85A32]" />
+            {activeTab === 'pdf' ? (
+              <Printer className="w-4 h-4 text-[#C85A32]" />
+            ) : (
+              <Code2 className="w-4 h-4 text-[#C85A32]" />
+            )}
             <h2 id="pdf-export-title" className="text-base font-semibold">
-              Экспорт PDF для печати
+              {activeTab === 'pdf' ? 'Экспорт PDF для печати' : 'Автономная HTML-версия программы'}
             </h2>
           </div>
           <button
             type="button"
             onClick={onClose}
             disabled={exporting}
-            aria-label="Закрыть окно экспорта PDF"
+            aria-label="Закрыть окно экспорта"
             className="p-1.5 rounded-md text-[#6B6760] dark:text-[#9A9AA6] hover:text-[#171717] dark:hover:text-white cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
+        {/* Mode Tabs: PDF Print vs Standalone HTML App */}
+        <div className="px-5 pt-4">
+          <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#ECE9E0] dark:bg-[#1A1A22]">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('pdf');
+                setDoneMessage(null);
+                setErrorMsg(null);
+              }}
+              disabled={exporting}
+              className={`py-2 px-3 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                activeTab === 'pdf'
+                  ? 'bg-white dark:bg-[#252530] text-[#171717] dark:text-white shadow-sm'
+                  : 'text-[#5C5952] dark:text-[#9A9AA8] hover:text-[#171717] dark:hover:text-white'
+              }`}
+            >
+              PDF для печати
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('html');
+                setDoneMessage(null);
+                setErrorMsg(null);
+              }}
+              disabled={exporting}
+              className={`py-2 px-3 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                activeTab === 'html'
+                  ? 'bg-white dark:bg-[#252530] text-[#171717] dark:text-white shadow-sm'
+                  : 'text-[#5C5952] dark:text-[#9A9AA8] hover:text-[#171717] dark:hover:text-white'
+              }`}
+            >
+              HTML-копия программы
+            </button>
+          </div>
+        </div>
+
         {/* Body */}
-        <div className="p-5 space-y-5 max-h-[75vh] overflow-y-auto">
-          {/* Export Mode */}
-          <div className="space-y-2">
-            <span className="block text-xs font-semibold text-[#3C3A35] dark:text-[#D4D4DC]">
-              Тип макета
-            </span>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => setOptions((o) => ({ ...o, mode: 'duplex-imposed' }))}
-                className={`p-3 rounded-lg border text-left transition-colors cursor-pointer ${
-                  options.mode === 'duplex-imposed'
-                    ? 'border-[#C85A32] bg-[#C85A32]/10'
-                    : 'border-[#DDD9CE] dark:border-[#27272E] hover:border-[#B5B0A4]'
+        <div className="p-5 space-y-5 max-h-[72vh] overflow-y-auto">
+          {activeTab === 'pdf' ? (
+            <>
+              {/* Prepress Preflight Panel */}
+              <div
+                className={`p-3.5 rounded-lg border space-y-2.5 ${
+                  preflight.errorCount > 0
+                    ? 'border-[#C43E2F]/45 bg-[#C43E2F]/8'
+                    : preflight.warningCount > 0
+                      ? 'border-[#B4532A]/40 bg-[#B4532A]/8'
+                      : 'border-[#2E7D6B]/40 bg-[#2E7D6B]/8'
                 }`}
               >
-                <div className="text-xs font-semibold">Спуск полос (двусторонний)</div>
-                <div className="text-[11px] text-[#6B6760] dark:text-[#9A9AA6] mt-0.5">
-                  Готовый PDF для печати листов и сгиба в накидку
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-semibold">
+                    {preflight.errorCount > 0 ? (
+                      <AlertCircle className="w-4 h-4 text-[#C43E2F] dark:text-[#F07163] shrink-0" />
+                    ) : preflight.warningCount > 0 ? (
+                      <AlertTriangle className="w-4 h-4 text-[#B4532A] dark:text-[#F09A6A] shrink-0" />
+                    ) : (
+                      <CheckCircle2 className="w-4 h-4 text-[#2E7D6B] dark:text-[#66C7AF] shrink-0" />
+                    )}
+                    <span>
+                      Предпечатная проверка:{' '}
+                      {preflight.errorCount === 0 && preflight.warningCount === 0
+                        ? 'макет готов к печати'
+                        : `${preflight.errorCount > 0 ? `${preflight.errorCount} ошиб.` : ''}${preflight.errorCount > 0 && preflight.warningCount > 0 ? ' · ' : ''}${preflight.warningCount > 0 ? `${preflight.warningCount} замеч.` : ''}`}
+                    </span>
+                  </div>
+                  <span className="text-[11px] font-mono-tabular text-[#5C5952] dark:text-[#A0A0AC]">
+                    {project.pages.length} стр.
+                  </span>
                 </div>
-              </button>
 
-              <button
-                type="button"
-                onClick={() => setOptions((o) => ({ ...o, mode: 'single-pages' }))}
-                className={`p-3 rounded-lg border text-left transition-colors cursor-pointer ${
-                  options.mode === 'single-pages'
-                    ? 'border-[#C85A32] bg-[#C85A32]/10'
-                    : 'border-[#DDD9CE] dark:border-[#27272E] hover:border-[#B5B0A4]'
-                }`}
-              >
-                <div className="text-xs font-semibold">Постраничный PDF</div>
-                <div className="text-[11px] text-[#6B6760] dark:text-[#9A9AA6] mt-0.5">
-                  Последовательные полосы 1–{project.pages.length} для чтения и сверки
-                </div>
-              </button>
-            </div>
-          </div>
-
-          {/* Duplex Flip Direction */}
-          {options.mode === 'duplex-imposed' && (
-            <div className="space-y-2">
-              <span className="block text-xs font-semibold text-[#3C3A35] dark:text-[#D4D4DC]">
-                Переворот листа при двусторонней печати
-              </span>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setOptions((o) => ({ ...o, duplexFlip: 'short-edge' }))}
-                  className={`px-3 py-2 text-xs rounded-lg border text-left cursor-pointer ${
-                    options.duplexFlip === 'short-edge'
-                      ? 'border-[#C85A32] bg-[#C85A32]/10 font-medium'
-                      : 'border-[#DDD9CE] dark:border-[#27272E]'
-                  }`}
-                >
-                  По короткому краю (стандарт)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setOptions((o) => ({ ...o, duplexFlip: 'long-edge' }))}
-                  className={`px-3 py-2 text-xs rounded-lg border text-left cursor-pointer ${
-                    options.duplexFlip === 'long-edge'
-                      ? 'border-[#C85A32] bg-[#C85A32]/10 font-medium'
-                      : 'border-[#DDD9CE] dark:border-[#27272E]'
-                  }`}
-                >
-                  По длинному краю (поворот 180°)
-                </button>
+                {preflight.issues.length > 0 && (
+                  <div className="max-h-36 overflow-y-auto space-y-1.5 pr-1">
+                    {preflight.issues.map((issue) => (
+                      <div
+                        key={issue.id}
+                        className="flex items-start justify-between gap-2 text-[11px] leading-snug py-1 border-t border-black/5 dark:border-white/5 first:border-none"
+                      >
+                        <div className="flex items-start gap-1.5 min-w-0">
+                          {issue.severity === 'error' ? (
+                            <AlertCircle className="w-3.5 h-3.5 text-[#C43E2F] dark:text-[#F07163] shrink-0 mt-0.5" />
+                          ) : issue.severity === 'warning' ? (
+                            <AlertTriangle className="w-3.5 h-3.5 text-[#B4532A] dark:text-[#F09A6A] shrink-0 mt-0.5" />
+                          ) : (
+                            <Info className="w-3.5 h-3.5 text-[#5C5952] dark:text-[#9A9AA6] shrink-0 mt-0.5" />
+                          )}
+                          <div className="min-w-0">
+                            <div className="font-medium text-[#171717] dark:text-[#F0F0F2]">
+                              {issue.title}
+                            </div>
+                            <div className="text-[#5C5952] dark:text-[#9E9EA8]">{issue.detail}</div>
+                          </div>
+                        </div>
+                        {issue.pageNumber && onJumpToPage && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onJumpToPage(issue.pageNumber!);
+                              onClose();
+                            }}
+                            className="shrink-0 px-2 py-0.5 text-[11px] font-medium rounded border border-[#C85A32]/40 text-[#C85A32] dark:text-[#F08860] hover:bg-[#C85A32]/12 transition-colors whitespace-nowrap cursor-pointer"
+                          >
+                            Стр. {issue.pageNumber}
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
-            </div>
-          )}
 
-          {/* Resolution DPI */}
-          <div className="space-y-2">
-            <span className="block text-xs font-semibold text-[#3C3A35] dark:text-[#D4D4DC]">
-              Качество растрирования шрифтов
-            </span>
-            <div className="grid grid-cols-3 gap-2">
-              {([300, 450, 600] as const).map((dpi) => (
-                <button
-                  key={dpi}
-                  type="button"
-                  onClick={() => setOptions((o) => ({ ...o, dpi }))}
-                  className={`py-2 px-2 text-xs rounded-lg border font-mono-tabular cursor-pointer ${
-                    options.dpi === dpi
-                      ? 'border-[#C85A32] bg-[#C85A32]/10 font-semibold text-[#C85A32] dark:text-[#F08860]'
-                      : 'border-[#DDD9CE] dark:border-[#27272E]'
-                  }`}
-                >
-                  {dpi} DPI
-                </button>
-              ))}
-            </div>
-          </div>
+              {/* Export Mode */}
+              <div className="space-y-2">
+                <span className="block text-xs font-semibold text-[#3C3A35] dark:text-[#D4D4DC]">
+                  Тип макета
+                </span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setOptions((o) => ({ ...o, mode: 'duplex-imposed' }))}
+                    className={`p-3 rounded-lg border text-left transition-colors cursor-pointer ${
+                      options.mode === 'duplex-imposed'
+                        ? 'border-[#C85A32] bg-[#C85A32]/10'
+                        : 'border-[#DDD9CE] dark:border-[#27272E] hover:border-[#B5B0A4]'
+                    }`}
+                  >
+                    <div className="text-xs font-semibold">Спуск полос (двусторонний)</div>
+                    <div className="text-[11px] text-[#6B6760] dark:text-[#9A9AA6] mt-0.5">
+                      Готовый PDF для печати листов и сгиба в накидку
+                    </div>
+                  </button>
 
-          {/* Prepress Checkboxes */}
-          <div className="space-y-2.5 pt-2 border-t border-[#E6E3DA] dark:border-[#222228]">
-            <label className="flex items-center justify-between text-xs cursor-pointer">
-              <span>Вылет под обрез (+{project.settings.bleedMm} мм)</span>
-              <input
-                type="checkbox"
-                checked={options.includeBleed}
-                onChange={(e) => setOptions((o) => ({ ...o, includeBleed: e.target.checked }))}
-                className="accent-[#C85A32] w-4 h-4"
-              />
-            </label>
-            <label className="flex items-center justify-between text-xs cursor-pointer">
-              <span>Векторные метки реза (кроп-марки)</span>
-              <input
-                type="checkbox"
-                checked={options.includeCropMarks}
-                onChange={(e) => setOptions((o) => ({ ...o, includeCropMarks: e.target.checked }))}
-                className="accent-[#C85A32] w-4 h-4"
-              />
-            </label>
-            {options.mode === 'duplex-imposed' && (
-              <label className="flex items-center justify-between text-xs cursor-pointer">
-                <span>Метки линии сгиба (биговка)</span>
+                  <button
+                    type="button"
+                    onClick={() => setOptions((o) => ({ ...o, mode: 'single-pages' }))}
+                    className={`p-3 rounded-lg border text-left transition-colors cursor-pointer ${
+                      options.mode === 'single-pages'
+                        ? 'border-[#C85A32] bg-[#C85A32]/10'
+                        : 'border-[#DDD9CE] dark:border-[#27272E] hover:border-[#B5B0A4]'
+                    }`}
+                  >
+                    <div className="text-xs font-semibold">Постраничный PDF</div>
+                    <div className="text-[11px] text-[#6B6760] dark:text-[#9A9AA6] mt-0.5">
+                      Последовательные полосы 1–{project.pages.length} для чтения и сверки
+                    </div>
+                  </button>
+                </div>
+              </div>
+
+              {/* PDF Rendering Engine: True Vector TTF vs High-DPI Raster */}
+              <div className="space-y-2">
+                <span className="block text-xs font-semibold text-[#3C3A35] dark:text-[#D4D4DC]">
+                  Движок рендеринга текста
+                </span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setOptions((o) => ({ ...o, renderEngine: 'vector' }))}
+                    className={`p-3 rounded-lg border text-left transition-colors cursor-pointer ${
+                      options.renderEngine === 'vector'
+                        ? 'border-[#C85A32] bg-[#C85A32]/10'
+                        : 'border-[#DDD9CE] dark:border-[#27272E] hover:border-[#B5B0A4]'
+                    }`}
+                  >
+                    <div className="text-xs font-semibold">Векторный текст (TTF, кириллица)</div>
+                    <div className="text-[11px] text-[#6B6760] dark:text-[#9A9AA6] mt-0.5">
+                      Идеальная чёткость для типографии, поиск по тексту, файл в 10× легче
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setOptions((o) => ({ ...o, renderEngine: 'raster' }))}
+                    className={`p-3 rounded-lg border text-left transition-colors cursor-pointer ${
+                      options.renderEngine === 'raster'
+                        ? 'border-[#C85A32] bg-[#C85A32]/10'
+                        : 'border-[#DDD9CE] dark:border-[#27272E] hover:border-[#B5B0A4]'
+                    }`}
+                  >
+                    <div className="text-xs font-semibold">Растровый PNG (300–600 DPI)</div>
+                    <div className="text-[11px] text-[#6B6760] dark:text-[#9A9AA6] mt-0.5">
+                      100% совпадение с декоративными и рукописными веб-шрифтами
+                    </div>
+                  </button>
+                </div>
+              </div>
+
+              {/* Resolution DPI (for Raster mode) */}
+              {options.renderEngine === 'raster' && (
+                <div className="space-y-2">
+                  <span className="block text-xs font-semibold text-[#3C3A35] dark:text-[#D4D4DC]">
+                    Разрешение растра
+                  </span>
+                  <div className="grid grid-cols-3 gap-2">
+                    {([300, 450, 600] as const).map((dpi) => (
+                      <button
+                        key={dpi}
+                        type="button"
+                        onClick={() => setOptions((o) => ({ ...o, dpi }))}
+                        className={`py-2 px-2 text-xs rounded-lg border font-mono-tabular cursor-pointer ${
+                          options.dpi === dpi
+                            ? 'border-[#C85A32] bg-[#C85A32]/10 font-semibold text-[#C85A32] dark:text-[#F08860]'
+                            : 'border-[#DDD9CE] dark:border-[#27272E]'
+                        }`}
+                      >
+                        {dpi} DPI
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Duplex Flip Direction */}
+              {options.mode === 'duplex-imposed' && (
+                <div className="space-y-2">
+                  <span className="block text-xs font-semibold text-[#3C3A35] dark:text-[#D4D4DC]">
+                    Переворот листа при двусторонней печати
+                  </span>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setOptions((o) => ({ ...o, duplexFlip: 'short-edge' }))}
+                      className={`px-3 py-2 text-xs rounded-lg border text-left cursor-pointer ${
+                        options.duplexFlip === 'short-edge'
+                          ? 'border-[#C85A32] bg-[#C85A32]/10 font-medium'
+                          : 'border-[#DDD9CE] dark:border-[#27272E]'
+                      }`}
+                    >
+                      По короткому краю (стандарт)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setOptions((o) => ({ ...o, duplexFlip: 'long-edge' }))}
+                      className={`px-3 py-2 text-xs rounded-lg border text-left cursor-pointer ${
+                        options.duplexFlip === 'long-edge'
+                          ? 'border-[#C85A32] bg-[#C85A32]/10 font-medium'
+                          : 'border-[#DDD9CE] dark:border-[#27272E]'
+                      }`}
+                    >
+                      По длинному краю (поворот 180°)
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Prepress Checkboxes */}
+              <div className="space-y-2.5 pt-2 border-t border-[#E6E3DA] dark:border-[#222228]">
+                <label className="flex items-center justify-between text-xs cursor-pointer">
+                  <span>Вылет под обрез (+{project.settings.bleedMm} мм)</span>
+                  <input
+                    type="checkbox"
+                    checked={options.includeBleed}
+                    onChange={(e) => setOptions((o) => ({ ...o, includeBleed: e.target.checked }))}
+                    className="accent-[#C85A32] w-4 h-4"
+                  />
+                </label>
+                <label className="flex items-center justify-between text-xs cursor-pointer">
+                  <span>Векторные метки реза (кроп-марки)</span>
+                  <input
+                    type="checkbox"
+                    checked={options.includeCropMarks}
+                    onChange={(e) =>
+                      setOptions((o) => ({ ...o, includeCropMarks: e.target.checked }))
+                    }
+                    className="accent-[#C85A32] w-4 h-4"
+                  />
+                </label>
+                {options.mode === 'duplex-imposed' && (
+                  <label className="flex items-center justify-between text-xs cursor-pointer">
+                    <span>Метки линии сгиба (биговка)</span>
+                    <input
+                      type="checkbox"
+                      checked={options.includeFoldMarks}
+                      onChange={(e) =>
+                        setOptions((o) => ({ ...o, includeFoldMarks: e.target.checked }))
+                      }
+                      className="accent-[#C85A32] w-4 h-4"
+                    />
+                  </label>
+                )}
+                <label className="flex items-center justify-between text-xs cursor-pointer">
+                  <span>Служебные подписи листов за обрезом</span>
+                  <input
+                    type="checkbox"
+                    checked={options.includeSheetLabels}
+                    onChange={(e) =>
+                      setOptions((o) => ({ ...o, includeSheetLabels: e.target.checked }))
+                    }
+                    className="accent-[#C85A32] w-4 h-4"
+                  />
+                </label>
+              </div>
+
+              {/* Output Summary */}
+              <div className="p-3 rounded-lg bg-[#F1EFE8] dark:bg-[#1A1A21] text-xs font-mono-tabular space-y-1 text-[#4A4741] dark:text-[#B8B8C4]">
+                <div>
+                  Размер страницы PDF:{' '}
+                  {options.mode === 'duplex-imposed'
+                    ? `${geom.pdfSheetWidthMm.toFixed(1)} × ${geom.pdfSheetHeightMm.toFixed(1)} мм`
+                    : `${(geom.pageWidthMm + ((options.includeBleed ? project.settings.bleedMm : 0) + (options.includeCropMarks ? 8 : 0)) * 2).toFixed(1)} × ${(geom.pageHeightMm + ((options.includeBleed ? project.settings.bleedMm : 0) + (options.includeCropMarks ? 8 : 0)) * 2).toFixed(1)} мм`}
+                </div>
+                <div>
+                  Сторон в файле: {pdfPagesCount} · Сдвиг сгиба: +{geom.totalCreepMm} мм ·{' '}
+                  {options.renderEngine === 'vector' ? 'Векторный TTF' : `${options.dpi} DPI PNG`}
+                </div>
+              </div>
+
+              {/* Progress Bar */}
+              {exporting && progress && (
+                <div className="space-y-1.5">
+                  <div className="flex justify-between text-xs text-[#5C5952] dark:text-[#A1A1AA]">
+                    <span className="truncate">{progress.label}</span>
+                    <span className="font-mono-tabular">
+                      {Math.round((progress.current / Math.max(1, progress.total)) * 100)}%
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full rounded-full bg-[#E2DFD5] dark:bg-[#26262F] overflow-hidden">
+                    <div
+                      className="h-full bg-[#C85A32] transition-all duration-150"
+                      style={{
+                        width: `${Math.round((progress.current / Math.max(1, progress.total)) * 100)}%`,
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+            </>
+          ) : (
+            <div className="space-y-4">
+              <div className="space-y-2">
+                <p className="text-xs sm:text-sm text-[#3A3731] dark:text-[#D2D2DC] leading-relaxed">
+                  Выгрузит <strong>точную рабочую копию всей программы «Строфа»</strong> в один автономный файл <span className="font-mono-tabular">.html</span>. Его можно запускать прямо в браузере на любом компьютере, планшете или смартфоне — без установки приложений, без сервера и без AI Studio.
+                </p>
+              </div>
+
+              <div className="p-3.5 rounded-lg bg-[#F1EFE8] dark:bg-[#1A1A21] border border-[#E2DFD5] dark:border-[#262630] space-y-2 text-xs text-[#4A4741] dark:text-[#C0C0CC]">
+                <div className="flex items-center gap-2 font-semibold text-[#171717] dark:text-[#EDEDEA]">
+                  <Smartphone className="w-4 h-4 text-[#C85A32] shrink-0" />
+                  <span>Что включено в один HTML-файл</span>
+                </div>
+                <ul className="space-y-1.5 pl-1">
+                  <li>· Полный WYSIWYG-редактор, форматы A4–A7/A8, иллюстрации и история Undo/Redo</li>
+                  <li>· Пакетный импорт стихов из .docx, .md и .txt с автоподбором листов</li>
+                  <li>· Интерактивный 3D-предпросмотр буклета с листанием страниц</li>
+                  <li>· Векторный PDF со встроенными кириллическими TTF-шрифтами + растр 300–600 DPI и предпечатная проверка</li>
+                  <li>· Иллюстрированная справка со встроенными фото и схемами + её экспорт в PDF/HTML</li>
+                  <li>· Тёмная и светлая темы, мобильный интерфейс и повторный экспорт в HTML</li>
+                </ul>
+              </div>
+
+              <label className="flex items-start justify-between gap-3 p-3 rounded-lg border border-[#DDD9CE] dark:border-[#272730] cursor-pointer">
+                <div className="space-y-0.5">
+                  <div className="text-xs font-semibold">
+                    Вшить текущий сборник «{project.title}» внутрь файла
+                  </div>
+                  <div className="text-[11px] text-[#6B6760] dark:text-[#9A9AA6]">
+                    При открытии файла на телефоне или другом ПК сразу откроются ваши текущие стихи ({project.pages.length} стр.) и настройки.
+                  </div>
+                </div>
                 <input
                   type="checkbox"
-                  checked={options.includeFoldMarks}
-                  onChange={(e) => setOptions((o) => ({ ...o, includeFoldMarks: e.target.checked }))}
-                  className="accent-[#C85A32] w-4 h-4"
+                  checked={embedCurrentProject}
+                  onChange={(e) => setEmbedCurrentProject(e.target.checked)}
+                  className="accent-[#C85A32] w-4 h-4 mt-0.5 shrink-0"
                 />
               </label>
-            )}
-            <label className="flex items-center justify-between text-xs cursor-pointer">
-              <span>Служебные подписи листов за обрезом</span>
-              <input
-                type="checkbox"
-                checked={options.includeSheetLabels}
-                onChange={(e) =>
-                  setOptions((o) => ({ ...o, includeSheetLabels: e.target.checked }))
-                }
-                className="accent-[#C85A32] w-4 h-4"
-              />
-            </label>
-          </div>
 
-          {/* Output Summary */}
-          <div className="p-3 rounded-lg bg-[#F1EFE8] dark:bg-[#1A1A21] text-xs font-mono-tabular space-y-1 text-[#4A4741] dark:text-[#B8B8C4]">
-            <div>
-              Размер страницы PDF:{' '}
-              {options.mode === 'duplex-imposed'
-                ? `${geom.pdfSheetWidthMm.toFixed(1)} × ${geom.pdfSheetHeightMm.toFixed(1)} мм`
-                : `${(geom.pageWidthMm + ((options.includeBleed ? project.settings.bleedMm : 0) + (options.includeCropMarks ? 8 : 0)) * 2).toFixed(1)} × ${(geom.pageHeightMm + ((options.includeBleed ? project.settings.bleedMm : 0) + (options.includeCropMarks ? 8 : 0)) * 2).toFixed(1)} мм`}
-            </div>
-            <div>
-              Сторон в файле: {pdfPagesCount} · Сдвиг сгиба: +{geom.totalCreepMm} мм · {options.dpi} DPI
-            </div>
-          </div>
-
-          {/* Progress Bar */}
-          {exporting && progress && (
-            <div className="space-y-1.5">
-              <div className="flex justify-between text-xs text-[#5C5952] dark:text-[#A1A1AA]">
-                <span className="truncate">{progress.label}</span>
-                <span className="font-mono-tabular">
-                  {Math.round((progress.current / Math.max(1, progress.total)) * 100)}%
-                </span>
-              </div>
-              <div className="h-1.5 w-full rounded-full bg-[#E2DFD5] dark:bg-[#26262F] overflow-hidden">
-                <div
-                  className="h-full bg-[#C85A32] transition-all duration-150"
-                  style={{
-                    width: `${Math.round((progress.current / Math.max(1, progress.total)) * 100)}%`,
-                  }}
-                />
-              </div>
+              {runningStandalone && (
+                <div className="text-[11px] text-[#5C5952] dark:text-[#9A9AA6]">
+                  Вы уже работаете в автономной HTML-версии — программа соберёт свежую копию прямо из текущей страницы с вашими последними правками.
+                </div>
+              )}
             </div>
           )}
 
           {doneMessage && (
-            <div className="flex items-center gap-2 text-xs text-[#2E7D6B] dark:text-[#5EC2A9]">
-              <Check className="w-4 h-4 shrink-0" />
+            <div className="flex items-start gap-2 text-xs text-[#2E7D6B] dark:text-[#5EC2A9]">
+              <Check className="w-4 h-4 shrink-0 mt-0.5" />
               <span>{doneMessage}</span>
             </div>
           )}
@@ -293,15 +573,28 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
           >
             Закрыть
           </button>
-          <button
-            type="button"
-            onClick={handleGenerate}
-            disabled={exporting}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg bg-[#C85A32] text-white hover:bg-[#B24B26] disabled:opacity-50 transition-colors cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>{exporting ? 'Формирование PDF…' : 'Сформировать и скачать PDF'}</span>
-          </button>
+
+          {activeTab === 'pdf' ? (
+            <button
+              type="button"
+              onClick={handleGeneratePdf}
+              disabled={exporting}
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg bg-[#C85A32] text-white hover:bg-[#B24B26] disabled:opacity-50 transition-colors cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>{exporting ? 'Формирование PDF…' : 'Сформировать и скачать PDF'}</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={handleGenerateStandaloneHtml}
+              disabled={exporting}
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg bg-[#C85A32] text-white hover:bg-[#B24B26] disabled:opacity-50 transition-colors cursor-pointer"
+            >
+              <Code2 className="w-3.5 h-3.5" />
+              <span>{exporting ? 'Подготовка HTML…' : 'Скачать HTML-версию программы'}</span>
+            </button>
+          )}
         </div>
       </div>
     </div>

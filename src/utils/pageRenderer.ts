@@ -6,14 +6,65 @@ export interface PageRenderOptions {
   pxPerMm: number;
   /** Which side of the folded spread this page sits on (determines inner gutter vs outer edge) */
   side: 'left' | 'right';
-  /** Bleed in mm around the page (outer, top, bottom; inner edge meets spine) */
+  /** Bleed in mm around the page (outer, top, bottom; inner edge meets spine unless bleedAllSides is true) */
   bleedMm?: number;
+  /** Apply bleed to all 4 edges (used for single-page print PDF mode) */
+  bleedAllSides?: boolean;
   /** Inward shift toward spine in mm to compensate for saddle-stitch creep */
   creepShiftMm?: number;
   /** Subtle paper fiber texture for 3D realism (off for crisp vector-like PDF) */
   addPaperGrain?: boolean;
   /** Subtle inner spine shadow gradient for 3D booklet realism */
   addSpineShading?: boolean;
+  /** Preloaded HTMLImageElement for page.illustration so Canvas rendering stays synchronous */
+  loadedIllustration?: HTMLImageElement | null;
+}
+
+const illustrationImageCache = new Map<string, HTMLImageElement>();
+
+export async function loadIllustrationImage(dataUrl: string): Promise<HTMLImageElement | null> {
+  if (!dataUrl || typeof Image === 'undefined') return null;
+  const cached = illustrationImageCache.get(dataUrl);
+  if (cached && cached.complete && cached.naturalWidth > 0) return cached;
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      illustrationImageCache.set(dataUrl, img);
+      resolve(img);
+    };
+    img.onerror = () => resolve(null);
+    img.src = dataUrl;
+  });
+}
+
+function drawCoverCroppedImage(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  dx: number,
+  dy: number,
+  dw: number,
+  dh: number,
+  opacity: number
+) {
+  if (!img.naturalWidth || !img.naturalHeight || dw <= 0 || dh <= 0) return;
+  const srcRatio = img.naturalWidth / img.naturalHeight;
+  const dstRatio = dw / dh;
+  let sx = 0;
+  let sy = 0;
+  let sw = img.naturalWidth;
+  let sh = img.naturalHeight;
+  if (srcRatio > dstRatio) {
+    sw = img.naturalHeight * dstRatio;
+    sx = (img.naturalWidth - sw) / 2;
+  } else {
+    sh = img.naturalWidth / dstRatio;
+    sy = (img.naturalHeight - sh) / 2;
+  }
+  ctx.save();
+  ctx.globalAlpha = Math.max(0.05, Math.min(1, opacity));
+  ctx.drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh);
+  ctx.restore();
 }
 
 function wrapTextLines(
@@ -113,9 +164,9 @@ export function renderChapbookPageToCanvas(
   const bleedMm = options.bleedMm ?? 0;
   const creepMm = options.creepShiftMm ?? 0;
 
-  // Bleed applies on top, bottom, and outer edge (inner spine edge has no bleed)
-  const leftBleedMm = options.side === 'left' ? bleedMm : 0;
-  const rightBleedMm = options.side === 'right' ? bleedMm : 0;
+  // Bleed applies on top, bottom, and outer edge (or all 4 sides in single-page PDF mode)
+  const leftBleedMm = options.bleedAllSides || options.side === 'left' ? bleedMm : 0;
+  const rightBleedMm = options.bleedAllSides || options.side === 'right' ? bleedMm : 0;
   const totalWidthMm = geom.pageWidthMm + leftBleedMm + rightBleedMm;
   const totalHeightMm = geom.pageHeightMm + bleedMm * 2;
 
@@ -153,6 +204,20 @@ export function renderChapbookPageToCanvas(
   const trimY = bleedMm * pxPerMm;
   const trimW = geom.pageWidthMm * pxPerMm;
   const trimH = geom.pageHeightMm * pxPerMm;
+
+  // Full-bleed or background illustration layer (rendered behind frame & typography)
+  const illus = page.illustration;
+  const illusImg =
+    options.loadedIllustration ??
+    (illus?.dataUrl ? illustrationImageCache.get(illus.dataUrl) || null : null);
+
+  if (illus && illusImg && illusImg.naturalWidth > 0) {
+    if (illus.placement === 'full-bleed') {
+      drawCoverCroppedImage(ctx, illusImg, 0, 0, canvas.width, canvas.height, illus.opacity);
+    } else if (illus.placement === 'background') {
+      drawCoverCroppedImage(ctx, illusImg, trimX, trimY, trimW, trimH, illus.opacity);
+    }
+  }
 
   // Margins (mirror inner/outer depending on left/right side + creep shift toward spine)
   // For a left page (verso), spine is on the RIGHT; creep shifts content slightly RIGHT (toward spine).
@@ -238,12 +303,33 @@ export function renderChapbookPageToCanvas(
   const hasInlineOrnament =
     resolved.ornament !== 'none' && resolved.ornament !== 'frame' && (titleLines.length > 0 || bodyLines.length > 0);
 
+  // Measure inline top/bottom vignette dimensions
+  let inlineVignetteW = 0;
+  let inlineVignetteH = 0;
+  const hasTopVignette = Boolean(illus && illusImg && illusImg.naturalWidth > 0 && illus.placement === 'top');
+  const hasBottomVignette = Boolean(illus && illusImg && illusImg.naturalWidth > 0 && illus.placement === 'bottom');
+  if ((hasTopVignette || hasBottomVignette) && illus && illusImg) {
+    const scale = Math.max(0.2, Math.min(1, illus.scalePercent / 100));
+    const aspect = illusImg.naturalHeight / illusImg.naturalWidth;
+    let w = contentW * scale;
+    let h = w * aspect;
+    const maxH = contentH * 0.42;
+    if (h > maxH) {
+      h = maxH;
+      w = h / aspect;
+    }
+    inlineVignetteW = w;
+    inlineVignetteH = h;
+  }
+
   let blockHeight = 0;
+  if (hasTopVignette) blockHeight += inlineVignetteH + bodyFontPx * 0.9;
   if (titleLines.length > 0) blockHeight += titleLines.length * titleLineH + bodyFontPx * 0.65;
   if (hasInlineOrnament && titleLines.length > 0) blockHeight += bodyFontPx * 1.1;
   if (epigraphLines.length > 0) blockHeight += epigraphLines.length * epigraphLineH + bodyFontPx * 0.8;
   if (bodyLines.length > 0) blockHeight += bodyLines.length * bodyLineH;
   if (hasInlineOrnament && titleLines.length === 0 && bodyLines.length > 0) blockHeight += bodyFontPx * 1.4;
+  if (hasBottomVignette) blockHeight += inlineVignetteH + bodyFontPx * 0.9;
   if (page.footerNote.trim()) blockHeight += noteFontPx * 2.2;
 
   let cursorY = contentY;
@@ -266,6 +352,21 @@ export function renderChapbookPageToCanvas(
   ctx.fillStyle = resolved.textColor;
   ctx.textBaseline = 'top';
   ctx.textAlign = resolved.align;
+
+  // Draw Top Vignette Illustration
+  if (hasTopVignette && illus && illusImg) {
+    const vx =
+      resolved.align === 'left'
+        ? contentX
+        : resolved.align === 'right'
+          ? contentX + contentW - inlineVignetteW
+          : contentX + (contentW - inlineVignetteW) / 2;
+    ctx.save();
+    ctx.globalAlpha = Math.max(0.08, Math.min(1, illus.opacity));
+    ctx.drawImage(illusImg, vx, cursorY, inlineVignetteW, inlineVignetteH);
+    ctx.restore();
+    cursorY += inlineVignetteH + bodyFontPx * 0.9;
+  }
 
   // Draw Title
   if (titleLines.length > 0) {
@@ -346,6 +447,26 @@ export function renderChapbookPageToCanvas(
     cursorY += bodyFontPx * 1.5;
   }
 
+  // Draw Bottom Vignette Illustration
+  if (hasBottomVignette && illus && illusImg) {
+    const availH = contentY + contentH - cursorY - (page.footerNote.trim() ? noteFontPx * 1.8 : 0);
+    if (availH > 16) {
+      const drawH = Math.min(inlineVignetteH, availH);
+      const drawW = drawH * (illusImg.naturalWidth / illusImg.naturalHeight);
+      const vx =
+        resolved.align === 'left'
+          ? contentX
+          : resolved.align === 'right'
+            ? contentX + contentW - drawW
+            : contentX + (contentW - drawW) / 2;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0.08, Math.min(1, illus.opacity));
+      ctx.drawImage(illusImg, vx, cursorY + bodyFontPx * 0.4, drawW, drawH);
+      ctx.restore();
+      cursorY += drawH + bodyFontPx * 0.8;
+    }
+  }
+
   // Footer note (date / signature / edition line)
   if (page.footerNote.trim()) {
     ctx.save();
@@ -408,4 +529,21 @@ export function renderChapbookPageToCanvas(
   }
 
   return canvas;
+}
+
+/**
+ * Async wrapper that ensures any attached page illustration is decoded before drawing.
+ */
+export async function renderChapbookPageToCanvasAsync(
+  page: ChapbookPage,
+  settings: BookletSettings,
+  options: PageRenderOptions
+): Promise<HTMLCanvasElement> {
+  const loadedIllustration = page.illustration?.dataUrl
+    ? await loadIllustrationImage(page.illustration.dataUrl)
+    : null;
+  return renderChapbookPageToCanvas(page, settings, {
+    ...options,
+    loadedIllustration,
+  });
 }

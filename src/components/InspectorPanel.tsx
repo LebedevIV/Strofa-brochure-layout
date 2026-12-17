@@ -1,10 +1,13 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   AlignCenter,
   AlignLeft,
   AlignRight,
+  ImagePlus,
   RotateCcw,
   SlidersHorizontal,
+  Sparkles,
+  Trash2,
   Type,
 } from 'lucide-react';
 import {
@@ -13,6 +16,8 @@ import {
   PAPER_TINTS,
   type BookletSettings,
   type ChapbookPage,
+  type IllustrationPlacement,
+  type PageIllustration,
   type PageKind,
   type PageOrnament,
   type PageStyleOverrides,
@@ -24,8 +29,10 @@ import {
   calculateSheetCountFromPages,
   calculateTotalPages,
   computePrintGeometry,
+  getRecommendedSettingsForFormat,
   resolvePageStyle,
 } from '../utils/imposition';
+import { computeIllustrationDpi } from '../utils/preflight';
 
 interface InspectorPanelProps {
   projectTitle: string;
@@ -57,8 +64,100 @@ const ORNAMENTS: Array<{ id: PageOrnament; label: string }> = [
   { id: 'frame', label: '▯ Рамка' },
 ];
 
+const ILLUSTRATION_PLACEMENTS: Array<{ id: IllustrationPlacement; label: string }> = [
+  { id: 'top', label: 'Сверху' },
+  { id: 'bottom', label: 'Снизу' },
+  { id: 'background', label: 'Фон' },
+  { id: 'full-bleed', label: 'Навылет' },
+];
+
 const INK_SWATCHES = ['#1D1B18', '#111827', '#3F2E26', '#253237', '#5C2C1D', '#EAE6DC'];
 const ACCENT_SWATCHES = ['#B4532A', '#8B3A2B', '#2F5D50', '#334E7B', '#7C5E3C', '#52525B'];
+
+async function readAndOptimizeIllustration(file: File): Promise<PageIllustration> {
+  const rawDataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Не удалось прочитать файл изображения.'));
+    reader.readAsDataURL(file);
+  });
+
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('Формат изображения не поддерживается браузером.'));
+    el.src = rawDataUrl;
+  });
+
+  const origW = Math.max(16, img.naturalWidth || img.width || 600);
+  const origH = Math.max(16, img.naturalHeight || img.height || 600);
+
+  // Preserve small crisp files (including small transparent PNGs/SVGs) verbatim
+  if (rawDataUrl.length <= 195_000 && (file.type === 'image/png' || file.type === 'image/jpeg')) {
+    return {
+      dataUrl: rawDataUrl,
+      naturalWidth: origW,
+      naturalHeight: origH,
+      placement: 'top',
+      scalePercent: 68,
+      opacity: 1,
+    };
+  }
+
+  // Normalize large images/WebP/SVG into a print-sharp JPEG/PNG that stays within cloud & localStorage budgets
+  const attemptEncode = (maxDim: number, quality: number, asPng: boolean) => {
+    const scale = Math.min(1, maxDim / Math.max(origW, origH));
+    const w = Math.max(16, Math.round(origW * scale));
+    const h = Math.max(16, Math.round(origH * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      if (!asPng) {
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, w, h);
+      }
+      ctx.drawImage(img, 0, 0, w, h);
+    }
+    const encoded = asPng
+      ? canvas.toDataURL('image/png')
+      : canvas.toDataURL('image/jpeg', quality);
+    return { dataUrl: encoded, width: w, height: h };
+  };
+
+  // Try transparent PNG first if source is PNG/SVG and fits comfortably
+  if (file.type === 'image/png' || file.type === 'image/svg+xml') {
+    const pngTry = attemptEncode(1400, 0.9, true);
+    if (pngTry.dataUrl.length <= 200_000) {
+      return {
+        dataUrl: pngTry.dataUrl,
+        naturalWidth: pngTry.width,
+        naturalHeight: pngTry.height,
+        placement: 'top',
+        scalePercent: 68,
+        opacity: 1,
+      };
+    }
+  }
+
+  let best = attemptEncode(1600, 0.86, false);
+  if (best.dataUrl.length > 205_000) {
+    best = attemptEncode(1350, 0.8, false);
+  }
+  if (best.dataUrl.length > 205_000) {
+    best = attemptEncode(1100, 0.74, false);
+  }
+
+  return {
+    dataUrl: best.dataUrl,
+    naturalWidth: best.width,
+    naturalHeight: best.height,
+    placement: 'top',
+    scalePercent: 68,
+    opacity: 1,
+  };
+}
 
 export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   projectTitle,
@@ -72,9 +171,16 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onResetPageStyle,
 }) => {
   const [tab, setTab] = useState<'page' | 'global'>('page');
+  const [imgError, setImgError] = useState<string | null>(null);
+  const [imgBusy, setImgBusy] = useState(false);
+  const illustrationInputRef = useRef<HTMLInputElement | null>(null);
+
   const resolved = resolvePageStyle(activePage, settings);
   const geom = computePrintGeometry(settings, { includeBleed: true });
   const totalPages = calculateTotalPages(settings.sheetCount);
+  const illustrationDpi = activePage.illustration
+    ? computeIllustrationDpi(activePage.illustration, settings)
+    : null;
 
   const updateStyle = (patch: Partial<PageStyleOverrides>) => {
     onUpdatePage(activePage.pageNumber, {
@@ -82,11 +188,47 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
     });
   };
 
+  const updateIllustration = (patch: Partial<PageIllustration>) => {
+    if (!activePage.illustration) return;
+    onUpdatePage(activePage.pageNumber, {
+      illustration: { ...activePage.illustration, ...patch },
+    });
+  };
+
+  const handleIllustrationUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setImgBusy(true);
+    setImgError(null);
+    try {
+      const nextImg = await readAndOptimizeIllustration(file);
+      // On covers, full-bleed or background looks great by default if portrait; otherwise top vignette
+      if (activePage.kind === 'cover') {
+        nextImg.placement = 'background';
+        nextImg.opacity = 0.25;
+      }
+      onUpdatePage(activePage.pageNumber, { illustration: nextImg });
+    } catch (err) {
+      setImgError(err instanceof Error ? err.message : 'Не удалось загрузить изображение.');
+    } finally {
+      setImgBusy(false);
+    }
+  };
+
   const handleFormatChange = (formatId: PaperFormatId) => {
     const preset = PAPER_FORMATS.find((f) => f.id === formatId);
     if (!preset) return;
     if (formatId === 'custom') {
       onUpdateSettings({ formatId: 'custom' });
+      return;
+    }
+    const newPageW = preset.sheetWidthMm / 2;
+    const currentMarginsTooWide =
+      settings.marginInnerMm + settings.marginOuterMm > newPageW * 0.45;
+    // Auto-adapt margins & font size when switching to micro-formats (A6→A7, A7→A8) or when margins would crush text
+    if (formatId === 'a6-half' || formatId === 'a7-half' || currentMarginsTooWide) {
+      onUpdateSettings(getRecommendedSettingsForFormat(formatId));
     } else {
       onUpdateSettings({
         formatId,
@@ -94,6 +236,10 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
         sheetHeightMm: preset.sheetHeightMm,
       });
     }
+  };
+
+  const handleApplyRecommendedPreset = () => {
+    onUpdateSettings(getRecommendedSettingsForFormat(settings.formatId));
   };
 
   return (
@@ -204,7 +350,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   <input
                     id="page-font-size"
                     type="range"
-                    min={7}
+                    min={5}
                     max={22}
                     step={0.5}
                     value={resolved.fontSizePt}
@@ -221,7 +367,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   <input
                     id="page-title-size"
                     type="range"
-                    min={10}
+                    min={6.5}
                     max={30}
                     step={0.5}
                     value={resolved.titleFontSizePt}
@@ -442,6 +588,177 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               </div>
             </section>
 
+            {/* Page / Cover Illustration & Vignette */}
+            <section className="space-y-3 pt-4 border-t border-[#E6E3DA] dark:border-[#222228]">
+              <div className="flex items-center justify-between">
+                <h2 className="text-xs font-semibold text-[#3C3A35] dark:text-[#D4D4DC]">
+                  Иллюстрация / виньетка
+                </h2>
+                {activePage.illustration && (
+                  <button
+                    type="button"
+                    onClick={() => onUpdatePage(activePage.pageNumber, { illustration: null })}
+                    className="inline-flex items-center gap-1 text-[11px] text-[#6B6760] dark:text-[#8E8E98] hover:text-[#C43E2F] transition-colors cursor-pointer"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    <span>Удалить</span>
+                  </button>
+                )}
+              </div>
+
+              <input
+                ref={illustrationInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                onChange={(e) => void handleIllustrationUpload(e)}
+                className="hidden"
+              />
+
+              {!activePage.illustration ? (
+                <button
+                  type="button"
+                  disabled={imgBusy}
+                  onClick={() => illustrationInputRef.current?.click()}
+                  className="w-full flex items-center justify-center gap-2 py-2.5 px-3 text-xs font-medium rounded-lg border border-dashed border-[#C7C1B4] dark:border-[#32323D] text-[#4A4741] dark:text-[#C5C5CE] hover:border-[#C85A32] hover:text-[#C85A32] transition-colors cursor-pointer"
+                >
+                  <ImagePlus className="w-4 h-4" />
+                  <span>{imgBusy ? 'Загрузка…' : 'Загрузить иллюстрацию (PNG/JPG/SVG)'}</span>
+                </button>
+              ) : (
+                <div className="space-y-3 p-3 rounded-lg bg-[#F1EFE8] dark:bg-[#18181E] border border-[#E2DFD5] dark:border-[#26262F]">
+                  <div className="flex items-center gap-2.5">
+                    <img
+                      src={activePage.illustration.dataUrl}
+                      alt="Превью иллюстрации"
+                      className="w-12 h-12 rounded object-cover border border-black/15 dark:border-white/15 shrink-0 bg-white"
+                    />
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="text-[11px] font-mono-tabular text-[#4A4741] dark:text-[#C5C5CE]">
+                        {activePage.illustration.naturalWidth}×{activePage.illustration.naturalHeight} px
+                      </div>
+                      {illustrationDpi && (
+                        <div
+                          className={`text-[11px] font-mono-tabular font-medium ${
+                            illustrationDpi.quality === 'excellent'
+                              ? 'text-[#2E7D6B] dark:text-[#66C7AF]'
+                              : illustrationDpi.quality === 'acceptable'
+                                ? 'text-[#B4532A] dark:text-[#F09A6A]'
+                                : 'text-[#C43E2F] dark:text-[#F07163]'
+                          }`}
+                        >
+                          {illustrationDpi.effectiveDpi} DPI ·{' '}
+                          {illustrationDpi.quality === 'excellent'
+                            ? 'Отлично для печати'
+                            : illustrationDpi.quality === 'acceptable'
+                              ? 'Ниже 300 DPI'
+                              : 'Низкое для печати'}
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => illustrationInputRef.current?.click()}
+                        className="text-[11px] text-[#C85A32] hover:underline cursor-pointer"
+                      >
+                        Заменить файл
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Placement selector */}
+                  <div className="space-y-1">
+                    <span className="block text-[11px] text-[#6B6760] dark:text-[#9A9AA6]">
+                      Расположение на полосе
+                    </span>
+                    <div className="grid grid-cols-2 gap-1">
+                      {ILLUSTRATION_PLACEMENTS.map((pl) => (
+                        <button
+                          key={pl.id}
+                          type="button"
+                          onClick={() =>
+                            updateIllustration({
+                              placement: pl.id,
+                              opacity:
+                                pl.id === 'background' && activePage.illustration!.opacity > 0.5
+                                  ? 0.25
+                                  : pl.id !== 'background' && activePage.illustration!.opacity < 0.35
+                                    ? 1
+                                    : activePage.illustration!.opacity,
+                            })
+                          }
+                          className={`py-1.5 px-2 text-[11px] rounded-md border transition-colors cursor-pointer ${
+                            activePage.illustration?.placement === pl.id
+                              ? 'border-[#C85A32] bg-[#C85A32]/12 text-[#C85A32] dark:text-[#F08860] font-medium'
+                              : 'border-[#DDD9CE] dark:border-[#2A2A34] bg-white dark:bg-[#121216] text-[#4A4741] dark:text-[#B4B4BE]'
+                          }`}
+                        >
+                          {pl.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Scale (for top/bottom vignette) & Opacity */}
+                  <div className="grid grid-cols-2 gap-2.5">
+                    {(activePage.illustration.placement === 'top' ||
+                      activePage.illustration.placement === 'bottom') && (
+                      <div className="space-y-1">
+                        <div className="flex justify-between text-[11px] text-[#6B6760] dark:text-[#9A9AA6]">
+                          <label htmlFor="ill-scale">Ширина</label>
+                          <span className="font-mono-tabular">
+                            {activePage.illustration.scalePercent}%
+                          </span>
+                        </div>
+                        <input
+                          id="ill-scale"
+                          type="range"
+                          min={20}
+                          max={100}
+                          step={2}
+                          value={activePage.illustration.scalePercent}
+                          onChange={(e) =>
+                            updateIllustration({ scalePercent: Number(e.target.value) })
+                          }
+                          className="w-full accent-[#C85A32]"
+                        />
+                      </div>
+                    )}
+
+                    <div
+                      className={
+                        activePage.illustration.placement === 'top' ||
+                        activePage.illustration.placement === 'bottom'
+                          ? 'space-y-1'
+                          : 'col-span-2 space-y-1'
+                      }
+                    >
+                      <div className="flex justify-between text-[11px] text-[#6B6760] dark:text-[#9A9AA6]">
+                        <label htmlFor="ill-opacity">Непрозрачность</label>
+                        <span className="font-mono-tabular">
+                          {Math.round(activePage.illustration.opacity * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        id="ill-opacity"
+                        type="range"
+                        min={0.1}
+                        max={1}
+                        step={0.05}
+                        value={activePage.illustration.opacity}
+                        onChange={(e) =>
+                          updateIllustration({ opacity: Number(e.target.value) })
+                        }
+                        className="w-full accent-[#C85A32]"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {imgError && (
+                <div className="text-[11px] text-[#C43E2F] dark:text-[#F07163]">{imgError}</div>
+              )}
+            </section>
+
             {/* Per-Page Header & Page Number */}
             <section className="space-y-2.5 pt-4 border-t border-[#E6E3DA] dark:border-[#222228]">
               <h2 className="text-xs font-semibold text-[#3C3A35] dark:text-[#D4D4DC]">
@@ -543,6 +860,16 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                     </option>
                   ))}
                 </select>
+                {settings.formatId !== 'custom' && (
+                  <button
+                    type="button"
+                    onClick={handleApplyRecommendedPreset}
+                    className="w-full mt-1.5 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium rounded-md border border-[#DDD9CE] dark:border-[#2B2B34] text-[#4A4741] dark:text-[#C5C5CE] hover:border-[#C85A32] hover:text-[#C85A32] transition-colors cursor-pointer"
+                  >
+                    <Sparkles className="w-3 h-3" />
+                    <span>Подобрать поля и кегль под формат</span>
+                  </button>
+                )}
               </div>
 
               {settings.formatId === 'custom' && (
@@ -557,7 +884,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                     <input
                       id="custom-sheet-w"
                       type="number"
-                      min={100}
+                      min={60}
                       max={500}
                       value={settings.sheetWidthMm}
                       onChange={(e) =>
@@ -576,7 +903,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                     <input
                       id="custom-sheet-h"
                       type="number"
-                      min={80}
+                      min={60}
                       max={450}
                       value={settings.sheetHeightMm}
                       onChange={(e) =>
@@ -761,7 +1088,24 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   value={settings.headerText}
                   onChange={(e) => onUpdateSettings({ headerText: e.target.value })}
                   placeholder="Например, название книги"
-                  className="w-full px-3 py-1.5 text-xs rounded-lg border border-[#DDD9CE] dark:border-[#2B2B34] bg-white dark:bg-[#1A1A20]"
+                  className="w-full px-3 py-1.5 text-xs rounded-lg border border-[#DDD9CE] dark:border-[#2B2B34] bg-white dark:bg-[#1A1A20] focus:outline-none focus:border-[#C85A32]"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="global-footer-input"
+                  className="block text-[11px] text-[#6B6760] dark:text-[#9A9AA6] mb-1"
+                >
+                  Нижний колонтитул (при скрытом номере)
+                </label>
+                <input
+                  id="global-footer-input"
+                  type="text"
+                  value={settings.footerText}
+                  onChange={(e) => onUpdateSettings({ footerText: e.target.value })}
+                  placeholder="Например, серия или год издания"
+                  className="w-full px-3 py-1.5 text-xs rounded-lg border border-[#DDD9CE] dark:border-[#2B2B34] bg-white dark:bg-[#1A1A20] focus:outline-none focus:border-[#C85A32]"
                 />
               </div>
 

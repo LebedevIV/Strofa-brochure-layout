@@ -107,7 +107,11 @@
         },
         "style": {
           "type": "object",
-          "description": "Per-page typography and decoration overrides."
+          "description": "Per-page typography and decoration overrides (supports A7/A8 micro-format sizes from 5pt)."
+        },
+        "illustration": {
+          "type": "object",
+          "description": "Optional page or cover illustration/vignette (dataUrl <= 220KB, naturalWidth, naturalHeight, placement, scalePercent, opacity, optional caption)."
         },
         "updatedBy": {
           "type": "string",

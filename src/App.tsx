@@ -1,14 +1,20 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
+  AlertTriangle,
   BookOpen,
+  BookPlus,
   Cloud,
+  Code2,
   FileDown,
   FolderKanban,
+  HelpCircle,
   Layers,
   Moon,
+  Redo2,
   SlidersHorizontal,
   Sun,
+  Undo2,
   X,
 } from 'lucide-react';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -18,7 +24,9 @@ import { InspectorPanel } from './components/InspectorPanel';
 import { ImpositionView } from './components/ImpositionView';
 import { Booklet3DViewer } from './components/Booklet3DViewer';
 import { ProjectsPanel } from './components/ProjectsPanel';
-import { PdfExportModal } from './components/PdfExportModal';
+import { PdfExportModal, type ExportModalTab } from './components/PdfExportModal';
+import { BulkImportModal } from './components/BulkImportModal';
+import { HelpView } from './components/HelpView';
 import {
   createEmptyChapbookProject,
   createSeedChapbookProject,
@@ -47,21 +55,53 @@ import {
   type WorkspaceTab,
 } from './types/chapbook';
 import { resizePagesForSheetCount } from './utils/imposition';
+import {
+  createHistoryState,
+  deleteLocalSnapshot,
+  listLocalSnapshots,
+  pushHistory,
+  redoHistory,
+  resetHistory,
+  saveLocalSnapshot,
+  undoHistory,
+  type HistoryState,
+  type ProjectBackupSnapshot,
+} from './utils/historyStack';
+import {
+  mergeCloudPagesWithLocal,
+  type PageEditConflict,
+} from './utils/collabMerge';
 
 const LOCAL_STORAGE_KEY = 'strofa_chapbook_project_v1';
 const THEME_STORAGE_KEY = 'strofa_theme_v1';
 
 function loadInitialProject(): ChapbookProject {
+  const embedded =
+    typeof window !== 'undefined' ? window.__STROFA_EMBEDDED_STATE__?.project : undefined;
+
   try {
     const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as ChapbookProject;
       if (parsed && parsed.settings && Array.isArray(parsed.pages) && parsed.pages.length >= 4) {
+        if (
+          embedded &&
+          embedded.settings &&
+          Array.isArray(embedded.pages) &&
+          embedded.pages.length >= 4 &&
+          (embedded.id !== parsed.id || (embedded.updatedAtMs || 0) > (parsed.updatedAtMs || 0))
+        ) {
+          return { ...embedded, isCloud: false };
+        }
         return { ...parsed, isCloud: false };
       }
     }
   } catch {
-    // Fallback to rich poetry seed
+    // Fallback cleanly when localStorage is unavailable
+  }
+
+  if (embedded && embedded.settings && Array.isArray(embedded.pages) && embedded.pages.length >= 4) {
+    return { ...embedded, isCloud: false };
   }
   return createSeedChapbookProject();
 }
@@ -72,7 +112,10 @@ function loadInitialDarkTheme(): boolean {
     if (saved === 'light') return false;
     if (saved === 'dark') return true;
   } catch {
-    // Default dark editorial studio
+    // Fallback to embedded standalone theme or default dark studio
+  }
+  if (typeof window !== 'undefined' && typeof window.__STROFA_EMBEDDED_STATE__?.isDark === 'boolean') {
+    return window.__STROFA_EMBEDDED_STATE__.isDark;
   }
   return true;
 }
@@ -80,7 +123,14 @@ function loadInitialDarkTheme(): boolean {
 function StudioApp() {
   const [isDark, setIsDark] = useState<boolean>(loadInitialDarkTheme);
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('editor');
-  const [project, setProject] = useState<ChapbookProject>(loadInitialProject);
+  const [history, setHistory] = useState<HistoryState<ChapbookProject>>(() =>
+    createHistoryState(loadInitialProject())
+  );
+  const project = history.present;
+  const canUndo = history.past.length > 0;
+  const canRedo = history.future.length > 0;
+
+  const [snapshots, setSnapshots] = useState<ProjectBackupSnapshot[]>(() => listLocalSnapshots());
   const [activePageNumber, setActivePageNumber] = useState<number>(5);
   const [editorViewMode, setEditorViewMode] = useState<'spread' | 'single'>(() =>
     typeof window !== 'undefined' && window.innerWidth < 768 ? 'single' : 'spread'
@@ -95,10 +145,59 @@ function StudioApp() {
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
+
   const [showGuides, setShowGuides] = useState<boolean>(true);
   const [zoom, setZoom] = useState<number>(1.0);
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState<boolean>(false);
-  const [pdfModalOpen, setPdfModalOpen] = useState<boolean>(false);
+  const [exportModalOpen, setExportModalOpen] = useState<boolean>(false);
+  const [exportModalTab, setExportModalTab] = useState<ExportModalTab>('pdf');
+  const [bulkImportOpen, setBulkImportOpen] = useState<boolean>(false);
+  const [toastNotice, setToastNotice] = useState<string | null>(null);
+  const [pageConflicts, setPageConflicts] = useState<PageEditConflict[]>([]);
+
+  const showToast = useCallback((msg: string) => {
+    setToastNotice(msg);
+    window.setTimeout(() => {
+      setToastNotice((curr) => (curr === msg ? null : curr));
+    }, 4000);
+  }, []);
+
+  const openExportModal = useCallback((tab: ExportModalTab = 'pdf') => {
+    setExportModalTab(tab);
+    setExportModalOpen(true);
+  }, []);
+
+  // Coalescing tracker for rapid typing Undo grouping
+  const lastEditMetaRef = useRef<{ key: string; atMs: number }>({ key: '', atMs: 0 });
+
+  const updateProjectWithHistory = useCallback(
+    (
+      updater: (prev: ChapbookProject) => ChapbookProject,
+      options?: { coalesceKey?: string; skipHistory?: boolean; resetStack?: boolean }
+    ) => {
+      setHistory((prevHist) => {
+        const nextProj = updater(prevHist.present);
+        if (Object.is(nextProj, prevHist.present)) return prevHist;
+        if (options?.resetStack) {
+          lastEditMetaRef.current = { key: '', atMs: 0 };
+          return resetHistory(nextProj);
+        }
+        if (options?.skipHistory) {
+          return { ...prevHist, present: nextProj };
+        }
+        const now = Date.now();
+        const key = options?.coalesceKey || '';
+        const shouldCoalesce =
+          Boolean(key) &&
+          prevHist.past.length > 0 &&
+          lastEditMetaRef.current.key === key &&
+          now - lastEditMetaRef.current.atMs < 950;
+        lastEditMetaRef.current = { key, atMs: now };
+        return pushHistory(prevHist, nextProj, { coalesce: shouldCoalesce });
+      });
+    },
+    []
+  );
 
   // Firebase Auth & Collaboration State
   const [user, setUser] = useState<User | null>(null);
@@ -173,13 +272,14 @@ function StudioApp() {
         setCloudProjects([]);
         setActiveCloudId(null);
         setCollaborators([]);
+        setPageConflicts([]);
         setSyncStatus('Локальное автосохранение');
       }
     });
     return unsub;
   }, [refreshCloudList]);
 
-  // Live Firestore real-time subscription when a cloud project is open
+  // Live Firestore real-time subscription with per-page conflict-safe merge
   const pendingPageTimersRef = useRef<Map<number, number>>(new Map());
   const pendingMetaTimerRef = useRef<number | null>(null);
   const currentUidRef = useRef<string | null>(null);
@@ -191,32 +291,45 @@ function StudioApp() {
     setSyncStatus('Синхронизация в реальном времени');
     const unsubscribe = subscribeToLiveCloudProject(activeCloudId, {
       onProjectUpdate: (meta, updatedBy) => {
-        setProject((prev) => {
-          // Avoid clobbering while user has a pending local metadata debounce unless from peer
-          if (pendingMetaTimerRef.current !== null && updatedBy === currentUidRef.current) {
-            return prev;
-          }
-          return {
-            ...prev,
-            ...meta,
-            isCloud: true,
-          };
-        });
-      },
-      onPagesUpdate: (remotePages, lastUpdatedBy) => {
-        setProject((prev) => {
-          const merged = remotePages.map((rp) => {
-            if (
-              pendingPageTimersRef.current.has(rp.pageNumber) &&
-              lastUpdatedBy === currentUidRef.current
-            ) {
-              const localVersion = prev.pages.find((p) => p.pageNumber === rp.pageNumber);
-              return localVersion || rp;
+        updateProjectWithHistory(
+          (prev) => {
+            if (pendingMetaTimerRef.current !== null && updatedBy === currentUidRef.current) {
+              return prev;
             }
-            return rp;
+            return {
+              ...prev,
+              ...meta,
+              isCloud: true,
+            };
+          },
+          { skipHistory: true }
+        );
+      },
+      onPagesUpdate: (remotePages) => {
+        const pendingSet = new Set(pendingPageTimersRef.current.keys());
+        let detectedConflicts: PageEditConflict[] = [];
+        updateProjectWithHistory(
+          (prev) => {
+            const { mergedPages, conflicts } = mergeCloudPagesWithLocal(
+              prev.pages,
+              remotePages,
+              pendingSet,
+              currentUidRef.current
+            );
+            detectedConflicts = conflicts;
+            return { ...prev, pages: mergedPages, isCloud: true };
+          },
+          { skipHistory: true }
+        );
+        if (detectedConflicts.length > 0) {
+          setPageConflicts((prev) => {
+            const byPage = new Map(prev.map((c) => [c.pageNumber, c]));
+            for (const c of detectedConflicts) {
+              byPage.set(c.pageNumber, c);
+            }
+            return Array.from(byPage.values());
           });
-          return { ...prev, pages: merged, isCloud: true };
-        });
+        }
       },
       onMembersUpdate: (members) => {
         setCollaborators(members);
@@ -228,7 +341,7 @@ function StudioApp() {
     });
 
     return unsubscribe;
-  }, [authReady, user, activeCloudId]);
+  }, [authReady, user, activeCloudId, updateProjectWithHistory]);
 
   // Update active page presence in Firestore when collaborating (throttled)
   useEffect(() => {
@@ -297,20 +410,134 @@ function StudioApp() {
     [activeCloudId, user]
   );
 
+  const syncProjectDiffToCloud = useCallback(
+    (prevProj: ChapbookProject, nextProj: ChapbookProject) => {
+      if (!activeCloudId || !user) return;
+      if (
+        prevProj.title !== nextProj.title ||
+        prevProj.author !== nextProj.author ||
+        JSON.stringify(prevProj.settings) !== JSON.stringify(nextProj.settings)
+      ) {
+        scheduleCloudMetaSave(nextProj);
+      }
+      if (prevProj.pages.length !== nextProj.pages.length) {
+        void syncCloudPageResize(activeCloudId, nextProj.pages, prevProj.pages.length, user.uid);
+        return;
+      }
+      for (let i = 0; i < nextProj.pages.length; i += 1) {
+        if (prevProj.pages[i] !== nextProj.pages[i]) {
+          scheduleCloudPageSave(nextProj.pages[i]);
+        }
+      }
+    },
+    [activeCloudId, user, scheduleCloudMetaSave, scheduleCloudPageSave]
+  );
+
+  // Undo / Redo Actions + Keyboard Shortcuts (Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y)
+  const handleUndo = useCallback(() => {
+    setHistory((prevHist) => {
+      if (prevHist.past.length === 0) return prevHist;
+      const nextHist = undoHistory(prevHist);
+      lastEditMetaRef.current = { key: '', atMs: 0 };
+      syncProjectDiffToCloud(prevHist.present, nextHist.present);
+      setActivePageNumber((curr) => Math.min(curr, nextHist.present.pages.length));
+      return nextHist;
+    });
+  }, [syncProjectDiffToCloud]);
+
+  const handleRedo = useCallback(() => {
+    setHistory((prevHist) => {
+      if (prevHist.future.length === 0) return prevHist;
+      const nextHist = redoHistory(prevHist);
+      lastEditMetaRef.current = { key: '', atMs: 0 };
+      syncProjectDiffToCloud(prevHist.present, nextHist.present);
+      setActivePageNumber((curr) => Math.min(curr, nextHist.present.pages.length));
+      return nextHist;
+    });
+  }, [syncProjectDiffToCloud]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      const isTextField =
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        (e.target as HTMLElement | null)?.isContentEditable;
+      if (isTextField) return;
+
+      const key = e.key.toLowerCase();
+      if (key === 'z' && !e.shiftKey) {
+        if (canUndo) {
+          e.preventDefault();
+          handleUndo();
+        }
+      } else if ((key === 'z' && e.shiftKey) || key === 'y') {
+        if (canRedo) {
+          e.preventDefault();
+          handleRedo();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [canUndo, canRedo, handleUndo, handleRedo]);
+
+  // Conflict Resolution Actions
+  const handleKeepLocalConflict = useCallback(
+    (conflict: PageEditConflict) => {
+      scheduleCloudPageSave(conflict.localPage);
+      setPageConflicts((prev) => prev.filter((c) => c.pageNumber !== conflict.pageNumber));
+      showToast(`Стр. ${conflict.pageNumber}: сохранена ваша версия.`);
+    },
+    [scheduleCloudPageSave, showToast]
+  );
+
+  const handleAcceptRemoteConflict = useCallback(
+    (conflict: PageEditConflict) => {
+      const existingTimer = pendingPageTimersRef.current.get(conflict.pageNumber);
+      if (existingTimer) {
+        window.clearTimeout(existingTimer);
+        pendingPageTimersRef.current.delete(conflict.pageNumber);
+      }
+      updateProjectWithHistory((prev) => ({
+        ...prev,
+        pages: prev.pages.map((p) =>
+          p.pageNumber === conflict.pageNumber ? conflict.remotePage : p
+        ),
+        updatedAtMs: Date.now(),
+      }));
+      setPageConflicts((prev) => prev.filter((c) => c.pageNumber !== conflict.pageNumber));
+      showToast(`Стр. ${conflict.pageNumber}: принята версия соавтора.`);
+    },
+    [updateProjectWithHistory, showToast]
+  );
+
   // Handlers
   const handleUpdatePage = useCallback(
     (pageNumber: number, patch: Partial<ChapbookPage>) => {
-      setProject((prev) => {
-        const nextPages = prev.pages.map((p) => {
-          if (p.pageNumber !== pageNumber) return p;
-          const updated: ChapbookPage = { ...p, ...patch };
-          scheduleCloudPageSave(updated);
-          return updated;
-        });
-        return { ...prev, pages: nextPages, updatedAtMs: Date.now() };
-      });
+      const isStructuralPatch =
+        'kind' in patch || 'illustration' in patch || 'style' in patch;
+      updateProjectWithHistory(
+        (prev) => {
+          const now = Date.now();
+          const nextPages = prev.pages.map((p) => {
+            if (p.pageNumber !== pageNumber) return p;
+            const updated: ChapbookPage = {
+              ...p,
+              ...patch,
+              updatedAtMs: now,
+              updatedBy: currentUidRef.current || p.updatedBy,
+            };
+            scheduleCloudPageSave(updated);
+            return updated;
+          });
+          return { ...prev, pages: nextPages, updatedAtMs: now };
+        },
+        { coalesceKey: isStructuralPatch ? '' : `page:${pageNumber}` }
+      );
     },
-    [scheduleCloudPageSave]
+    [scheduleCloudPageSave, updateProjectWithHistory]
   );
 
   const handleResetPageStyle = useCallback(
@@ -322,34 +549,42 @@ function StudioApp() {
 
   const handleUpdateProjectMeta = useCallback(
     (patch: { title?: string; author?: string }) => {
-      setProject((prev) => {
-        const next = { ...prev, ...patch, updatedAtMs: Date.now() };
-        scheduleCloudMetaSave(next);
-        return next;
-      });
+      updateProjectWithHistory(
+        (prev) => {
+          const next = { ...prev, ...patch, updatedAtMs: Date.now() };
+          scheduleCloudMetaSave(next);
+          return next;
+        },
+        { coalesceKey: 'meta' }
+      );
     },
-    [scheduleCloudMetaSave]
+    [scheduleCloudMetaSave, updateProjectWithHistory]
   );
 
   const handleUpdateSettings = useCallback(
     (patch: Partial<BookletSettings>) => {
-      setProject((prev) => {
-        const next: ChapbookProject = {
-          ...prev,
-          settings: { ...prev.settings, ...patch },
-          updatedAtMs: Date.now(),
-        };
-        scheduleCloudMetaSave(next);
-        return next;
-      });
+      const isTextOnly =
+        Object.keys(patch).every((k) => k === 'headerText' || k === 'footerText');
+      updateProjectWithHistory(
+        (prev) => {
+          const next: ChapbookProject = {
+            ...prev,
+            settings: { ...prev.settings, ...patch },
+            updatedAtMs: Date.now(),
+          };
+          scheduleCloudMetaSave(next);
+          return next;
+        },
+        { coalesceKey: isTextOnly ? 'settings-text' : '' }
+      );
     },
-    [scheduleCloudMetaSave]
+    [scheduleCloudMetaSave, updateProjectWithHistory]
   );
 
   const handleChangeSheetCount = useCallback(
     (rawSheets: number) => {
       const clamped = Math.max(1, Math.min(25, Math.round(rawSheets)));
-      setProject((prev) => {
+      updateProjectWithHistory((prev) => {
         if (clamped === prev.settings.sheetCount) return prev;
         const oldCount = prev.pages.length;
         const resizedPages = resizePagesForSheetCount(prev.pages, clamped);
@@ -367,13 +602,59 @@ function StudioApp() {
       });
       setActivePageNumber((curr) => Math.min(curr, clamped * 4));
     },
-    [activeCloudId, user, scheduleCloudMetaSave]
+    [activeCloudId, user, scheduleCloudMetaSave, updateProjectWithHistory]
   );
+
+  const handleApplyBulkImport = useCallback(
+    (nextProject: ChapbookProject, summaryText: string) => {
+      const prevCount = project.pages.length;
+      updateProjectWithHistory(() => nextProject);
+      if (activeCloudId && user) {
+        scheduleCloudMetaSave(nextProject);
+        void syncCloudPageResize(activeCloudId, nextProject.pages, prevCount, user.uid);
+      }
+      setActivePageNumber(5);
+      setActiveTab('editor');
+      showToast(summaryText);
+    },
+    [project.pages.length, activeCloudId, user, scheduleCloudMetaSave, updateProjectWithHistory, showToast]
+  );
+
+  const handleCreateSnapshot = useCallback(
+    (label: string) => {
+      setSnapshots(saveLocalSnapshot(project, label));
+    },
+    [project]
+  );
+
+  const handleRestoreSnapshot = useCallback(
+    (snap: ProjectBackupSnapshot) => {
+      const prevCount = project.pages.length;
+      const restored: ChapbookProject = {
+        ...snap.project,
+        isCloud: Boolean(activeCloudId),
+        updatedAtMs: Date.now(),
+      };
+      updateProjectWithHistory(() => restored);
+      if (activeCloudId && user) {
+        scheduleCloudMetaSave(restored);
+        void syncCloudPageResize(activeCloudId, restored.pages, prevCount, user.uid);
+      }
+      setActivePageNumber((curr) => Math.min(curr, restored.pages.length));
+      setActiveTab('editor');
+      showToast(`Восстановлен снимок «${snap.label}».`);
+    },
+    [project.pages.length, activeCloudId, user, scheduleCloudMetaSave, updateProjectWithHistory, showToast]
+  );
+
+  const handleDeleteSnapshot = useCallback((snapshotId: string) => {
+    setSnapshots(deleteLocalSnapshot(snapshotId));
+  }, []);
 
   const handleSaveCurrentToCloud = async () => {
     if (!user) return;
     const saved = await createCloudProject(project, user);
-    setProject(saved);
+    updateProjectWithHistory(() => saved, { skipHistory: true });
     setActiveCloudId(saved.id);
     setSyncStatus('Сохранено в облаке');
     await refreshCloudList(user.uid);
@@ -381,7 +662,7 @@ function StudioApp() {
 
   const handleToggleSharing = async (enabled: boolean) => {
     if (!user || !activeCloudId) return;
-    setProject((prev) => ({ ...prev, isShared: enabled }));
+    updateProjectWithHistory((prev) => ({ ...prev, isShared: enabled }), { skipHistory: true });
     await updateCloudProjectFields(activeCloudId, { isShared: enabled }, user.uid);
     await refreshCloudList(user.uid);
   };
@@ -390,12 +671,14 @@ function StudioApp() {
     if (!user) return;
     await joinSharedCloudProject(projectId, inviteCode, user);
     setActiveCloudId(projectId);
+    setPageConflicts([]);
     await refreshCloudList(user.uid);
     setActiveTab('editor');
   };
 
   const handleOpenCloudProject = (projectId: string) => {
     setActiveCloudId(projectId);
+    setPageConflicts([]);
     setActivePageNumber(1);
     setActiveTab('editor');
   };
@@ -405,7 +688,8 @@ function StudioApp() {
     await deleteCloudProjectById(projectId);
     if (activeCloudId === projectId) {
       setActiveCloudId(null);
-      setProject((prev) => ({ ...prev, isCloud: false }));
+      setPageConflicts([]);
+      updateProjectWithHistory((prev) => ({ ...prev, isCloud: false }), { skipHistory: true });
     }
     await refreshCloudList(user.uid);
   };
@@ -418,17 +702,19 @@ function StudioApp() {
   const navItems: Array<{
     id: WorkspaceTab;
     label: string;
+    mobileLabel: string;
     icon: React.ComponentType<{ className?: string }>;
   }> = [
-    { id: 'editor', label: 'Редактор', icon: BookOpen },
-    { id: 'imposition', label: 'Спуск полос', icon: Layers },
-    { id: 'preview3d', label: '3D-буклет', icon: BookOpen },
-    { id: 'projects', label: 'Проекты', icon: FolderKanban },
+    { id: 'editor', label: 'Редактор', mobileLabel: 'Редактор', icon: BookOpen },
+    { id: 'imposition', label: 'Спуск полос', mobileLabel: 'Спуск', icon: Layers },
+    { id: 'preview3d', label: '3D-буклет', mobileLabel: '3D', icon: BookOpen },
+    { id: 'projects', label: 'Проекты', mobileLabel: 'Проекты', icon: FolderKanban },
+    { id: 'help', label: 'Справка', mobileLabel: 'Справка', icon: HelpCircle },
   ];
 
   return (
     <div className="h-dvh w-screen flex flex-col overflow-hidden bg-[#F6F5F1] dark:bg-[#0B0B0D] text-[#171717] dark:text-[#EDEDEA]">
-      {/* Top Bar — Strict 3-Zone Contract: [Brand] — [4 single-line nav links] — [1 primary CTA] */}
+      {/* Top Bar — Strict 3-Zone Contract: [Brand] — [5 single-line nav links] — [1 primary CTA] */}
       <header className="h-14 shrink-0 px-4 sm:px-6 border-b border-[#DDD9CE] dark:border-[#222228] bg-[#FAF9F6] dark:bg-[#101014] flex items-center justify-between gap-4 sm:gap-8">
         {/* Zone 1: Brand wordmark only */}
         <button
@@ -439,8 +725,8 @@ function StudioApp() {
           Строфа
         </button>
 
-        {/* Zone 2: 4 clean single-line navigation links */}
-        <nav aria-label="Разделы студии" className="hidden md:flex items-center gap-7">
+        {/* Zone 2: 5 clean single-line navigation links */}
+        <nav aria-label="Разделы студии" className="hidden md:flex items-center gap-6 lg:gap-7">
           {navItems.map((item) => {
             const active = activeTab === item.id;
             return (
@@ -463,19 +749,19 @@ function StudioApp() {
           })}
         </nav>
 
-        {/* Zone 3: 1 Primary CTA */}
+        {/* Zone 3: 1 Primary CTA (PDF & Standalone HTML Export) */}
         <button
           type="button"
-          onClick={() => setPdfModalOpen(true)}
+          onClick={() => openExportModal('pdf')}
           className="inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-medium rounded-lg bg-[#C85A32] text-white hover:bg-[#B24B26] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
           <FileDown className="w-4 h-4" />
-          <span>Экспорт PDF</span>
+          <span>Экспорт</span>
         </button>
       </header>
 
-      {/* Workspace Sub-Bar: Clean Unboxed Metadata + Theme Toggle + Mobile Inspector Button */}
-      <div className="h-10 shrink-0 px-4 sm:px-6 border-b border-[#E5E2D8] dark:border-[#1E1E24] bg-[#F3F1EB] dark:bg-[#121217] flex items-center justify-between gap-3 text-xs">
+      {/* Workspace Sub-Bar: Clean Unboxed Metadata + Undo/Redo + Bulk Import + HTML + Theme */}
+      <div className="h-10 shrink-0 px-3 sm:px-6 border-b border-[#E5E2D8] dark:border-[#1E1E24] bg-[#F3F1EB] dark:bg-[#121217] flex items-center justify-between gap-2 sm:gap-3 text-xs">
         <div className="flex items-center gap-2 min-w-0 text-[#5C5952] dark:text-[#9A9AA6]">
           <span className="font-medium text-[#171717] dark:text-[#E8E8EE] truncate">
             {project.title}
@@ -501,12 +787,47 @@ function StudioApp() {
           )}
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {/* Undo / Redo */}
+          <div className="flex items-center rounded-md border border-[#DDD9CE] dark:border-[#2A2A33] overflow-hidden">
+            <button
+              type="button"
+              onClick={handleUndo}
+              disabled={!canUndo}
+              title="Отменить (Ctrl+Z)"
+              aria-label="Отменить последнее действие"
+              className="p-1.5 text-[#4A4741] dark:text-[#C5C5CE] hover:bg-black/5 dark:hover:bg-white/5 disabled:opacity-35 transition-colors cursor-pointer"
+            >
+              <Undo2 className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={handleRedo}
+              disabled={!canRedo}
+              title="Повторить (Ctrl+Shift+Z)"
+              aria-label="Повторить действие"
+              className="p-1.5 border-l border-[#DDD9CE] dark:border-[#2A2A33] text-[#4A4741] dark:text-[#C5C5CE] hover:bg-black/5 dark:hover:bg-white/5 disabled:opacity-35 transition-colors cursor-pointer"
+            >
+              <Redo2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setBulkImportOpen(true)}
+            title="Пакетный импорт стихов (.docx, .md, .txt)"
+            className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[#DDD9CE] dark:border-[#2A2A33] text-[#4A4741] dark:text-[#C5C5CE] hover:border-[#C85A32] hover:text-[#171717] dark:hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <BookPlus className="w-3.5 h-3.5 text-[#C85A32]" />
+            <span className="hidden md:inline">Импорт стихов</span>
+            <span className="md:hidden">Импорт</span>
+          </button>
+
           {activeTab === 'editor' && (
             <button
               type="button"
               onClick={() => setMobileInspectorOpen(true)}
-              className="lg:hidden inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[#DDD9CE] dark:border-[#2A2A33] text-xs font-medium text-[#2E2C28] dark:text-[#E0E0E6] cursor-pointer"
+              className="lg:hidden inline-flex items-center gap-1.5 px-2 py-1 rounded-md border border-[#DDD9CE] dark:border-[#2A2A33] text-xs font-medium text-[#2E2C28] dark:text-[#E0E0E6] cursor-pointer"
             >
               <SlidersHorizontal className="w-3.5 h-3.5" />
               <span>Настройки</span>
@@ -515,9 +836,20 @@ function StudioApp() {
 
           <button
             type="button"
+            onClick={() => openExportModal('html')}
+            aria-label="Экспорт всей программы в автономный HTML"
+            className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 rounded-md border border-[#DDD9CE] dark:border-[#2A2A33] text-[#4A4741] dark:text-[#C5C5CE] hover:border-[#C85A32] hover:text-[#171717] dark:hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Code2 className="w-3.5 h-3.5 text-[#C85A32]" />
+            <span className="hidden md:inline">HTML-копия</span>
+            <span className="md:hidden">HTML</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setIsDark((d) => !d)}
             aria-label={isDark ? 'Включить светлую тему' : 'Включить тёмную тему'}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[#DDD9CE] dark:border-[#2A2A33] text-[#4A4741] dark:text-[#C5C5CE] hover:text-[#171717] dark:hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 rounded-md border border-[#DDD9CE] dark:border-[#2A2A33] text-[#4A4741] dark:text-[#C5C5CE] hover:text-[#171717] dark:hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             {isDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
             <span className="hidden sm:inline">{isDark ? 'Светлая' : 'Тёмная'}</span>
@@ -525,8 +857,42 @@ function StudioApp() {
         </div>
       </div>
 
+      {/* Non-destructive Per-Page Cloud Collaboration Conflict Bar */}
+      {pageConflicts.length > 0 && (
+        <div className="shrink-0 px-4 sm:px-6 py-2 bg-[#B4532A]/12 border-b border-[#B4532A]/35 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 text-[#7A3015] dark:text-[#F4B494]">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>
+              Соавтор одновременно изменил стр. {pageConflicts[0].pageNumber}. Ваша правка сохранена на экране — выберите вариант:
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => handleKeepLocalConflict(pageConflicts[0])}
+              className="px-2.5 py-1 rounded-md bg-[#C85A32] text-white font-medium hover:bg-[#B24B26] cursor-pointer"
+            >
+              Оставить мою версию
+            </button>
+            <button
+              type="button"
+              onClick={() => handleAcceptRemoteConflict(pageConflicts[0])}
+              className="px-2.5 py-1 rounded-md border border-[#B4532A]/45 text-[#7A3015] dark:text-[#F4B494] hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+            >
+              Принять версию соавтора
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Main Workspace Area */}
       <main className="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden relative">
+        {toastNotice && (
+          <div className="fixed bottom-16 md:bottom-5 left-1/2 -translate-x-1/2 z-40 px-4 py-2 rounded-lg bg-[#171717] dark:bg-[#23232C] text-white text-xs shadow-lg border border-white/10">
+            {toastNotice}
+          </div>
+        )}
+
         {activeTab === 'editor' && (
           <>
             <PageStripSidebar
@@ -611,7 +977,7 @@ function StudioApp() {
               setActivePageNumber(pageNum);
               setActiveTab('editor');
             }}
-            onOpenPdfExport={() => setPdfModalOpen(true)}
+            onOpenPdfExport={() => openExportModal('pdf')}
           />
         )}
 
@@ -637,6 +1003,7 @@ function StudioApp() {
             loadingCloudList={loadingCloudList}
             collaborators={collaborators}
             syncStatus={syncStatus}
+            snapshots={snapshots}
             initialJoinProjectId={inviteParams.projectId}
             initialJoinCode={inviteParams.code}
             onSignIn={async () => {
@@ -655,7 +1022,8 @@ function StudioApp() {
                 user?.displayName || author
               );
               setActiveCloudId(null);
-              setProject(fresh);
+              setPageConflicts([]);
+              updateProjectWithHistory(() => fresh, { resetStack: true });
               setActivePageNumber(1);
               setActiveTab('editor');
             }}
@@ -665,7 +1033,8 @@ function StudioApp() {
                 user?.displayName || 'А. Соколов'
               );
               setActiveCloudId(null);
-              setProject(demo);
+              setPageConflicts([]);
+              updateProjectWithHistory(() => demo, { resetStack: true });
               setActivePageNumber(5);
               setActiveTab('editor');
             }}
@@ -673,14 +1042,35 @@ function StudioApp() {
             onDeleteCloudProject={handleDeleteCloudProject}
             onToggleSharing={handleToggleSharing}
             onJoinSharedProject={handleJoinSharedProject}
+            onOpenStandaloneExport={() => openExportModal('html')}
+            onOpenBulkImport={() => setBulkImportOpen(true)}
+            onImportJsonProject={(imported) => {
+              setActiveCloudId(null);
+              setPageConflicts([]);
+              updateProjectWithHistory(() => imported, { resetStack: true });
+              setActivePageNumber(1);
+              setActiveTab('editor');
+            }}
+            onCreateSnapshot={handleCreateSnapshot}
+            onRestoreSnapshot={handleRestoreSnapshot}
+            onDeleteSnapshot={handleDeleteSnapshot}
+          />
+        )}
+
+        {activeTab === 'help' && (
+          <HelpView
+            isDarkTheme={isDark}
+            onJumpToEditor={() => setActiveTab('editor')}
+            onJumpTo3D={() => setActiveTab('preview3d')}
+            onOpenStandaloneExport={() => openExportModal('html')}
           />
         )}
       </main>
 
-      {/* Mobile Compact Bottom Navigation (<= 48px so header+nav <= 13% of 844px mobile viewport) */}
+      {/* Mobile Compact Bottom Navigation */}
       <nav
         aria-label="Мобильная навигация"
-        className="md:hidden h-12 shrink-0 border-t border-[#DDD9CE] dark:border-[#222228] bg-[#FAF9F6] dark:bg-[#101014] grid grid-cols-4"
+        className="md:hidden h-12 shrink-0 border-t border-[#DDD9CE] dark:border-[#222228] bg-[#FAF9F6] dark:bg-[#101014] grid grid-cols-5"
       >
         {navItems.map((item) => {
           const active = activeTab === item.id;
@@ -689,23 +1079,37 @@ function StudioApp() {
               key={item.id}
               type="button"
               onClick={() => setActiveTab(item.id)}
-              className={`flex items-center justify-center text-xs font-medium transition-colors cursor-pointer ${
+              className={`flex items-center justify-center text-[11px] font-medium transition-colors cursor-pointer ${
                 active
                   ? 'text-[#C85A32] dark:text-[#F08860] border-t-2 border-[#C85A32]'
                   : 'text-[#625E57] dark:text-[#9696A2]'
               }`}
             >
-              <span className="truncate px-1">{item.label}</span>
+              <span className="truncate px-1">{item.mobileLabel}</span>
             </button>
           );
         })}
       </nav>
 
-      {/* High-Resolution PDF Export Modal */}
+      {/* Unified High-Resolution PDF (Vector + Raster + Preflight) & Standalone HTML Export Modal */}
       <PdfExportModal
         project={project}
-        isOpen={pdfModalOpen}
-        onClose={() => setPdfModalOpen(false)}
+        isDarkTheme={isDark}
+        isOpen={exportModalOpen}
+        initialTab={exportModalTab}
+        onClose={() => setExportModalOpen(false)}
+        onJumpToPage={(pageNum) => {
+          setActivePageNumber(pageNum);
+          setActiveTab('editor');
+        }}
+      />
+
+      {/* Bulk Poem Import Modal (.docx / .md / .txt) */}
+      <BulkImportModal
+        project={project}
+        isOpen={bulkImportOpen}
+        onClose={() => setBulkImportOpen(false)}
+        onApplyImport={handleApplyBulkImport}
       />
     </div>
   );

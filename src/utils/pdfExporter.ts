@@ -1,7 +1,13 @@
 import { jsPDF } from 'jspdf';
 import type { ChapbookProject, PdfExportOptions } from '../types/chapbook';
 import { calculateSaddleStitchImposition, computePrintGeometry } from './imposition';
-import { renderChapbookPageToCanvas } from './pageRenderer';
+import { renderChapbookPageToCanvasAsync } from './pageRenderer';
+import {
+  loadVectorPdfFonts,
+  registerVectorFontsInDoc,
+  type VectorFontBundle,
+} from './vectorPdfFonts';
+import { renderChapbookPageToVectorPdf } from './vectorPdfRenderer';
 
 export interface PdfProgress {
   current: number;
@@ -72,14 +78,25 @@ function rotateCanvas180(source: HTMLCanvasElement): HTMLCanvasElement {
 /**
  * Generates a print-house quality PDF (duplex saddle-stitch imposition or sequential reader PDF)
  * with exact millimeter dimensions, bleed, creep compensation, and vector crop/fold marks.
+ * Supports both Vector Cyrillic TTF output (infinitely sharp, searchable, tiny file size) and
+ * Raster PNG output (300/450/600 DPI exact web-font parity).
  */
 export async function exportChapbookToPdf(
   project: ChapbookProject,
   options: PdfExportOptions,
-  onProgress?: (progress: PdfProgress) => void
+  onProgress?: (progress: PdfProgress) => void,
+  preloadedFonts?: VectorFontBundle
 ): Promise<Blob> {
-  if (typeof document !== 'undefined' && document.fonts) {
+  const isVector = (options.renderEngine || 'vector') === 'vector';
+
+  if (!isVector && typeof document !== 'undefined' && document.fonts) {
     await document.fonts.ready;
+  }
+
+  let fontBundle: VectorFontBundle | null = null;
+  if (isVector) {
+    onProgress?.({ current: 0, total: 1, label: 'Подключение векторных кириллических шрифтов…' });
+    fontBundle = await loadVectorPdfFonts(preloadedFonts);
   }
 
   const { settings, pages } = project;
@@ -103,6 +120,10 @@ export async function exportChapbookToPdf(
       compress: true,
     });
 
+    if (isVector && fontBundle) {
+      registerVectorFontsInDoc(doc, fontBundle);
+    }
+
     for (let i = 0; i < pages.length; i += 1) {
       const page = pages[i];
       if (i > 0) doc.addPage([pdfW, pdfH], orientation);
@@ -110,24 +131,46 @@ export async function exportChapbookToPdf(
       onProgress?.({
         current: i + 1,
         total: pages.length,
-        label: `Рендеринг полосы ${page.pageNumber} из ${pages.length} (${options.dpi} DPI)…`,
+        label: isVector
+          ? `Векторная полоса ${page.pageNumber} из ${pages.length}…`
+          : `Рендеринг полосы ${page.pageNumber} из ${pages.length} (${options.dpi} DPI)…`,
       });
 
       const side: 'left' | 'right' = page.pageNumber % 2 === 0 ? 'left' : 'right';
-      const canvas = renderChapbookPageToCanvas(page, settings, {
-        pxPerMm,
-        side,
-        bleedMm,
-        creepShiftMm: 0,
-      });
-
       const trimX = cropMargin + bleedMm;
       const trimY = cropMargin + bleedMm;
-      const imgX = side === 'left' ? cropMargin : trimX;
-      const imgW = geom.pageWidthMm + bleedMm;
-      const imgH = geom.pageHeightMm + bleedMm * 2;
 
-      doc.addImage(canvas.toDataURL('image/png'), 'PNG', imgX, cropMargin, imgW, imgH, undefined, 'FAST');
+      if (isVector) {
+        renderChapbookPageToVectorPdf(doc, page, settings, {
+          trimX,
+          trimY,
+          side,
+          bleedMm,
+          bleedAllSides: true,
+          creepShiftMm: 0,
+        });
+      } else {
+        const canvas = await renderChapbookPageToCanvasAsync(page, settings, {
+          pxPerMm,
+          side,
+          bleedMm,
+          bleedAllSides: true,
+          creepShiftMm: 0,
+        });
+        const imgX = cropMargin;
+        const imgW = geom.pageWidthMm + bleedMm * 2;
+        const imgH = geom.pageHeightMm + bleedMm * 2;
+        doc.addImage(
+          canvas.toDataURL('image/png'),
+          'PNG',
+          imgX,
+          cropMargin,
+          imgW,
+          imgH,
+          undefined,
+          'FAST'
+        );
+      }
 
       if (options.includeCropMarks) {
         drawVectorPrintMarks(doc, trimX, trimY, geom.pageWidthMm, geom.pageHeightMm, bleedMm, {
@@ -161,6 +204,10 @@ export async function exportChapbookToPdf(
     format: [pdfW, pdfH],
     compress: true,
   });
+
+  if (isVector && fontBundle) {
+    registerVectorFontsInDoc(doc, fontBundle);
+  }
 
   const pageMap = new Map(pages.map((p) => [p.pageNumber, p]));
   const trimX = geom.cropMarginMm + bleedMm;
@@ -198,49 +245,83 @@ export async function exportChapbookToPdf(
       onProgress?.({
         current: sideCounter,
         total: totalSides,
-        label: `Лист ${sheet.sheetIndex}/${sheets.length} (${sideInfo.kind === 'front' ? 'лицо' : 'оборот'} · стр. ${sideInfo.leftNum} | ${sideInfo.rightNum})…`,
+        label: `${isVector ? 'Векторный лист' : 'Лист'} ${sheet.sheetIndex}/${sheets.length} (${sideInfo.kind === 'front' ? 'лицо' : 'оборот'} · стр. ${sideInfo.leftNum} | ${sideInfo.rightNum})…`,
       });
 
       const leftPage = pageMap.get(sideInfo.leftNum) || pages[0];
       const rightPage = pageMap.get(sideInfo.rightNum) || pages[0];
 
-      const leftCanvas = renderChapbookPageToCanvas(leftPage, settings, {
-        pxPerMm,
-        side: 'left',
-        bleedMm,
-        creepShiftMm: sheet.creepOffsetMm,
-      });
-      const rightCanvas = renderChapbookPageToCanvas(rightPage, settings, {
-        pxPerMm,
-        side: 'right',
-        bleedMm,
-        creepShiftMm: sheet.creepOffsetMm,
-      });
+      if (isVector) {
+        if (sideInfo.rotate180) {
+          // Standard PDF 180-degree page rotation around sheet center for long-edge duplex
+          const internalPdf = doc.internal as unknown as {
+            scaleFactor: number;
+            write: (cmd: string) => void;
+          };
+          const scale = internalPdf.scaleFactor;
+          const wPt = (pdfW * scale).toFixed(4);
+          const hPt = (pdfH * scale).toFixed(4);
+          internalPdf.write(`q -1 0 0 -1 ${wPt} ${hPt} cm`);
+        }
 
-      // Combine left + right half into one exact physical sheet canvas (including bleed)
-      const spreadCanvas = document.createElement('canvas');
-      spreadCanvas.width = leftCanvas.width + rightCanvas.width;
-      spreadCanvas.height = Math.max(leftCanvas.height, rightCanvas.height);
-      const sCtx = spreadCanvas.getContext('2d');
-      if (sCtx) {
-        sCtx.drawImage(leftCanvas, 0, 0);
-        sCtx.drawImage(rightCanvas, leftCanvas.width, 0);
+        renderChapbookPageToVectorPdf(doc, leftPage, settings, {
+          trimX,
+          trimY,
+          side: 'left',
+          bleedMm,
+          creepShiftMm: sheet.creepOffsetMm,
+        });
+
+        renderChapbookPageToVectorPdf(doc, rightPage, settings, {
+          trimX: trimX + geom.pageWidthMm,
+          trimY,
+          side: 'right',
+          bleedMm,
+          creepShiftMm: sheet.creepOffsetMm,
+        });
+
+        if (sideInfo.rotate180) {
+          const internalPdf = doc.internal as unknown as { write: (cmd: string) => void };
+          internalPdf.write('Q');
+        }
+      } else {
+        const leftCanvas = await renderChapbookPageToCanvasAsync(leftPage, settings, {
+          pxPerMm,
+          side: 'left',
+          bleedMm,
+          creepShiftMm: sheet.creepOffsetMm,
+        });
+        const rightCanvas = await renderChapbookPageToCanvasAsync(rightPage, settings, {
+          pxPerMm,
+          side: 'right',
+          bleedMm,
+          creepShiftMm: sheet.creepOffsetMm,
+        });
+
+        const spreadCanvas = document.createElement('canvas');
+        spreadCanvas.width = leftCanvas.width + rightCanvas.width;
+        spreadCanvas.height = Math.max(leftCanvas.height, rightCanvas.height);
+        const sCtx = spreadCanvas.getContext('2d');
+        if (sCtx) {
+          sCtx.drawImage(leftCanvas, 0, 0);
+          sCtx.drawImage(rightCanvas, leftCanvas.width, 0);
+        }
+
+        const finalCanvas = sideInfo.rotate180 ? rotateCanvas180(spreadCanvas) : spreadCanvas;
+        const spreadImgW = geom.sheetWidthMm + bleedMm * 2;
+        const spreadImgH = geom.sheetHeightMm + bleedMm * 2;
+
+        doc.addImage(
+          finalCanvas.toDataURL('image/png'),
+          'PNG',
+          geom.cropMarginMm,
+          geom.cropMarginMm,
+          spreadImgW,
+          spreadImgH,
+          undefined,
+          'FAST'
+        );
       }
-
-      const finalCanvas = sideInfo.rotate180 ? rotateCanvas180(spreadCanvas) : spreadCanvas;
-      const spreadImgW = geom.sheetWidthMm + bleedMm * 2;
-      const spreadImgH = geom.sheetHeightMm + bleedMm * 2;
-
-      doc.addImage(
-        finalCanvas.toDataURL('image/png'),
-        'PNG',
-        geom.cropMarginMm,
-        geom.cropMarginMm,
-        spreadImgW,
-        spreadImgH,
-        undefined,
-        'FAST'
-      );
 
       if (options.includeCropMarks || options.includeFoldMarks) {
         drawVectorPrintMarks(doc, trimX, trimY, geom.sheetWidthMm, geom.sheetHeightMm, bleedMm, {

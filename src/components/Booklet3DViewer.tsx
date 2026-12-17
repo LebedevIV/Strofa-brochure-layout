@@ -11,7 +11,10 @@ import {
 } from 'lucide-react';
 import type { BookletSettings, ChapbookPage } from '../types/chapbook';
 import { computePrintGeometry, getBookletSpreads } from '../utils/imposition';
-import { renderChapbookPageToCanvas } from '../utils/pageRenderer';
+import {
+  loadIllustrationImage,
+  renderChapbookPageToCanvas,
+} from '../utils/pageRenderer';
 
 interface Booklet3DViewerProps {
   pages: ChapbookPage[];
@@ -502,6 +505,24 @@ export const Booklet3DViewer: React.FC<Booklet3DViewerProps> = ({
       tex.anisotropy = maxAniso;
       tex.needsUpdate = true;
       textureCache.set(key, tex);
+
+      if (pageObj.illustration?.dataUrl) {
+        const expectedDataUrl = pageObj.illustration.dataUrl;
+        void loadIllustrationImage(expectedDataUrl).then((img) => {
+          if (!img || textureCache.get(key) !== tex) return;
+          const updatedCanvas = renderChapbookPageToCanvas(pageObj, settingsRef.current, {
+            pxPerMm: isSoftwareGl ? 5.2 : 7.0,
+            side,
+            bleedMm: 0,
+            addPaperGrain: true,
+            addSpineShading: true,
+            loadedIllustration: img,
+          });
+          tex.image = updatedCanvas;
+          tex.needsUpdate = true;
+        });
+      }
+
       return tex;
     };
 

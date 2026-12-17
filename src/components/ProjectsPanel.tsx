@@ -1,15 +1,21 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
+  BookPlus,
   Cloud,
+  Code2,
   Copy,
+  Download,
   FolderOpen,
+  History,
   Link2,
   LogIn,
   LogOut,
   Plus,
+  RotateCcw,
   Share2,
   Trash2,
+  Upload,
   UserPlus,
   Users,
 } from 'lucide-react';
@@ -19,6 +25,9 @@ import type {
   CollaboratorPresence,
 } from '../types/chapbook';
 import { PAPER_FORMATS } from '../types/chapbook';
+import type { ProjectBackupSnapshot } from '../utils/historyStack';
+import { triggerBlobDownload } from '../utils/pdfExporter';
+import { isRunningStandaloneHtml } from '../utils/standaloneHtml';
 
 interface ProjectsPanelProps {
   user: User | null;
@@ -28,6 +37,7 @@ interface ProjectsPanelProps {
   loadingCloudList: boolean;
   collaborators: CollaboratorPresence[];
   syncStatus: string;
+  snapshots: ProjectBackupSnapshot[];
   initialJoinProjectId?: string;
   initialJoinCode?: string;
   onSignIn: () => Promise<void>;
@@ -39,6 +49,12 @@ interface ProjectsPanelProps {
   onDeleteCloudProject: (projectId: string) => Promise<void>;
   onToggleSharing: (enabled: boolean) => Promise<void>;
   onJoinSharedProject: (projectId: string, inviteCode: string) => Promise<void>;
+  onOpenStandaloneExport: () => void;
+  onOpenBulkImport: () => void;
+  onImportJsonProject: (imported: ChapbookProject) => void;
+  onCreateSnapshot: (label: string) => void;
+  onRestoreSnapshot: (snap: ProjectBackupSnapshot) => void;
+  onDeleteSnapshot: (snapshotId: string) => void;
 }
 
 export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
@@ -49,6 +65,7 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
   loadingCloudList,
   collaborators,
   syncStatus,
+  snapshots,
   initialJoinProjectId = '',
   initialJoinCode = '',
   onSignIn,
@@ -60,18 +77,66 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
   onDeleteCloudProject,
   onToggleSharing,
   onJoinSharedProject,
+  onOpenStandaloneExport,
+  onOpenBulkImport,
+  onImportJsonProject,
+  onCreateSnapshot,
+  onRestoreSnapshot,
+  onDeleteSnapshot,
 }) => {
   const [newTitle, setNewTitle] = useState('');
   const [newAuthor, setNewAuthor] = useState('');
   const [newSheets, setNewSheets] = useState(10);
+  const [snapshotLabel, setSnapshotLabel] = useState('');
 
   const [joinId, setJoinId] = useState(initialJoinProjectId);
   const [joinCode, setJoinCode] = useState(initialJoinCode);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const isOwner = !currentProject.isCloud || currentProject.ownerId === user?.uid;
+  const isLocalFileMode =
+    typeof window !== 'undefined' && window.location.protocol === 'file:';
+  const isStandalone = isRunningStandaloneHtml();
+
+  const handleExportJson = () => {
+    const payload = JSON.stringify({ ...currentProject, isCloud: false }, null, 2);
+    const blob = new Blob([payload], { type: 'application/json;charset=utf-8' });
+    const slug = (currentProject.title || 'strofa')
+      .toLowerCase()
+      .replace(/[^a-zа-яё0-9]+/gi, '_')
+      .replace(/^_|_$/g, '');
+    triggerBlobDownload(blob, `${slug || 'strofa'}_project.json`);
+    setFeedback('Резервная копия проекта (.json) сохранена.');
+  };
+
+  const handleImportJsonFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as ChapbookProject;
+      if (
+        !parsed ||
+        typeof parsed !== 'object' ||
+        !parsed.settings ||
+        !Array.isArray(parsed.pages) ||
+        parsed.pages.length < 4
+      ) {
+        throw new Error('Файл не содержит корректный проект «Строфы».');
+      }
+      onImportJsonProject({ ...parsed, isCloud: false, updatedAtMs: Date.now() });
+      setErrorText(null);
+      setFeedback(`Проект «${parsed.title || 'Без названия'}» успешно загружен.`);
+    } catch (err) {
+      setErrorText(
+        err instanceof Error ? err.message : 'Не удалось прочитать JSON-файл проекта.'
+      );
+    }
+  };
 
   const handleCopyInvite = async () => {
     const baseUrl = `${window.location.origin}${window.location.pathname}`;
@@ -181,6 +246,159 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
             {errorText}
           </div>
         )}
+
+        {/* Standalone Offline HTML & Portable JSON Transfer */}
+        <section className="p-5 rounded-xl border border-[#DDD9CE] dark:border-[#24242C] bg-white dark:bg-[#131317] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-1 max-w-2xl">
+            <div className="flex items-center gap-2 text-xs font-semibold text-[#C85A32] dark:text-[#F08860]">
+              <Code2 className="w-4 h-4 shrink-0" />
+              <span>
+                {isStandalone
+                  ? 'Автономный режим активен'
+                  : 'Автономная HTML-версия и перенос проектов'}
+              </span>
+            </div>
+            <p className="text-xs text-[#5C5952] dark:text-[#9E9EA8] leading-relaxed">
+              {isLocalFileMode
+                ? 'Вы открыли автономную HTML-копию напрямую с устройства (file://). Весь редактор, 3D-буклет, спуск полос, справка и экспорт PDF работают без интернета; облачный вход Google доступен при открытии по адресу https://.'
+                : 'Выгрузите точную копию всей программы «Строфа» в один файл .html для работы на смартфонах и компьютерах без интернета и AI Studio, или сохраните сборник в файл .json.'}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={onOpenStandaloneExport}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg bg-[#C85A32] text-white hover:bg-[#B24B26] transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <Code2 className="w-3.5 h-3.5" />
+              <span>Скачать HTML-копию программы</span>
+            </button>
+            <button
+              type="button"
+              onClick={onOpenBulkImport}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-[#DDD9CE] dark:border-[#2B2B34] hover:border-[#C85A32] transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <BookPlus className="w-3.5 h-3.5 text-[#C85A32]" />
+              <span>Импорт стихов (.docx/.md/.txt)</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleExportJson}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-[#DDD9CE] dark:border-[#2B2B34] hover:border-[#C85A32] transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Экспорт .json</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-[#DDD9CE] dark:border-[#2B2B34] hover:border-[#C85A32] transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>Импорт .json</span>
+            </button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".json,application/json"
+              onChange={(e) => void handleImportJsonFile(e)}
+              className="hidden"
+            />
+          </div>
+        </section>
+
+        {/* Local Snapshots / Checkpoints */}
+        <section className="p-5 rounded-xl border border-[#DDD9CE] dark:border-[#24242C] bg-white dark:bg-[#131317] space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[#171717] dark:text-[#EDEDEA]">
+                <History className="w-4 h-4 text-[#C85A32]" />
+                <span>Локальные снимки (резервные точки восстановления)</span>
+              </div>
+              <p className="text-[11px] text-[#5C5952] dark:text-[#9E9EA8]">
+                Фиксируйте удачные версии перед сменой формата или массовым импортом — восстановление работает мгновенно и офлайн.
+              </p>
+            </div>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                onCreateSnapshot(
+                  snapshotLabel.trim() || `${currentProject.title} (${new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })})`
+                );
+                setSnapshotLabel('');
+                setFeedback('Локальный снимок макета сохранён.');
+              }}
+              className="flex items-center gap-2 shrink-0"
+            >
+              <input
+                type="text"
+                value={snapshotLabel}
+                onChange={(e) => setSnapshotLabel(e.target.value)}
+                placeholder="Название снимка…"
+                aria-label="Название локального снимка"
+                className="w-44 sm:w-52 px-3 py-1.5 text-xs rounded-lg border border-[#DDD9CE] dark:border-[#2B2B34] bg-[#FAF9F6] dark:bg-[#1A1A20]"
+              />
+              <button
+                type="submit"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-[#C85A32] text-[#C85A32] dark:text-[#F08860] hover:bg-[#C85A32]/10 transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Создать снимок</span>
+              </button>
+            </form>
+          </div>
+
+          {snapshots.length === 0 ? (
+            <p className="text-xs text-[#6B6760] dark:text-[#8E8E98]">
+              Снимков пока нет. Нажмите «Создать снимок», чтобы сохранить текущую версию в браузере.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {snapshots.map((snap) => (
+                <div
+                  key={snap.id}
+                  className="p-3 rounded-lg border border-[#E6E3DA] dark:border-[#23232C] bg-[#FAF9F6] dark:bg-[#18181F] flex items-center justify-between gap-2"
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium truncate">{snap.label}</div>
+                    <div className="text-[11px] font-mono-tabular text-[#6B6760] dark:text-[#9A9AA6]">
+                      {new Date(snap.createdAtMs).toLocaleString('ru-RU', {
+                        day: '2-digit',
+                        month: '2-digit',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}{' '}
+                      · {snap.pageCount} стр.
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onRestoreSnapshot(snap);
+                        setFeedback(`Восстановлен снимок «${snap.label}».`);
+                      }}
+                      title="Восстановить этот снимок"
+                      className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[#DDD9CE] dark:border-[#2D2D38] hover:border-[#C85A32] text-[#171717] dark:text-[#EDEDEA] cursor-pointer"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      <span>Откатить</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDeleteSnapshot(snap.id)}
+                      aria-label={`Удалить снимок ${snap.label}`}
+                      className="p-1 rounded text-[#6B6760] hover:text-[#C43E2F] cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
 
         {/* Current Project Cloud & Collaboration Section */}
         <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
