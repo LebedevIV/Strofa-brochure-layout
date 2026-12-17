@@ -148,7 +148,7 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="pdf-export-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60"
+      className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-black/60"
     >
       <div className="w-full max-w-xl rounded-xl border border-[#DDD9CE] dark:border-[#27272E] bg-[#FAF9F6] dark:bg-[#131317] text-[#171717] dark:text-[#EDEDEA] shadow-2xl overflow-hidden">
         {/* Header */}
@@ -542,6 +542,18 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
                   className="accent-[#C85A32] w-4 h-4 mt-0.5 shrink-0"
                 />
               </label>
+
+              <div className="p-3 rounded-lg border border-[#DDD9CE] dark:border-[#272730] bg-[#FAF9F6] dark:bg-[#16161C] text-[11px] leading-relaxed text-[#4A4741] dark:text-[#B4B4C2] space-y-1.5">
+                <div className="font-semibold text-[#171717] dark:text-[#EDEDEA]">
+                  Запуск на смартфонах (Android и iOS)
+                </div>
+                <div>
+                  <strong>Android:</strong> откройте скачанный <span className="font-mono-tabular">.html</span> из «Загрузок» в Chrome, Firefox или Edge — работают все функции, включая 3D, свайпы, офлайн-шрифты и PDF.
+                </div>
+                <div>
+                  <strong>iPhone / iPad:</strong> предпросмотр в «Файлах» (QuickLook) в iOS ограничивает скрипты и скачивание PDF. Для полной офлайн-работы откройте файл через локальный просмотрщик (например, Documents by Readdle / HTML Viewer) или добавьте веб-версию на экран «Домой» в Safari.
+                </div>
+              </div>
 
               {runningStandalone && (
                 <div className="text-[11px] text-[#5C5952] dark:text-[#9A9AA6]">

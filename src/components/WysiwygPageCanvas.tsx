@@ -21,6 +21,7 @@ import {
   getPageSheetPosition,
   resolvePageStyle,
 } from '../utils/imposition';
+import { detectHorizontalSwipe } from '../utils/mobileGestures';
 
 interface WysiwygPageCanvasProps {
   pages: ChapbookPage[];
@@ -604,6 +605,13 @@ export const WysiwygPageCanvas: React.FC<WysiwygPageCanvasProps> = ({
       (c) => c.uid !== currentUid && c.activePageNumber === pageNum
     );
 
+  const touchStartRef = useRef<{
+    x: number;
+    y: number;
+    atMs: number;
+    blocked: boolean;
+  } | null>(null);
+
   const handlePrev = () => {
     if (viewMode === 'single') {
       if (activePageNumber > 1) onSelectPage(activePageNumber - 1);
@@ -622,12 +630,44 @@ export const WysiwygPageCanvas: React.FC<WysiwygPageCanvasProps> = ({
     }
   };
 
+  const handleDeskTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length !== 1 || zoom > 1.08) {
+      touchStartRef.current = null;
+      return;
+    }
+    const target = e.target as HTMLElement | null;
+    const isFocusedEditable =
+      document.activeElement === target &&
+      (target?.tagName === 'TEXTAREA' || target?.tagName === 'INPUT');
+    const t = e.touches[0];
+    touchStartRef.current = {
+      x: t.clientX,
+      y: t.clientY,
+      atMs: Date.now(),
+      blocked: Boolean(isFocusedEditable),
+    };
+  };
+
+  const handleDeskTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    const start = touchStartRef.current;
+    touchStartRef.current = null;
+    if (!start || start.blocked || e.changedTouches.length !== 1) return;
+    const t = e.changedTouches[0];
+    const dir = detectHorizontalSwipe({
+      dx: t.clientX - start.x,
+      dy: t.clientY - start.y,
+      durationMs: Date.now() - start.atMs,
+    });
+    if (dir === 'next') handleNext();
+    else if (dir === 'prev') handlePrev();
+  };
+
   return (
     <div className="flex-1 flex flex-col min-w-0 h-full bg-[#EFECE5] dark:bg-[#0E0E11]">
-      {/* Canvas Sub-Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b border-[#DDD9CE] dark:border-[#222228] bg-[#F6F5F1] dark:bg-[#121216]">
-        <div className="flex items-center gap-2">
-          <div className="flex items-center p-0.5 rounded-lg bg-[#E6E3DA] dark:bg-[#1C1C22]">
+      {/* Canvas Sub-Toolbar (compact single-row on phones with mobile Zoom) */}
+      <div className="flex items-center justify-between gap-2 px-3 sm:px-4 py-2 border-b border-[#DDD9CE] dark:border-[#222228] bg-[#F6F5F1] dark:bg-[#121216] overflow-x-auto">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <div className="hidden md:flex items-center p-0.5 rounded-lg bg-[#E6E3DA] dark:bg-[#1C1C22]">
             <button
               type="button"
               onClick={() => onViewModeChange('spread')}
@@ -657,19 +697,21 @@ export const WysiwygPageCanvas: React.FC<WysiwygPageCanvasProps> = ({
           <button
             type="button"
             onClick={onToggleGuides}
-            className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            title="Показать или скрыть направляющие полей и вылета"
+            className={`flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               showGuides
                 ? 'border-[#C85A32]/50 bg-[#C85A32]/10 text-[#C85A32] dark:text-[#E87A52]'
                 : 'border-[#DDD9CE] dark:border-[#27272E] text-[#5C5952] dark:text-[#A1A1AA] hover:text-[#171717] dark:hover:text-white'
             }`}
           >
             {showGuides ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
-            <span>Поля и вылет</span>
+            <span className="hidden sm:inline">Поля и вылет</span>
+            <span className="sm:hidden">Поля</span>
           </button>
         </div>
 
-        {/* Spread Navigation & Zoom */}
-        <div className="flex items-center gap-3">
+        {/* Spread Navigation & Zoom (enabled on mobile too for A7/A8 editing) */}
+        <div className="flex items-center gap-2 sm:gap-3 shrink-0">
           <div className="flex items-center gap-1">
             <button
               type="button"
@@ -680,9 +722,9 @@ export const WysiwygPageCanvas: React.FC<WysiwygPageCanvasProps> = ({
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
-            <span className="px-2 text-xs font-mono-tabular text-[#4A4741] dark:text-[#C5C5CE] whitespace-nowrap">
+            <span className="px-1.5 sm:px-2 text-xs font-mono-tabular text-[#4A4741] dark:text-[#C5C5CE] whitespace-nowrap">
               {viewMode === 'single'
-                ? `Стр. ${activePageNumber} / ${pages.length}`
+                ? `${activePageNumber} / ${pages.length}`
                 : currentSpread?.label}
             </span>
             <button
@@ -700,7 +742,7 @@ export const WysiwygPageCanvas: React.FC<WysiwygPageCanvasProps> = ({
             </button>
           </div>
 
-          <div className="hidden sm:flex items-center gap-1 border-l border-[#DDD9CE] dark:border-[#27272E] pl-3">
+          <div className="flex items-center gap-0.5 sm:gap-1 border-l border-[#DDD9CE] dark:border-[#27272E] pl-2 sm:pl-3">
             <button
               type="button"
               onClick={() => onZoomChange(Math.max(0.65, Number((zoom - 0.1).toFixed(2))))}
@@ -709,7 +751,7 @@ export const WysiwygPageCanvas: React.FC<WysiwygPageCanvasProps> = ({
             >
               <ZoomOut className="w-3.5 h-3.5" />
             </button>
-            <span className="text-xs font-mono-tabular w-11 text-center text-[#5C5952] dark:text-[#A1A1AA]">
+            <span className="text-[11px] sm:text-xs font-mono-tabular w-9 sm:w-11 text-center text-[#5C5952] dark:text-[#A1A1AA]">
               {Math.round(zoom * 100)}%
             </span>
             <button
@@ -724,66 +766,70 @@ export const WysiwygPageCanvas: React.FC<WysiwygPageCanvasProps> = ({
         </div>
       </div>
 
-      {/* Main Pressroom Desk Viewport */}
+      {/* Main Pressroom Desk Viewport (with horizontal swipe on touch devices) */}
       <div
         ref={deskRef}
-        className="flex-1 overflow-auto px-4 py-5 sm:p-10 flex flex-col items-center justify-center"
+        onTouchStart={handleDeskTouchStart}
+        onTouchEnd={handleDeskTouchEnd}
+        className="flex-1 overflow-auto px-3 py-4 sm:p-10 flex flex-col items-center"
       >
-        {viewMode === 'single' && activePage ? (
-          <EditablePaperSheet
-            page={activePage}
-            settings={settings}
-            side={activePage.pageNumber % 2 === 0 ? 'left' : 'right'}
-            isActive={true}
-            pxPerMm={pxPerMm * 1.08}
-            showGuides={showGuides}
-            creepOffsetMm={getCreepForPage(activePage.pageNumber)}
-            onSelect={() => onSelectPage(activePage.pageNumber)}
-            onUpdate={(patch) => onUpdatePage(activePage.pageNumber, patch)}
-            activeCollaborators={otherCollaboratorsOnPage(activePage.pageNumber)}
-          />
-        ) : (
-          <div className="relative flex items-start justify-center">
-            {leftPageObj && (
-              <EditablePaperSheet
-                page={leftPageObj}
-                settings={settings}
-                side="left"
-                isActive={activePageNumber === leftPageObj.pageNumber}
-                pxPerMm={pxPerMm}
-                showGuides={showGuides}
-                creepOffsetMm={getCreepForPage(leftPageObj.pageNumber)}
-                onSelect={() => onSelectPage(leftPageObj.pageNumber)}
-                onUpdate={(patch) => onUpdatePage(leftPageObj.pageNumber, patch)}
-                activeCollaborators={otherCollaboratorsOnPage(leftPageObj.pageNumber)}
-              />
-            )}
+        <div className="my-auto flex flex-col items-center">
+          {viewMode === 'single' && activePage ? (
+            <EditablePaperSheet
+              page={activePage}
+              settings={settings}
+              side={activePage.pageNumber % 2 === 0 ? 'left' : 'right'}
+              isActive={true}
+              pxPerMm={pxPerMm * 1.05}
+              showGuides={showGuides}
+              creepOffsetMm={getCreepForPage(activePage.pageNumber)}
+              onSelect={() => onSelectPage(activePage.pageNumber)}
+              onUpdate={(patch) => onUpdatePage(activePage.pageNumber, patch)}
+              activeCollaborators={otherCollaboratorsOnPage(activePage.pageNumber)}
+            />
+          ) : (
+            <div className="relative flex items-start justify-center">
+              {leftPageObj && (
+                <EditablePaperSheet
+                  page={leftPageObj}
+                  settings={settings}
+                  side="left"
+                  isActive={activePageNumber === leftPageObj.pageNumber}
+                  pxPerMm={pxPerMm}
+                  showGuides={showGuides}
+                  creepOffsetMm={getCreepForPage(leftPageObj.pageNumber)}
+                  onSelect={() => onSelectPage(leftPageObj.pageNumber)}
+                  onUpdate={(patch) => onUpdatePage(leftPageObj.pageNumber, patch)}
+                  activeCollaborators={otherCollaboratorsOnPage(leftPageObj.pageNumber)}
+                />
+              )}
 
-            {/* Center Fold Line Marker between spread pages */}
-            {leftPageObj && rightPageObj && showGuides && (
-              <div
-                className="pointer-events-none self-stretch w-0 border-l border-dashed border-[#C85A32]/70 z-30 -mx-px"
-                style={{ height: `${Math.round(geom.pageHeightMm * pxPerMm)}px` }}
-                title="Линия сгиба (корешок)"
-              />
-            )}
+              {/* Center Fold Line Marker between spread pages */}
+              {leftPageObj && rightPageObj && showGuides && (
+                <div
+                  className="pointer-events-none self-stretch w-0 border-l border-dashed border-[#C85A32]/70 z-30 -mx-px"
+                  style={{ height: `${Math.round(geom.pageHeightMm * pxPerMm)}px` }}
+                  title="Линия сгиба (корешок)"
+                />
+              )}
 
-            {rightPageObj && (
-              <EditablePaperSheet
-                page={rightPageObj}
-                settings={settings}
-                side="right"
-                isActive={activePageNumber === rightPageObj.pageNumber}
-                pxPerMm={pxPerMm}
-                showGuides={showGuides}
-                creepOffsetMm={getCreepForPage(rightPageObj.pageNumber)}
-                onSelect={() => onSelectPage(rightPageObj.pageNumber)}
-                onUpdate={(patch) => onUpdatePage(rightPageObj.pageNumber, patch)}
-                activeCollaborators={otherCollaboratorsOnPage(rightPageObj.pageNumber)}
-              />
-            )}
-          </div>
-        )}
+              {rightPageObj && (
+                <EditablePaperSheet
+                  page={rightPageObj}
+                  settings={settings}
+                  side="right"
+                  isActive={activePageNumber === rightPageObj.pageNumber}
+                  pxPerMm={pxPerMm}
+                  showGuides={showGuides}
+                  creepOffsetMm={getCreepForPage(rightPageObj.pageNumber)}
+                  onSelect={() => onSelectPage(rightPageObj.pageNumber)}
+                  onUpdate={(patch) => onUpdatePage(rightPageObj.pageNumber, patch)}
+                  activeCollaborators={otherCollaboratorsOnPage(rightPageObj.pageNumber)}
+                />
+              )}
+            </div>
+          )}
+        </div>
 
         {/* Quiet inline geometry readout below canvas */}
         <div className="mt-6 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs text-[#6B6760] dark:text-[#848490] font-mono-tabular">

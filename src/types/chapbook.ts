@@ -112,17 +112,17 @@ export interface FontOption {
 }
 
 export const CHAPBOOK_FONTS: FontOption[] = [
-  { id: 'Cormorant Garamond', name: 'Cormorant Garamond', category: 'Антиква', cssFamily: "'Cormorant Garamond', Georgia, serif" },
-  { id: 'Playfair Display', name: 'Playfair Display', category: 'Антиква', cssFamily: "'Playfair Display', Georgia, serif" },
-  { id: 'EB Garamond', name: 'EB Garamond', category: 'Антиква', cssFamily: "'EB Garamond', Georgia, serif" },
-  { id: 'Lora', name: 'Lora', category: 'Антиква', cssFamily: "'Lora', Georgia, serif" },
-  { id: 'Literata', name: 'Literata', category: 'Антиква', cssFamily: "'Literata', Georgia, serif" },
-  { id: 'PT Serif', name: 'PT Serif', category: 'Антиква', cssFamily: "'PT Serif', Georgia, serif" },
-  { id: 'Manrope', name: 'Manrope', category: 'Гротеск', cssFamily: "'Manrope', sans-serif" },
-  { id: 'Caveat', name: 'Caveat', category: 'Рукописный', cssFamily: "'Caveat', cursive" },
-  { id: 'Marck Script', name: 'Marck Script', category: 'Рукописный', cssFamily: "'Marck Script', cursive" },
-  { id: 'Bad Script', name: 'Bad Script', category: 'Рукописный', cssFamily: "'Bad Script', cursive" },
-  { id: 'JetBrains Mono', name: 'JetBrains Mono', category: 'Моноширинный', cssFamily: "'JetBrains Mono', monospace" },
+  { id: 'Cormorant Garamond', name: 'Cormorant Garamond', category: 'Антиква', cssFamily: "'Cormorant Garamond', 'StrofaSerif', Georgia, serif" },
+  { id: 'Playfair Display', name: 'Playfair Display', category: 'Антиква', cssFamily: "'Playfair Display', 'StrofaSerif', Georgia, serif" },
+  { id: 'EB Garamond', name: 'EB Garamond', category: 'Антиква', cssFamily: "'EB Garamond', 'StrofaSerif', Georgia, serif" },
+  { id: 'Lora', name: 'Lora', category: 'Антиква', cssFamily: "'Lora', 'StrofaSerif', Georgia, serif" },
+  { id: 'Literata', name: 'Literata', category: 'Антиква', cssFamily: "'Literata', 'StrofaSerif', Georgia, serif" },
+  { id: 'PT Serif', name: 'PT Serif', category: 'Антиква', cssFamily: "'PT Serif', 'StrofaSerif', Georgia, serif" },
+  { id: 'Manrope', name: 'Manrope', category: 'Гротеск', cssFamily: "'Manrope', 'StrofaSans', sans-serif" },
+  { id: 'Caveat', name: 'Caveat', category: 'Рукописный', cssFamily: "'Caveat', 'StrofaSerif', cursive" },
+  { id: 'Marck Script', name: 'Marck Script', category: 'Рукописный', cssFamily: "'Marck Script', 'StrofaSerif', cursive" },
+  { id: 'Bad Script', name: 'Bad Script', category: 'Рукописный', cssFamily: "'Bad Script', 'StrofaSerif', cursive" },
+  { id: 'JetBrains Mono', name: 'JetBrains Mono', category: 'Моноширинный', cssFamily: "'JetBrains Mono', 'StrofaSans', monospace" },
 ];
 
 export interface PaperTintPreset {

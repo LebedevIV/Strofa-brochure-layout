@@ -7,6 +7,8 @@ import {
 } from './standaloneHtml';
 import { buildHelpStandaloneHtml, computeActiveChapterId, escapeHtml } from './helpExporter';
 import type { HelpChapter, HelpShortcut } from '../data/helpContent';
+import { detectHorizontalSwipe } from './mobileGestures';
+import { CHAPBOOK_FONTS } from '../types/chapbook';
 
 const MOCK_TEMPLATE = `<!doctype html>
 <html lang="ru" class="dark">
@@ -169,5 +171,30 @@ test('computeActiveChapterId tracks scroll position and activates last chapter a
   assert.equal(
     computeActiveChapterId(scrolledBottom, { scrollTop: 1390, clientHeight: 800, scrollHeight: 2200 }),
     'c3'
+  );
+});
+
+test('detectHorizontalSwipe distinguishes crisp left/right swipes from vertical scroll and jitter', () => {
+  assert.equal(detectHorizontalSwipe({ dx: -88, dy: 12, durationMs: 240 }), 'next');
+  assert.equal(detectHorizontalSwipe({ dx: 92, dy: -15, durationMs: 280 }), 'prev');
+  assert.equal(detectHorizontalSwipe({ dx: -30, dy: 5, durationMs: 180 }), null); // too short
+  assert.equal(detectHorizontalSwipe({ dx: -75, dy: 90, durationMs: 250 }), null); // mostly vertical
+  assert.equal(detectHorizontalSwipe({ dx: -110, dy: 10, durationMs: 1200 }), null); // too slow
+});
+
+test('exported Help HTML includes mobile safe-area viewport and offline Cyrillic font fallbacks exist', () => {
+  const html = buildHelpStandaloneHtml({
+    title: 'Справка',
+    subtitle: 'Тест',
+    chapters: [],
+    shortcuts: [],
+    diagrams: { imposition: '', prepress: '' },
+    imageDataMap: {},
+  });
+  assert.equal(html.includes('viewport-fit=cover'), true);
+  assert.equal(html.includes('safe-area-inset-bottom'), true);
+  assert.equal(
+    CHAPBOOK_FONTS.every((f) => f.cssFamily.includes('StrofaSerif') || f.cssFamily.includes('StrofaSans')),
+    true
   );
 });

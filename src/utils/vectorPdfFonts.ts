@@ -34,16 +34,19 @@ async function fetchFontBase64(url: string): Promise<string> {
   return arrayBufferToBase64(buf);
 }
 
-/**
- * Loads the embedded Cyrillic TTF font set once and caches it in memory.
- * Works both in normal web builds (Vite asset URLs) and offline standalone HTML (inlined data URIs).
- */
-export async function loadVectorPdfFonts(
-  preloaded?: VectorFontBundle
-): Promise<VectorFontBundle> {
-  if (preloaded) return preloaded;
-  if (cachedFontBundle) return cachedFontBundle;
+interface VectorFontUrlMap {
+  serifRegularUrl: string;
+  serifItalicUrl: string;
+  serifBoldUrl: string;
+  sansRegularUrl: string;
+  sansBoldUrl: string;
+}
 
+let cachedFontUrls: VectorFontUrlMap | null = null;
+let browserFontsRegistered = false;
+
+async function loadVectorFontUrls(): Promise<VectorFontUrlMap> {
+  if (cachedFontUrls) return cachedFontUrls;
   const [
     { default: serifRegularUrl },
     { default: serifItalicUrl },
@@ -57,6 +60,64 @@ export async function loadVectorPdfFonts(
     import('../assets/fonts/LiberationSans-Regular.ttf?url'),
     import('../assets/fonts/LiberationSans-Bold.ttf?url'),
   ]);
+  cachedFontUrls = {
+    serifRegularUrl,
+    serifItalicUrl,
+    serifBoldUrl,
+    sansRegularUrl,
+    sansBoldUrl,
+  };
+  return cachedFontUrls;
+}
+
+/**
+ * Registers the already-bundled Cyrillic Liberation Serif & Sans TTF fonts via FontFace API
+ * so the standalone HTML copy renders authentic book typography offline on phones with 0 extra bytes.
+ */
+export async function registerOfflineBrowserFonts(): Promise<void> {
+  if (browserFontsRegistered) return;
+  if (typeof window === 'undefined' || typeof FontFace === 'undefined' || !document.fonts) {
+    return;
+  }
+  browserFontsRegistered = true;
+  try {
+    const urls = await loadVectorFontUrls();
+    const specs: Array<{ family: string; url: string; descriptors: FontFaceDescriptors }> = [
+      { family: 'StrofaSerif', url: urls.serifRegularUrl, descriptors: { weight: '400', style: 'normal' } },
+      { family: 'StrofaSerif', url: urls.serifItalicUrl, descriptors: { weight: '400', style: 'italic' } },
+      { family: 'StrofaSerif', url: urls.serifBoldUrl, descriptors: { weight: '700', style: 'normal' } },
+      { family: 'StrofaSans', url: urls.sansRegularUrl, descriptors: { weight: '400', style: 'normal' } },
+      { family: 'StrofaSans', url: urls.sansBoldUrl, descriptors: { weight: '700', style: 'normal' } },
+    ];
+    await Promise.allSettled(
+      specs.map(async (spec) => {
+        const face = new FontFace(spec.family, `url("${spec.url}")`, spec.descriptors);
+        const loaded = await face.load();
+        document.fonts.add(loaded);
+      })
+    );
+  } catch {
+    // Non-fatal: system serif/sans fallback remains active
+  }
+}
+
+/**
+ * Loads the embedded Cyrillic TTF font set once and caches it in memory.
+ * Works both in normal web builds (Vite asset URLs) and offline standalone HTML (inlined data URIs).
+ */
+export async function loadVectorPdfFonts(
+  preloaded?: VectorFontBundle
+): Promise<VectorFontBundle> {
+  if (preloaded) return preloaded;
+  if (cachedFontBundle) return cachedFontBundle;
+
+  const {
+    serifRegularUrl,
+    serifItalicUrl,
+    serifBoldUrl,
+    sansRegularUrl,
+    sansBoldUrl,
+  } = await loadVectorFontUrls();
 
   const [serifRegular, serifItalic, serifBold, sansRegular, sansBold] = await Promise.all([
     fetchFontBase64(serifRegularUrl),

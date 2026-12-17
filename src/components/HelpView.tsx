@@ -205,13 +205,13 @@ export const HelpView: React.FC<HelpViewProps> = ({
         <div className="pb-6 sm:pb-8 border-b border-[#DDD9CE] dark:border-[#222228] flex flex-col lg:flex-row lg:items-end justify-between gap-6">
           <div className="space-y-2 max-w-2xl">
             <div className="text-xs font-medium text-[#6B6760] dark:text-[#9A9AA6]">
-              Иллюстрированное руководство · 6 разделов · схемы спуска и печати
+              Иллюстрированное руководство · {HELP_CHAPTERS.length} разделов · схемы спуска и печати
             </div>
             <h1 className="font-editorial text-3xl sm:text-4xl font-semibold tracking-tight text-balance">
               Справка по вёрстке и печати в «Строфе»
             </h1>
             <p className="text-sm text-[#5C5952] dark:text-[#A1A1AE] leading-relaxed">
-              Всё о создании карманных поэтических микрокнижек: выбор формата, настройка каждой полосы, спуск в накидку, 3D-проверка, двусторонняя печать PDF и экспорт автономной HTML-версии.
+              Всё о создании карманных поэтических микрокнижек (A4–A7/A8): WYSIWYG-набор и иллюстрации, пакетный импорт рукописей, спуск в накидку, 3D-проверка, векторный PDF с предпечатной проверкой, снимки версий и автономная HTML-копия.
             </p>
           </div>
 
@@ -290,7 +290,7 @@ export const HelpView: React.FC<HelpViewProps> = ({
                     : 'border-[#DDD9CE] dark:border-[#27272E] bg-[#FAF9F6] dark:bg-[#14141A] text-[#5C5952] dark:text-[#A1A1AA]'
                 }`}
               >
-                {ch.number}. {ch.title.split(' ').slice(0, 2).join(' ')}
+                {ch.number}. {ch.title.split(' ').slice(0, 2).join(' ').replace(/[,.:;]+$/, '')}
               </button>
             );
           })}
@@ -451,8 +451,8 @@ export const HelpView: React.FC<HelpViewProps> = ({
                         key={sc.keys}
                         className="border-b last:border-b-0 border-[#ECE8DE] dark:border-[#1E1E26]"
                       >
-                        <td className="py-2.5 px-4">
-                          <kbd className="px-2 py-0.5 text-xs font-mono-tabular rounded border border-[#D4D0C4] dark:border-[#2E2E3A] bg-[#F1EFE8] dark:bg-[#1B1B24]">
+                        <td className="py-2.5 px-4 whitespace-nowrap">
+                          <kbd className="inline-block whitespace-nowrap px-2 py-0.5 text-xs font-mono-tabular rounded border border-[#D4D0C4] dark:border-[#2E2E3A] bg-[#F1EFE8] dark:bg-[#1B1B24]">
                             {sc.keys}
                           </kbd>
                         </td>

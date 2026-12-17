@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import type {
   BookletSettings,
   ChapbookPage,
@@ -32,6 +32,15 @@ export const PageStripSidebar: React.FC<PageStripSidebarProps> = ({
   collaborators,
   currentUid,
 }) => {
+  const itemRefs = useRef<Record<number, HTMLButtonElement | null>>({});
+
+  useEffect(() => {
+    const activeBtn = itemRefs.current[activePageNumber];
+    if (activeBtn) {
+      activeBtn.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+    }
+  }, [activePageNumber]);
+
   return (
     <aside
       aria-label="Список страниц микрокнижки"
@@ -62,6 +71,9 @@ export const PageStripSidebar: React.FC<PageStripSidebarProps> = ({
           return (
             <button
               key={page.pageNumber}
+              ref={(el) => {
+                itemRefs.current[page.pageNumber] = el;
+              }}
               type="button"
               onClick={() => onSelectPage(page.pageNumber)}
               aria-current={isActive ? 'page' : undefined}

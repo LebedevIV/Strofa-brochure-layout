@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   BookOpen,
   BookPlus,
+  Box,
   Cloud,
   Code2,
   FileDown,
@@ -71,6 +72,7 @@ import {
   mergeCloudPagesWithLocal,
   type PageEditConflict,
 } from './utils/collabMerge';
+import { registerOfflineBrowserFonts } from './utils/vectorPdfFonts';
 
 const LOCAL_STORAGE_KEY = 'strofa_chapbook_project_v1';
 const THEME_STORAGE_KEY = 'strofa_theme_v1';
@@ -135,6 +137,10 @@ function StudioApp() {
   const [editorViewMode, setEditorViewMode] = useState<'spread' | 'single'>(() =>
     typeof window !== 'undefined' && window.innerWidth < 768 ? 'single' : 'spread'
   );
+
+  useEffect(() => {
+    void registerOfflineBrowserFonts();
+  }, []);
 
   useEffect(() => {
     const onResize = () => {
@@ -707,7 +713,7 @@ function StudioApp() {
   }> = [
     { id: 'editor', label: 'Редактор', mobileLabel: 'Редактор', icon: BookOpen },
     { id: 'imposition', label: 'Спуск полос', mobileLabel: 'Спуск', icon: Layers },
-    { id: 'preview3d', label: '3D-буклет', mobileLabel: '3D', icon: BookOpen },
+    { id: 'preview3d', label: '3D-буклет', mobileLabel: '3D', icon: Box },
     { id: 'projects', label: 'Проекты', mobileLabel: 'Проекты', icon: FolderKanban },
     { id: 'help', label: 'Справка', mobileLabel: 'Справка', icon: HelpCircle },
   ];
@@ -715,7 +721,7 @@ function StudioApp() {
   return (
     <div className="h-dvh w-screen flex flex-col overflow-hidden bg-[#F6F5F1] dark:bg-[#0B0B0D] text-[#171717] dark:text-[#EDEDEA]">
       {/* Top Bar — Strict 3-Zone Contract: [Brand] — [5 single-line nav links] — [1 primary CTA] */}
-      <header className="h-14 shrink-0 px-4 sm:px-6 border-b border-[#DDD9CE] dark:border-[#222228] bg-[#FAF9F6] dark:bg-[#101014] flex items-center justify-between gap-4 sm:gap-8">
+      <header className="min-h-14 pt-[env(safe-area-inset-top,0px)] shrink-0 px-3.5 sm:px-6 border-b border-[#DDD9CE] dark:border-[#222228] bg-[#FAF9F6] dark:bg-[#101014] flex items-center justify-between gap-3 sm:gap-8">
         {/* Zone 1: Brand wordmark only */}
         <button
           type="button"
@@ -816,17 +822,19 @@ function StudioApp() {
             type="button"
             onClick={() => setBulkImportOpen(true)}
             title="Пакетный импорт стихов (.docx, .md, .txt)"
-            className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[#DDD9CE] dark:border-[#2A2A33] text-[#4A4741] dark:text-[#C5C5CE] hover:border-[#C85A32] hover:text-[#171717] dark:hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            aria-label="Пакетный импорт стихов"
+            className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 rounded-md border border-[#DDD9CE] dark:border-[#2A2A33] text-[#4A4741] dark:text-[#C5C5CE] hover:border-[#C85A32] hover:text-[#171717] dark:hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <BookPlus className="w-3.5 h-3.5 text-[#C85A32]" />
             <span className="hidden md:inline">Импорт стихов</span>
-            <span className="md:hidden">Импорт</span>
+            <span className="hidden sm:inline md:hidden">Импорт</span>
           </button>
 
           {activeTab === 'editor' && (
             <button
               type="button"
               onClick={() => setMobileInspectorOpen(true)}
+              aria-label="Открыть настройки страницы и формата"
               className="lg:hidden inline-flex items-center gap-1.5 px-2 py-1 rounded-md border border-[#DDD9CE] dark:border-[#2A2A33] text-xs font-medium text-[#2E2C28] dark:text-[#E0E0E6] cursor-pointer"
             >
               <SlidersHorizontal className="w-3.5 h-3.5" />
@@ -1067,25 +1075,34 @@ function StudioApp() {
         )}
       </main>
 
-      {/* Mobile Compact Bottom Navigation */}
+      {/* Mobile Compact Bottom Navigation with Icons & Safe-Area Inset */}
       <nav
         aria-label="Мобильная навигация"
-        className="md:hidden h-12 shrink-0 border-t border-[#DDD9CE] dark:border-[#222228] bg-[#FAF9F6] dark:bg-[#101014] grid grid-cols-5"
+        className="md:hidden shrink-0 border-t border-[#DDD9CE] dark:border-[#222228] bg-[#FAF9F6] dark:bg-[#101014] grid grid-cols-5 pb-[env(safe-area-inset-bottom,0px)]"
       >
         {navItems.map((item) => {
           const active = activeTab === item.id;
+          const IconComp = item.icon;
           return (
             <button
               key={item.id}
               type="button"
               onClick={() => setActiveTab(item.id)}
-              className={`flex items-center justify-center text-[11px] font-medium transition-colors cursor-pointer ${
+              aria-current={active ? 'page' : undefined}
+              className={`relative flex flex-col items-center justify-center gap-0.5 min-h-[54px] py-1.5 text-[10px] font-medium transition-colors cursor-pointer ${
                 active
-                  ? 'text-[#C85A32] dark:text-[#F08860] border-t-2 border-[#C85A32]'
+                  ? 'text-[#C85A32] dark:text-[#F08860]'
                   : 'text-[#625E57] dark:text-[#9696A2]'
               }`}
             >
-              <span className="truncate px-1">{item.mobileLabel}</span>
+              {active && (
+                <span
+                  aria-hidden="true"
+                  className="absolute top-0 left-3 right-3 h-[2px] rounded-b-xs bg-[#C85A32]"
+                />
+              )}
+              <IconComp className="w-4 h-4 shrink-0" />
+              <span className="truncate max-w-full px-1">{item.mobileLabel}</span>
             </button>
           );
         })}

@@ -142,7 +142,7 @@ export function buildHelpStandaloneHtml(params: {
 <html lang="ru"${initialDark ? ' class="dark"' : ''}>
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>${escapeHtml(title)}</title>
   <style>
     :root {
@@ -178,24 +178,24 @@ export function buildHelpStandaloneHtml(params: {
       z-index: 20;
       background: var(--surface);
       border-bottom: 1px solid var(--border);
-      padding: 12px 20px;
+      padding: calc(10px + env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 16px)) 10px max(16px, env(safe-area-inset-left, 16px));
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 16px;
+      gap: 12px;
     }
     .brand {
       font-family: Georgia, "Times New Roman", serif;
-      font-size: 20px;
+      font-size: 19px;
       font-weight: 700;
       letter-spacing: -0.01em;
     }
-    .top-actions { display: flex; gap: 10px; }
+    .top-actions { display: flex; gap: 8px; }
     .btn {
       border: 1px solid var(--border);
       background: var(--surface-alt);
       color: var(--text);
-      padding: 6px 12px;
+      padding: 7px 12px;
       border-radius: 8px;
       font-size: 13px;
       cursor: pointer;
@@ -204,7 +204,7 @@ export function buildHelpStandaloneHtml(params: {
     .wrap {
       max-width: 860px;
       margin: 0 auto;
-      padding: 36px 20px 72px;
+      padding: 28px max(16px, env(safe-area-inset-left, 16px)) calc(64px + env(safe-area-inset-bottom, 0px));
     }
     .hero {
       padding-bottom: 28px;
@@ -465,7 +465,7 @@ export async function exportHelpToHtml(
   const html = buildHelpStandaloneHtml({
     title: 'Руководство пользователя «Строфа»',
     subtitle:
-      'Пошаговая инструкция по вёрстке поэтических микрокнижек, расчёту спуска полос, 3D-проверке, двусторонней печати PDF и автономной работе.',
+      'Пошаговая инструкция по вёрстке поэтических микрокнижек (A4–A7/A8), пакетному импорту, иллюстрациям, спуску полос, 3D-проверке, векторному и растровому PDF и автономной работе на смартфонах.',
     chapters,
     shortcuts,
     diagrams,
@@ -591,7 +591,7 @@ export async function exportHelpToPdf(
   ctx.font = `400 ${Math.round(4.1 * pxPerMm)}px 'Manrope', sans-serif`;
   const subLines = wrapCanvasLines(
     ctx,
-    'Иллюстрированная справка по работе в WYSIWYG-редакторе, автоматическому спуску полос, 3D-проверке буклета, двусторонней печати PDF и автономной HTML-версии.',
+    'Иллюстрированная справка: форматы A4–A7/A8, WYSIWYG-вёрстка, иллюстрации, импорт .docx/.md/.txt, спуск полос, 3D-проверка, векторный и растровый PDF, облако, снимки и автономная HTML-версия.',
     contentW
   );
   for (const line of subLines) {
