@@ -3,6 +3,7 @@ export type PaperFormatId =
   | 'a4-half'
   | 'a6-half'
   | 'a7-half'
+  | 'a8-half'
   | 'b5-half'
   | 'letter-half'
   | 'custom';
@@ -27,77 +28,88 @@ export interface PaperFormatPreset {
 export const PAPER_FORMATS: PaperFormatPreset[] = [
   {
     id: 'a5-half',
-    label: 'A5 согнутый пополам (страница A6)',
-    shortLabel: 'A5 → A6',
+    label: 'Страница A6 (лист A5 пополам)',
+    shortLabel: 'Стр. A6',
     sheetWidthMm: 210,
     sheetHeightMm: 148,
-    description: 'Классическая карманная микрокнижка: лист 210×148 мм, полоса 105×148 мм',
+    description: 'Классическая карманная микрокнижка: полоса 105×148 мм, лист до сгиба 210×148 мм',
     recommendedMarginsMm: { top: 14, bottom: 16, inner: 14, outer: 11 },
     recommendedFontSizePt: 10.5,
     recommendedBleedMm: 3,
   },
   {
     id: 'a4-half',
-    label: 'A4 согнутый пополам (страница A5)',
-    shortLabel: 'A4 → A5',
+    label: 'Страница A5 (лист A4 пополам)',
+    shortLabel: 'Стр. A5',
     sheetWidthMm: 297,
     sheetHeightMm: 210,
-    description: 'Стандартный поэтический сборник: лист 297×210 мм, полоса 148.5×210 мм',
+    description: 'Стандартный поэтический сборник: полоса 148.5×210 мм, лист до сгиба 297×210 мм',
     recommendedMarginsMm: { top: 18, bottom: 20, inner: 18, outer: 15 },
     recommendedFontSizePt: 11.5,
     recommendedBleedMm: 3,
   },
   {
     id: 'a6-half',
-    label: 'A6 согнутый пополам (страница A7)',
-    shortLabel: 'A6 → A7',
+    label: 'Страница A7 (лист A6 пополам)',
+    shortLabel: 'Стр. A7',
     sheetWidthMm: 148,
     sheetHeightMm: 105,
-    description: 'Карманный формат A7: лист 148×105 мм, полоса 74×105 мм',
+    description: 'Карманный формат A7: полоса 74×105 мм, лист до сгиба 148×105 мм',
     recommendedMarginsMm: { top: 10, bottom: 11, inner: 10, outer: 8 },
     recommendedFontSizePt: 8.5,
     recommendedBleedMm: 2.5,
   },
   {
     id: 'a7-half',
-    label: 'A7 согнутый пополам (микрокнижка A8)',
-    shortLabel: 'A7 → A8',
+    label: 'Страница A8 (лист A7 пополам)',
+    shortLabel: 'Стр. A8',
     sheetWidthMm: 105,
     sheetHeightMm: 74,
-    description: 'Миниатюрный формат A7 на сгиб: лист 105×74 мм, полоса 52.5×74 мм',
+    description: 'Миниатюрный формат A8: полоса 52.5×74 мм, лист до сгиба 105×74 мм',
     recommendedMarginsMm: { top: 6.5, bottom: 7.5, inner: 7, outer: 5.5 },
     recommendedFontSizePt: 7,
     recommendedBleedMm: 2,
   },
   {
+    id: 'a8-half',
+    label: 'Страница A9 (лист A8 пополам)',
+    shortLabel: 'Стр. A9',
+    sheetWidthMm: 74,
+    sheetHeightMm: 52,
+    description: 'Крошечная микрокнижка A9: полоса 37×52 мм, лист до сгиба 74×52 мм',
+    recommendedMarginsMm: { top: 4.5, bottom: 5, inner: 4.5, outer: 3.5 },
+    recommendedFontSizePt: 4,
+    recommendedBleedMm: 1.5,
+  },
+  {
     id: 'b5-half',
-    label: 'B5 согнутый пополам (страница B6)',
-    shortLabel: 'B5 → B6',
+    label: 'Страница B6 (лист B5 пополам)',
+    shortLabel: 'Стр. B6',
     sheetWidthMm: 250,
     sheetHeightMm: 176,
-    description: 'Уютный формат блокнота: лист 250×176 мм, полоса 125×176 мм',
+    description: 'Уютный формат блокнота: полоса 125×176 мм, лист до сгиба 250×176 мм',
     recommendedMarginsMm: { top: 16, bottom: 18, inner: 16, outer: 13 },
     recommendedFontSizePt: 11,
     recommendedBleedMm: 3,
   },
   {
     id: 'letter-half',
-    label: 'US Letter пополам (Half Letter)',
-    shortLabel: 'Letter → ½',
+    label: 'Half Letter (US Letter пополам)',
+    shortLabel: '½ Letter',
     sheetWidthMm: 279.4,
     sheetHeightMm: 215.9,
-    description: 'Американский зин-формат: лист 279.4×215.9 мм',
+    description: 'Американский зин-формат: полоса 139.7×215.9 мм, лист 279.4×215.9 мм',
     recommendedMarginsMm: { top: 17, bottom: 19, inner: 17, outer: 14 },
     recommendedFontSizePt: 11,
     recommendedBleedMm: 3,
   },
   {
     id: 'custom',
-    label: 'Свой размер листа (мм)',
+    label: 'Свой размер (лист до сгиба, мм)',
     shortLabel: 'Свой',
     sheetWidthMm: 210,
     sheetHeightMm: 148,
-    description: 'Произвольные размеры развёрнутого листа до сгиба',
+    description: 'Произвольные размеры развёрнутого листа до сгиба (от 45×45 мм)',
     recommendedMarginsMm: { top: 14, bottom: 16, inner: 14, outer: 11 },
     recommendedFontSizePt: 10.5,
     recommendedBleedMm: 3,
@@ -255,6 +267,8 @@ export interface PdfExportOptions {
   includeCropMarks: boolean;
   includeFoldMarks: boolean;
   includeSheetLabels: boolean;
+  embedProjectSource?: boolean;
+  nupOnA4?: boolean;
 }
 
 export interface CollaboratorPresence {

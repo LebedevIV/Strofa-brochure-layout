@@ -174,8 +174,13 @@ export function runPreflightChecks(
   const contentW = geom.pageWidthMm - settings.marginInnerMm - settings.marginOuterMm;
   const contentH = geom.pageHeightMm - settings.marginTopMm - settings.marginBottomMm;
 
-  // 1. Cramped margins check (critical for A7 / A8 micro-formats!)
-  if (contentW < geom.pageWidthMm * 0.45 || contentH < geom.pageHeightMm * 0.48 || contentW < 28) {
+  // 1. Cramped margins check (calibrated for A7 / A8 / A9 micro-formats)
+  const minContentWidthMm = geom.pageWidthMm <= 42 ? 18 : geom.pageWidthMm <= 56 ? 24 : 28;
+  if (
+    contentW < geom.pageWidthMm * 0.45 ||
+    contentH < geom.pageHeightMm * 0.48 ||
+    contentW < minContentWidthMm
+  ) {
     issues.push({
       id: 'cramped-margins',
       severity: 'error',
@@ -185,8 +190,8 @@ export function runPreflightChecks(
     });
   }
 
-  const isMicroFormat = geom.pageWidthMm <= 76;
-  const minRecommendedFontPt = isMicroFormat ? 6.0 : 8.0;
+  const minRecommendedFontPt =
+    geom.pageWidthMm <= 42 ? 3.5 : geom.pageWidthMm <= 55 ? 5.5 : geom.pageWidthMm <= 76 ? 6.0 : 8.0;
   let scriptFontPages: number[] = [];
 
   for (const page of pages) {
@@ -278,7 +283,7 @@ export function runPreflightChecks(
         usedH += tLines * resolved.titleFontSizePt * ptToMm * 1.25 + resolved.fontSizePt * ptToMm * 0.65;
       }
       if (page.epigraph.trim()) {
-        const epiPt = Math.max(6.5, resolved.fontSizePt * 0.88);
+        const epiPt = Math.max(3.2, resolved.fontSizePt * 0.88);
         const eLines = estimateWrappedLineCount(page.epigraph.trim(), epiPt, contentW * 0.88);
         usedH += eLines * epiPt * ptToMm * 1.38 + resolved.fontSizePt * ptToMm * 0.8;
       }
@@ -287,7 +292,7 @@ export function runPreflightChecks(
         usedH += bLines * resolved.fontSizePt * ptToMm * resolved.lineHeight;
       }
       if (page.footerNote.trim()) {
-        usedH += Math.max(6.5, resolved.fontSizePt * 0.84) * ptToMm * 2.0;
+        usedH += Math.max(3.2, resolved.fontSizePt * 0.84) * ptToMm * 2.0;
       }
       if (usedH > contentH * 1.02) {
         issues.push({

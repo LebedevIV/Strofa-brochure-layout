@@ -226,8 +226,13 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
     const newPageW = preset.sheetWidthMm / 2;
     const currentMarginsTooWide =
       settings.marginInnerMm + settings.marginOuterMm > newPageW * 0.45;
-    // Auto-adapt margins & font size when switching to micro-formats (A6→A7, A7→A8) or when margins would crush text
-    if (formatId === 'a6-half' || formatId === 'a7-half' || currentMarginsTooWide) {
+    // Auto-adapt margins & font size when switching to micro-formats (A7, A8, A9) or when margins would crush text
+    if (
+      formatId === 'a6-half' ||
+      formatId === 'a7-half' ||
+      formatId === 'a8-half' ||
+      currentMarginsTooWide
+    ) {
       onUpdateSettings(getRecommendedSettingsForFormat(formatId));
     } else {
       onUpdateSettings({
@@ -350,7 +355,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   <input
                     id="page-font-size"
                     type="range"
-                    min={5}
+                    min={3.5}
                     max={22}
                     step={0.5}
                     value={resolved.fontSizePt}
@@ -367,7 +372,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   <input
                     id="page-title-size"
                     type="range"
-                    min={6.5}
+                    min={4.5}
                     max={30}
                     step={0.5}
                     value={resolved.titleFontSizePt}
@@ -846,7 +851,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   htmlFor="paper-format-select"
                   className="block text-xs text-[#6B6760] dark:text-[#9A9AA6]"
                 >
-                  Формат печатного листа (до сгиба)
+                  Формат готовой страницы
                 </label>
                 <select
                   id="paper-format-select"
@@ -884,8 +889,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                     <input
                       id="custom-sheet-w"
                       type="number"
-                      min={60}
-                      max={500}
+                      min={45}
+                      max={600}
                       value={settings.sheetWidthMm}
                       onChange={(e) =>
                         onUpdateSettings({ sheetWidthMm: Number(e.target.value) || 210 })
@@ -903,8 +908,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                     <input
                       id="custom-sheet-h"
                       type="number"
-                      min={60}
-                      max={450}
+                      min={45}
+                      max={600}
                       value={settings.sheetHeightMm}
                       onChange={(e) =>
                         onUpdateSettings({ sheetHeightMm: Number(e.target.value) || 148 })

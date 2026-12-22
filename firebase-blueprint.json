@@ -107,7 +107,7 @@
         },
         "style": {
           "type": "object",
-          "description": "Per-page typography and decoration overrides (supports A7/A8 micro-format sizes from 5pt)."
+          "description": "Per-page typography and decoration overrides (supports A7/A8/A9 micro-format sizes from 3.5pt)."
         },
         "illustration": {
           "type": "object",

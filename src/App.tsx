@@ -8,7 +8,9 @@ import {
   Cloud,
   Code2,
   FileDown,
+  FilePlus2,
   FolderKanban,
+  FolderOpen,
   HelpCircle,
   Layers,
   Moon,
@@ -27,6 +29,7 @@ import { Booklet3DViewer } from './components/Booklet3DViewer';
 import { ProjectsPanel } from './components/ProjectsPanel';
 import { PdfExportModal, type ExportModalTab } from './components/PdfExportModal';
 import { BulkImportModal } from './components/BulkImportModal';
+import { NewProjectModal, type NewProjectPayload } from './components/NewProjectModal';
 import { HelpView } from './components/HelpView';
 import {
   createEmptyChapbookProject,
@@ -73,6 +76,7 @@ import {
   type PageEditConflict,
 } from './utils/collabMerge';
 import { registerOfflineBrowserFonts } from './utils/vectorPdfFonts';
+import { extractProjectFromPdfBytes } from './utils/pdfProjectArchive';
 
 const LOCAL_STORAGE_KEY = 'strofa_chapbook_project_v1';
 const THEME_STORAGE_KEY = 'strofa_theme_v1';
@@ -157,9 +161,11 @@ function StudioApp() {
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState<boolean>(false);
   const [exportModalOpen, setExportModalOpen] = useState<boolean>(false);
   const [exportModalTab, setExportModalTab] = useState<ExportModalTab>('pdf');
+  const [newProjectModalOpen, setNewProjectModalOpen] = useState<boolean>(false);
   const [bulkImportOpen, setBulkImportOpen] = useState<boolean>(false);
   const [toastNotice, setToastNotice] = useState<string | null>(null);
   const [pageConflicts, setPageConflicts] = useState<PageEditConflict[]>([]);
+  const openFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToastNotice(msg);
@@ -633,6 +639,96 @@ function StudioApp() {
     [project]
   );
 
+  const handleConfirmNewProject = useCallback(
+    (payload: NewProjectPayload) => {
+      if (payload.saveSnapshotFirst) {
+        const ts = new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+        setSnapshots(saveLocalSnapshot(project, `Перед новым: ${project.title || 'Макет'} (${ts})`));
+      }
+      setActiveCloudId(null);
+      setPageConflicts([]);
+      setNewProjectModalOpen(false);
+
+      if (payload.mode === 'demo') {
+        const demo = createSeedChapbookProject(
+          user?.uid || 'local',
+          user?.displayName || 'А. Соколов'
+        );
+        updateProjectWithHistory(() => demo, { resetStack: true });
+        setActivePageNumber(5);
+        setActiveTab('editor');
+        showToast('Открыт демо-пример «Шёпот бумаги».');
+        return;
+      }
+
+      const fresh = createEmptyChapbookProject(
+        payload.title,
+        payload.author,
+        payload.sheetCount,
+        user?.uid || 'local',
+        user?.displayName || payload.author,
+        payload.formatId,
+        payload.customSheetSize
+      );
+      updateProjectWithHistory(() => fresh, { resetStack: true });
+      setActivePageNumber(payload.mode === 'import' ? 5 : 1);
+      setActiveTab('editor');
+
+      if (payload.mode === 'import') {
+        setBulkImportOpen(true);
+        showToast(`Создан «${fresh.title}» — выберите файл рукописи.`);
+      } else {
+        showToast(`Создан новый сборник «${fresh.title}».`);
+      }
+    },
+    [project, user, updateProjectWithHistory, showToast]
+  );
+
+  const handleOpenProjectFile = useCallback(
+    async (e: React.ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file) return;
+      try {
+        const isPdf =
+          file.name.toLowerCase().endsWith('.pdf') || file.type === 'application/pdf';
+        if (isPdf) {
+          const bytes = new Uint8Array(await file.arrayBuffer());
+          const extracted = await extractProjectFromPdfBytes(bytes);
+          setActiveCloudId(null);
+          setPageConflicts([]);
+          updateProjectWithHistory(() => extracted.project, { resetStack: true });
+          setActivePageNumber(1);
+          setActiveTab('editor');
+          if (extracted.warnings.length > 0) {
+            showToast(`Открыт из PDF. Внимание: PDF был изменён вне «Строфы».`);
+          } else {
+            showToast(`Проект «${extracted.project.title}» восстановлен из PDF.`);
+          }
+          return;
+        }
+        const text = await file.text();
+        const parsed = JSON.parse(text) as ChapbookProject;
+        if (!parsed || !parsed.settings || !Array.isArray(parsed.pages) || parsed.pages.length < 4) {
+          throw new Error('Файл не содержит корректный проект «Строфы».');
+        }
+        setActiveCloudId(null);
+        setPageConflicts([]);
+        updateProjectWithHistory(() => ({ ...parsed, isCloud: false, updatedAtMs: Date.now() }), {
+          resetStack: true,
+        });
+        setActivePageNumber(1);
+        setActiveTab('editor');
+        showToast(`Проект «${parsed.title || 'Без названия'}» открыт.`);
+      } catch (err) {
+        showToast(
+          err instanceof Error ? err.message : 'Не удалось открыть файл проекта (.pdf / .json).'
+        );
+      }
+    },
+    [updateProjectWithHistory, showToast]
+  );
+
   const handleRestoreSnapshot = useCallback(
     (snap: ProjectBackupSnapshot) => {
       const prevCount = project.pages.length;
@@ -767,8 +863,8 @@ function StudioApp() {
       </header>
 
       {/* Workspace Sub-Bar: Clean Unboxed Metadata + Undo/Redo + Bulk Import + HTML + Theme */}
-      <div className="h-10 shrink-0 px-3 sm:px-6 border-b border-[#E5E2D8] dark:border-[#1E1E24] bg-[#F3F1EB] dark:bg-[#121217] flex items-center justify-between gap-2 sm:gap-3 text-xs">
-        <div className="flex items-center gap-2 min-w-0 text-[#5C5952] dark:text-[#9A9AA6]">
+      <div className="h-10 shrink-0 px-2.5 sm:px-6 border-b border-[#E5E2D8] dark:border-[#1E1E24] bg-[#F3F1EB] dark:bg-[#121217] flex items-center justify-center sm:justify-between gap-2 sm:gap-3 text-xs">
+        <div className="hidden sm:flex items-center gap-2 min-w-0 text-[#5C5952] dark:text-[#9A9AA6]">
           <span className="font-medium text-[#171717] dark:text-[#E8E8EE] truncate">
             {project.title}
           </span>
@@ -820,14 +916,43 @@ function StudioApp() {
 
           <button
             type="button"
-            onClick={() => setBulkImportOpen(true)}
-            title="Пакетный импорт стихов (.docx, .md, .txt)"
-            aria-label="Пакетный импорт стихов"
+            onClick={() => setNewProjectModalOpen(true)}
+            title="Создать новый проект (пустой, из файла или демо)"
+            aria-label="Создать новый проект"
+            className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 rounded-md border border-[#C85A32]/50 bg-[#C85A32]/10 text-[#A63F1E] dark:text-[#F49A74] hover:bg-[#C85A32]/18 font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <FilePlus2 className="w-3.5 h-3.5" />
+            <span className="hidden md:inline">Новый проект</span>
+            <span className="hidden sm:inline md:hidden">Новый</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => openFileInputRef.current?.click()}
+            title="Открыть сохранённый проект (.pdf с исходником или .json)"
+            aria-label="Открыть проект из PDF или JSON"
             className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 rounded-md border border-[#DDD9CE] dark:border-[#2A2A33] text-[#4A4741] dark:text-[#C5C5CE] hover:border-[#C85A32] hover:text-[#171717] dark:hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
+            <FolderOpen className="w-3.5 h-3.5 text-[#C85A32]" />
+            <span className="hidden lg:inline">Открыть</span>
+          </button>
+          <input
+            ref={openFileInputRef}
+            type="file"
+            accept=".pdf,.json,application/pdf,application/json"
+            onChange={(e) => void handleOpenProjectFile(e)}
+            className="hidden"
+          />
+
+          <button
+            type="button"
+            onClick={() => setBulkImportOpen(true)}
+            title="Импорт стихов в текущий сборник (.docx, .md, .txt)"
+            aria-label="Импорт стихов в текущий сборник"
+            className="hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[#DDD9CE] dark:border-[#2A2A33] text-[#4A4741] dark:text-[#C5C5CE] hover:border-[#C85A32] hover:text-[#171717] dark:hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
             <BookPlus className="w-3.5 h-3.5 text-[#C85A32]" />
-            <span className="hidden md:inline">Импорт стихов</span>
-            <span className="hidden sm:inline md:hidden">Импорт</span>
+            <span>Импорт стихов</span>
           </button>
 
           {activeTab === 'editor' && (
@@ -1119,6 +1244,15 @@ function StudioApp() {
           setActivePageNumber(pageNum);
           setActiveTab('editor');
         }}
+      />
+
+      {/* New Project Wizard Modal */}
+      <NewProjectModal
+        isOpen={newProjectModalOpen}
+        currentProjectTitle={project.title}
+        onClose={() => setNewProjectModalOpen(false)}
+        onConfirm={handleConfirmNewProject}
+        onRequestOpenFile={() => openFileInputRef.current?.click()}
       />
 
       {/* Bulk Poem Import Modal (.docx / .md / .txt) */}

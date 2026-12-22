@@ -8,6 +8,7 @@ import {
   type VectorFontBundle,
 } from './vectorPdfFonts';
 import { renderChapbookPageToVectorPdf } from './vectorPdfRenderer';
+import { attachProjectAndApplyNup } from './pdfProjectArchive';
 
 export interface PdfProgress {
   current: number;
@@ -183,7 +184,16 @@ export async function exportChapbookToPdf(
       await new Promise((resolve) => setTimeout(resolve, 0));
     }
 
-    return doc.output('blob');
+    if (options.embedProjectSource !== false) {
+      onProgress?.({
+        current: pages.length,
+        total: pages.length,
+        label: 'Встраивание исходника проекта в PDF…',
+      });
+    }
+    const rawBytes = new Uint8Array(doc.output('arraybuffer'));
+    const finalBytes = await attachProjectAndApplyNup(rawBytes, project, options);
+    return new Blob([finalBytes as unknown as BlobPart], { type: 'application/pdf' });
   }
 
   // Mode: Duplex Saddle-Stitch Imposed Print Sheets (Спуск полос)
@@ -337,7 +347,18 @@ export async function exportChapbookToPdf(
     }
   }
 
-  return doc.output('blob');
+  if (options.nupOnA4 || options.embedProjectSource !== false) {
+    onProgress?.({
+      current: totalSides,
+      total: totalSides,
+      label: options.nupOnA4
+        ? 'Компоновка листов A4 (N-up) и встраивание проекта…'
+        : 'Встраивание исходника проекта в PDF…',
+    });
+  }
+  const rawBytes = new Uint8Array(doc.output('arraybuffer'));
+  const finalBytes = await attachProjectAndApplyNup(rawBytes, project, options);
+  return new Blob([finalBytes as unknown as BlobPart], { type: 'application/pdf' });
 }
 
 export function triggerBlobDownload(blob: Blob, filename: string): void {

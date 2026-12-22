@@ -133,12 +133,14 @@ const EditablePaperSheet: React.FC<EditablePaperSheetProps> = ({
   const padLeft = Math.round(marginLeftMm * pxPerMm);
   const padRight = Math.round(marginRightMm * pxPerMm);
 
-  const ptToPx = (pt: number) => Math.max(7, pt * 0.352778 * pxPerMm);
+  const ptToPx = (pt: number) => Math.max(4.5, pt * 0.352778 * pxPerMm);
   const bodyFontPx = ptToPx(resolved.fontSizePt);
   const titleFontPx = ptToPx(resolved.titleFontSizePt);
-  const epigraphFontPx = ptToPx(Math.max(7.5, resolved.fontSizePt * 0.88));
-  const noteFontPx = ptToPx(Math.max(7.5, resolved.fontSizePt * 0.84));
-  const headerFontPx = ptToPx(7.5);
+  const epigraphFontPx = ptToPx(Math.max(3.4, resolved.fontSizePt * 0.88));
+  const noteFontPx = ptToPx(Math.max(3.2, resolved.fontSizePt * 0.82));
+  const headerFontPx = ptToPx(Math.min(7.5, Math.max(3.0, resolved.fontSizePt * 0.72)));
+  const pageNumberFontPx = ptToPx(Math.min(8.5, Math.max(3.2, resolved.fontSizePt * 0.82)));
+  const globalFooterFontPx = ptToPx(Math.min(7.5, Math.max(3.0, resolved.fontSizePt * 0.72)));
 
   const justifyClass =
     resolved.verticalAlign === 'center'
@@ -297,9 +299,9 @@ const EditablePaperSheet: React.FC<EditablePaperSheetProps> = ({
         {/* Running Header (колонтитул) */}
         {resolved.showHeader && resolved.headerText.trim() && (
           <div
-            className="pointer-events-none absolute z-10 italic truncate opacity-55"
+            className="pointer-events-none absolute z-10 italic truncate opacity-55 leading-none"
             style={{
-              top: `${Math.round(Math.max(4, settings.marginTopMm * 0.42) * pxPerMm)}px`,
+              top: `${Math.round(Math.max(1.2, settings.marginTopMm * 0.28) * pxPerMm)}px`,
               left: `${padLeft}px`,
               right: `${padRight}px`,
               fontSize: `${headerFontPx}px`,
@@ -490,10 +492,10 @@ const EditablePaperSheet: React.FC<EditablePaperSheetProps> = ({
         {/* Running Page Number or Global Footer (mirrors pageRenderer.ts 1:1) */}
         {resolved.showPageNumber ? (
           <div
-            className="pointer-events-none absolute left-0 right-0 text-center opacity-60 z-10 font-mono-tabular"
+            className="pointer-events-none absolute left-0 right-0 text-center opacity-60 z-10 font-mono-tabular leading-none"
             style={{
-              bottom: `${Math.round(Math.max(4, settings.marginBottomMm * 0.42) * pxPerMm)}px`,
-              fontSize: `${ptToPx(8.5)}px`,
+              bottom: `${Math.round(Math.max(1.2, settings.marginBottomMm * 0.28) * pxPerMm)}px`,
+              fontSize: `${pageNumberFontPx}px`,
             }}
           >
             {page.pageNumber}
@@ -503,10 +505,10 @@ const EditablePaperSheet: React.FC<EditablePaperSheetProps> = ({
           page.kind !== 'cover' &&
           page.kind !== 'blank' && (
             <div
-              className="pointer-events-none absolute left-0 right-0 text-center opacity-50 z-10 truncate px-3"
+              className="pointer-events-none absolute left-0 right-0 text-center opacity-50 z-10 truncate px-3 leading-none"
               style={{
-                bottom: `${Math.round(Math.max(4, settings.marginBottomMm * 0.42) * pxPerMm)}px`,
-                fontSize: `${ptToPx(7.5)}px`,
+                bottom: `${Math.round(Math.max(1.2, settings.marginBottomMm * 0.28) * pxPerMm)}px`,
+                fontSize: `${globalFooterFontPx}px`,
               }}
             >
               {settings.footerText}
@@ -517,7 +519,7 @@ const EditablePaperSheet: React.FC<EditablePaperSheetProps> = ({
 
       {/* Subtle page number caption & prepress alerts beneath the sheet */}
       <div
-        className={`mt-2.5 flex items-center justify-between gap-2 text-[11px] text-[#6B6760] dark:text-[#8E8E98] font-mono-tabular ${
+        className={`mt-2.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[11px] text-[#6B6760] dark:text-[#8E8E98] font-mono-tabular whitespace-nowrap ${
           side === 'left' ? 'pl-1 pr-3' : 'pl-3 pr-1'
         }`}
       >

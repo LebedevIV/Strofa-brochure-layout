@@ -43,8 +43,8 @@ export function computePrintGeometry(
   settings: BookletSettings,
   options?: { includeBleed?: boolean; includeCropMarks?: boolean }
 ): PrintGeometryMm {
-  const sheetWidthMm = clampNumber(settings.sheetWidthMm, 60, 600);
-  const sheetHeightMm = clampNumber(settings.sheetHeightMm, 60, 600);
+  const sheetWidthMm = clampNumber(settings.sheetWidthMm, 45, 600);
+  const sheetHeightMm = clampNumber(settings.sheetHeightMm, 45, 600);
   const pageWidthMm = sheetWidthMm / 2;
   const pageHeightMm = sheetHeightMm;
   const bleedMm = options?.includeBleed === false ? 0 : clampNumber(settings.bleedMm, 0, 15);
@@ -316,8 +316,8 @@ export function getRecommendedSettingsForFormat(
 export function sanitizePageStyle(style: PageStyleOverrides): PageStyleOverrides {
   const clean: PageStyleOverrides = {};
   if (style.fontFamily !== undefined) clean.fontFamily = style.fontFamily.slice(0, 64);
-  if (style.fontSizePt !== undefined) clean.fontSizePt = clampNumber(style.fontSizePt, 5, 36);
-  if (style.titleFontSizePt !== undefined) clean.titleFontSizePt = clampNumber(style.titleFontSizePt, 6.5, 48);
+  if (style.fontSizePt !== undefined) clean.fontSizePt = clampNumber(style.fontSizePt, 3.5, 36);
+  if (style.titleFontSizePt !== undefined) clean.titleFontSizePt = clampNumber(style.titleFontSizePt, 4.5, 48);
   if (style.lineHeight !== undefined) clean.lineHeight = clampNumber(style.lineHeight, 1.0, 3.0);
   if (style.align !== undefined) clean.align = style.align;
   if (style.verticalAlign !== undefined) clean.verticalAlign = style.verticalAlign;

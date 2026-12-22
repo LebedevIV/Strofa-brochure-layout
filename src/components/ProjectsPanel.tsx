@@ -6,6 +6,7 @@ import {
   Code2,
   Copy,
   Download,
+  FileText,
   FolderOpen,
   History,
   Link2,
@@ -25,8 +26,10 @@ import type {
   CollaboratorPresence,
 } from '../types/chapbook';
 import { PAPER_FORMATS } from '../types/chapbook';
+import { exportChapbookToDocx } from '../utils/docxExporter';
 import type { ProjectBackupSnapshot } from '../utils/historyStack';
 import { triggerBlobDownload } from '../utils/pdfExporter';
+import { extractProjectFromPdfBytes } from '../utils/pdfProjectArchive';
 import { isRunningStandaloneHtml } from '../utils/standaloneHtml';
 
 interface ProjectsPanelProps {
@@ -112,11 +115,43 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
     setFeedback('Резервная копия проекта (.json) сохранена.');
   };
 
-  const handleImportJsonFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleExportDocx = async () => {
+    try {
+      const blob = await exportChapbookToDocx(currentProject);
+      const slug = (currentProject.title || 'strofa')
+        .toLowerCase()
+        .replace(/[^a-zа-яё0-9]+/gi, '_')
+        .replace(/^_|_$/g, '');
+      triggerBlobDownload(blob, `${slug || 'strofa'}.docx`);
+      setErrorText(null);
+      setFeedback('Редактируемый файл Word (.docx) сохранён.');
+    } catch (err) {
+      setErrorText(err instanceof Error ? err.message : 'Не удалось создать .docx.');
+    }
+  };
+
+  const handleImportProjectFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
     try {
+      const isPdf =
+        file.name.toLowerCase().endsWith('.pdf') || file.type === 'application/pdf';
+      if (isPdf) {
+        const buf = new Uint8Array(await file.arrayBuffer());
+        const extracted = await extractProjectFromPdfBytes(buf);
+        onImportJsonProject(extracted.project);
+        setErrorText(null);
+        if (extracted.warnings.length > 0) {
+          setFeedback(
+            `Проект «${extracted.project.title || 'Без названия'}» открыт из PDF. Внимание: ${extracted.warnings[0]}`
+          );
+        } else {
+          setFeedback(`Проект «${extracted.project.title || 'Без названия'}» восстановлен из умного PDF.`);
+        }
+        return;
+      }
+
       const text = await file.text();
       const parsed = JSON.parse(text) as ChapbookProject;
       if (
@@ -133,7 +168,7 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
       setFeedback(`Проект «${parsed.title || 'Без названия'}» успешно загружен.`);
     } catch (err) {
       setErrorText(
-        err instanceof Error ? err.message : 'Не удалось прочитать JSON-файл проекта.'
+        err instanceof Error ? err.message : 'Не удалось открыть файл проекта (.pdf / .json).'
       );
     }
   };
@@ -248,8 +283,8 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
         )}
 
         {/* Standalone Offline HTML & Portable JSON Transfer */}
-        <section className="p-5 rounded-xl border border-[#DDD9CE] dark:border-[#24242C] bg-white dark:bg-[#131317] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="space-y-1 max-w-2xl">
+        <section className="p-5 rounded-xl border border-[#DDD9CE] dark:border-[#24242C] bg-white dark:bg-[#131317] flex flex-col gap-4">
+          <div className="space-y-1 max-w-3xl">
             <div className="flex items-center gap-2 text-xs font-semibold text-[#C85A32] dark:text-[#F08860]">
               <Code2 className="w-4 h-4 shrink-0" />
               <span>
@@ -260,12 +295,12 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
             </div>
             <p className="text-xs text-[#5C5952] dark:text-[#9E9EA8] leading-relaxed">
               {isLocalFileMode
-                ? 'Вы открыли автономную HTML-копию напрямую с устройства (file://). Весь редактор, 3D-буклет, спуск полос, справка и экспорт PDF работают без интернета; облачный вход Google доступен при открытии по адресу https://.'
-                : 'Выгрузите точную копию всей программы «Строфа» в один файл .html для работы на смартфонах и компьютерах без интернета и AI Studio, или сохраните сборник в файл .json.'}
+                ? 'Вы открыли автономную HTML-копию напрямую с устройства (file://). Весь редактор, 3D-буклет, спуск полос, справка и экспорт PDF/DOCX работают без интернета; облачный вход Google доступен при открытии по адресу https://.'
+                : 'Выгрузите точную копию всей программы «Строфа» в один файл .html для работы без интернета, сохраните сборник в .docx / .json или откройте ранее экспортированный умный PDF.'}
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={onOpenStandaloneExport}
@@ -284,6 +319,14 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
             </button>
             <button
               type="button"
+              onClick={() => void handleExportDocx()}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-[#DDD9CE] dark:border-[#2B2B34] hover:border-[#C85A32] transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <FileText className="w-3.5 h-3.5 text-[#C85A32]" />
+              <span>Экспорт .docx</span>
+            </button>
+            <button
+              type="button"
               onClick={handleExportJson}
               className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-[#DDD9CE] dark:border-[#2B2B34] hover:border-[#C85A32] transition-colors whitespace-nowrap cursor-pointer"
             >
@@ -296,13 +339,13 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
               className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-[#DDD9CE] dark:border-[#2B2B34] hover:border-[#C85A32] transition-colors whitespace-nowrap cursor-pointer"
             >
               <Upload className="w-3.5 h-3.5" />
-              <span>Импорт .json</span>
+              <span>Открыть .pdf / .json</span>
             </button>
             <input
               ref={fileInputRef}
               type="file"
-              accept=".json,application/json"
-              onChange={(e) => void handleImportJsonFile(e)}
+              accept=".pdf,.json,application/pdf,application/json"
+              onChange={(e) => void handleImportProjectFile(e)}
               className="hidden"
             />
           </div>

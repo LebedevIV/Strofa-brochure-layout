@@ -465,7 +465,7 @@ export async function exportHelpToHtml(
   const html = buildHelpStandaloneHtml({
     title: 'Руководство пользователя «Строфа»',
     subtitle:
-      'Пошаговая инструкция по вёрстке поэтических микрокнижек (A4–A7/A8), пакетному импорту, иллюстрациям, спуску полос, 3D-проверке, векторному и растровому PDF и автономной работе на смартфонах.',
+      'Пошаговая инструкция по вёрстке поэтических микрокнижек (страницы A5–A9), пакетному импорту, иллюстрациям, спуску полос и N-up на A4, 3D-проверке, умному PDF, Word (.docx) и автономной работе на смартфонах.',
     chapters,
     shortcuts,
     diagrams,
@@ -591,7 +591,7 @@ export async function exportHelpToPdf(
   ctx.font = `400 ${Math.round(4.1 * pxPerMm)}px 'Manrope', sans-serif`;
   const subLines = wrapCanvasLines(
     ctx,
-    'Иллюстрированная справка: форматы A4–A7/A8, WYSIWYG-вёрстка, иллюстрации, импорт .docx/.md/.txt, спуск полос, 3D-проверка, векторный и растровый PDF, облако, снимки и автономная HTML-версия.',
+    'Иллюстрированная справка: форматы страниц A5–A9, WYSIWYG-вёрстка, иллюстрации, импорт .docx/.md/.txt, спуск полос и N-up на A4, 3D-проверка, умный PDF, Word (.docx), облако, снимки и автономная HTML-версия.',
     contentW
   );
   for (const line of subLines) {

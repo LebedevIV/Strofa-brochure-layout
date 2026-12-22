@@ -71,8 +71,8 @@ service cloud.firestore {
           'defaultFont', 'defaultFontSizePt', 'defaultLineHeight', 'defaultTextColor'
         ])
         && s.formatId is string && s.formatId.size() >= 1 && s.formatId.size() <= 32
-        && s.sheetWidthMm is number && s.sheetWidthMm >= 60 && s.sheetWidthMm <= 600
-        && s.sheetHeightMm is number && s.sheetHeightMm >= 60 && s.sheetHeightMm <= 600
+        && s.sheetWidthMm is number && s.sheetWidthMm >= 45 && s.sheetWidthMm <= 600
+        && s.sheetHeightMm is number && s.sheetHeightMm >= 45 && s.sheetHeightMm <= 600
         && s.sheetCount is int && s.sheetCount >= 1 && s.sheetCount <= 25
         && s.marginTopMm is number && s.marginTopMm >= 0 && s.marginTopMm <= 60
         && s.marginBottomMm is number && s.marginBottomMm >= 0 && s.marginBottomMm <= 60
@@ -87,7 +87,7 @@ service cloud.firestore {
         && s.footerText is string && s.footerText.size() <= 120
         && s.paperTint is string && s.paperTint.size() >= 4 && s.paperTint.size() <= 16
         && s.defaultFont is string && s.defaultFont.size() >= 1 && s.defaultFont.size() <= 64
-        && s.defaultFontSizePt is number && s.defaultFontSizePt >= 5 && s.defaultFontSizePt <= 36
+        && s.defaultFontSizePt is number && s.defaultFontSizePt >= 3.5 && s.defaultFontSizePt <= 36
         && s.defaultLineHeight is number && s.defaultLineHeight >= 1.0 && s.defaultLineHeight <= 3.0
         && s.defaultTextColor is string && s.defaultTextColor.size() >= 4 && s.defaultTextColor.size() <= 16;
     }
@@ -125,8 +125,8 @@ service cloud.firestore {
           'letterSpacingEm', 'dropCap'
         ])
         && (!('fontFamily' in st) || (st.fontFamily is string && st.fontFamily.size() <= 64))
-        && (!('fontSizePt' in st) || (st.fontSizePt is number && st.fontSizePt >= 5 && st.fontSizePt <= 36))
-        && (!('titleFontSizePt' in st) || (st.titleFontSizePt is number && st.titleFontSizePt >= 6.5 && st.titleFontSizePt <= 48))
+        && (!('fontSizePt' in st) || (st.fontSizePt is number && st.fontSizePt >= 3.5 && st.fontSizePt <= 36))
+        && (!('titleFontSizePt' in st) || (st.titleFontSizePt is number && st.titleFontSizePt >= 4.5 && st.titleFontSizePt <= 48))
         && (!('lineHeight' in st) || (st.lineHeight is number && st.lineHeight >= 1.0 && st.lineHeight <= 3.0))
         && (!('align' in st) || (st.align in ['left', 'center', 'right']))
         && (!('verticalAlign' in st) || (st.verticalAlign in ['top', 'center', 'bottom']))

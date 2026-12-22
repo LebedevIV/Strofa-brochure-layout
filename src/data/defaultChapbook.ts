@@ -1,5 +1,15 @@
-import type { BookletSettings, ChapbookPage, ChapbookProject } from '../types/chapbook';
-import { createBlankPage, generateProjectId, generateShareCode } from '../utils/imposition';
+import type {
+  BookletSettings,
+  ChapbookPage,
+  ChapbookProject,
+  PaperFormatId,
+} from '../types/chapbook';
+import {
+  createBlankPage,
+  generateProjectId,
+  generateShareCode,
+  getRecommendedSettingsForFormat,
+} from '../utils/imposition';
 
 export const DEFAULT_BOOKLET_SETTINGS: BookletSettings = {
   formatId: 'a5-half',
@@ -358,10 +368,34 @@ export function createEmptyChapbookProject(
   author: string,
   sheetCount = 10,
   ownerId = 'local',
-  ownerName = 'Автор'
+  ownerName = 'Автор',
+  formatId: PaperFormatId = 'a5-half',
+  customSheetSize?: { widthMm: number; heightMm: number }
 ): ChapbookProject {
   const safeSheets = Math.min(25, Math.max(1, Math.round(sheetCount)));
   const totalPages = safeSheets * 4;
+  const recommended = getRecommendedSettingsForFormat(formatId);
+  const nextSettings: BookletSettings = {
+    ...DEFAULT_BOOKLET_SETTINGS,
+    ...recommended,
+    formatId,
+    sheetCount: safeSheets,
+    headerText: title || 'Новый сборник',
+    ...(formatId === 'custom' && customSheetSize
+      ? {
+          sheetWidthMm: Math.min(600, Math.max(45, customSheetSize.widthMm)),
+          sheetHeightMm: Math.min(600, Math.max(45, customSheetSize.heightMm)),
+        }
+      : {}),
+  };
+  const coverTitleSize = Math.max(
+    6.5,
+    Math.round(nextSettings.defaultFontSizePt * 1.9 * 2) / 2
+  );
+  const colophonFontSize = Math.max(
+    3.5,
+    Math.round(nextSettings.defaultFontSizePt * 0.88 * 2) / 2
+  );
   const pages: ChapbookPage[] = [];
 
   for (let num = 1; num <= totalPages; num += 1) {
@@ -374,7 +408,7 @@ export function createEmptyChapbookProject(
         body: author || 'Автор',
         footerNote: String(new Date().getFullYear()),
         style: {
-          titleFontSizePt: 20,
+          titleFontSizePt: coverTitleSize,
           align: 'center',
           verticalAlign: 'center',
           ornament: 'frame',
@@ -391,7 +425,7 @@ export function createEmptyChapbookProject(
         body: `${author || 'Автор'}\n«${title || 'Новый сборник'}»\n\nСвёрстано в студии «Строфа»`,
         footerNote: 'Экземпляр № _____',
         style: {
-          fontSizePt: 9,
+          fontSizePt: colophonFontSize,
           align: 'center',
           verticalAlign: 'bottom',
           ornament: 'rule',
@@ -429,11 +463,7 @@ export function createEmptyChapbookProject(
     ownerName,
     shareCode: generateShareCode(8),
     isShared: false,
-    settings: {
-      ...DEFAULT_BOOKLET_SETTINGS,
-      sheetCount: safeSheets,
-      headerText: title || 'Новый сборник',
-    },
+    settings: nextSettings,
     pages,
     isCloud: false,
     updatedAtMs: Date.now(),

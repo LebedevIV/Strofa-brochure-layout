@@ -6,25 +6,28 @@ import {
   CheckCircle2,
   Code2,
   Download,
+  FileText,
   Info,
   Printer,
   Smartphone,
   X,
 } from 'lucide-react';
 import type { ChapbookProject, PdfExportOptions } from '../types/chapbook';
+import { exportChapbookToDocx } from '../utils/docxExporter';
 import { computePrintGeometry } from '../utils/imposition';
 import {
   exportChapbookToPdf,
   triggerBlobDownload,
   type PdfProgress,
 } from '../utils/pdfExporter';
+import { computeNupGrid } from '../utils/pdfProjectArchive';
 import { runPreflightChecks } from '../utils/preflight';
 import {
   exportFullAppAsStandaloneHtml,
   isRunningStandaloneHtml,
 } from '../utils/standaloneHtml';
 
-export type ExportModalTab = 'pdf' | 'html';
+export type ExportModalTab = 'pdf' | 'docx' | 'html';
 
 interface PdfExportModalProps {
   project: ChapbookProject;
@@ -53,6 +56,8 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
     includeCropMarks: project.settings.showCropMarks,
     includeFoldMarks: project.settings.showFoldLine,
     includeSheetLabels: true,
+    embedProjectSource: true,
+    nupOnA4: project.settings.sheetWidthMm <= 120,
   });
 
   const [embedCurrentProject, setEmbedCurrentProject] = useState<boolean>(true);
@@ -64,10 +69,15 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
   useEffect(() => {
     if (isOpen) {
       setActiveTab(initialTab);
+      setOptions((prev) => ({
+        ...prev,
+        includeBleed: project.settings.bleedMm > 0,
+        nupOnA4: project.settings.sheetWidthMm <= 120,
+      }));
       setDoneMessage(null);
       setErrorMsg(null);
     }
-  }, [isOpen, initialTab]);
+  }, [isOpen, initialTab, project.settings.bleedMm, project.settings.sheetWidthMm]);
 
   const geom = useMemo(
     () =>
@@ -83,11 +93,25 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
     [project, options]
   );
 
+  const nupGrid = useMemo(
+    () =>
+      computeNupGrid(geom.pdfSheetWidthMm, geom.pdfSheetHeightMm, {
+        marginMm: 6,
+        gapMm: 3,
+        forceLandscape: true,
+      }),
+    [geom.pdfSheetWidthMm, geom.pdfSheetHeightMm]
+  );
+
   if (!isOpen) return null;
 
+  const useNupActive =
+    Boolean(options.nupOnA4) && options.mode === 'duplex-imposed' && nupGrid.perSheet >= 2;
   const pdfPagesCount =
     options.mode === 'duplex-imposed'
-      ? project.settings.sheetCount * 2
+      ? useNupActive
+        ? Math.ceil(project.settings.sheetCount / nupGrid.perSheet) * 2
+        : project.settings.sheetCount * 2
       : project.pages.length;
 
   const runningStandalone = isRunningStandaloneHtml();
@@ -102,7 +126,11 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
         .toLowerCase()
         .replace(/[^a-zа-яё0-9]+/gi, '_')
         .replace(/^_|_$/g, '');
-      const suffix = options.mode === 'duplex-imposed' ? 'duplex_print' : 'pages';
+      const suffix = options.mode === 'duplex-imposed'
+        ? useNupActive
+          ? `a4_nup${nupGrid.perSheet}`
+          : 'duplex_print'
+        : 'pages';
       const engineTag = options.renderEngine === 'vector' ? 'vector' : `${options.dpi}dpi`;
       const filename = `${safeName || 'strofa'}_${suffix}_${engineTag}.pdf`;
       triggerBlobDownload(blob, filename);
@@ -110,9 +138,34 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
         blob.size >= 1024 * 1024
           ? `${(blob.size / (1024 * 1024)).toFixed(2)} МБ`
           : `${Math.max(1, Math.round(blob.size / 1024))} КБ`;
-      setDoneMessage(`Файл ${filename} сформирован (${sizeStr}).`);
+      setDoneMessage(
+        `Файл ${filename} сформирован (${sizeStr})${options.embedProjectSource !== false ? ' — исходник проекта встроен внутрь PDF' : ''}.`
+      );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Не удалось сформировать PDF.');
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const handleGenerateDocx = async () => {
+    setExporting(true);
+    setErrorMsg(null);
+    setDoneMessage(null);
+    try {
+      const blob = await exportChapbookToDocx(project);
+      const safeName = (project.title || 'chapbook')
+        .toLowerCase()
+        .replace(/[^a-zа-яё0-9]+/gi, '_')
+        .replace(/^_|_$/g, '');
+      const filename = `${safeName || 'strofa'}.docx`;
+      triggerBlobDownload(blob, filename);
+      const sizeKb = Math.max(1, Math.round(blob.size / 1024));
+      setDoneMessage(
+        `Редактируемый файл ${filename} готов (${sizeKb} КБ). Можно открыть в Word, LibreOffice или Google Docs.`
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Не удалось сформировать .docx.');
     } finally {
       setExporting(false);
     }
@@ -156,11 +209,17 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
           <div className="flex items-center gap-2.5">
             {activeTab === 'pdf' ? (
               <Printer className="w-4 h-4 text-[#C85A32]" />
+            ) : activeTab === 'docx' ? (
+              <FileText className="w-4 h-4 text-[#C85A32]" />
             ) : (
               <Code2 className="w-4 h-4 text-[#C85A32]" />
             )}
             <h2 id="pdf-export-title" className="text-base font-semibold">
-              {activeTab === 'pdf' ? 'Экспорт PDF для печати' : 'Автономная HTML-версия программы'}
+              {activeTab === 'pdf'
+                ? 'Экспорт PDF для печати'
+                : activeTab === 'docx'
+                  ? 'Экспорт в Word (.docx)'
+                  : 'Автономная HTML-версия программы'}
             </h2>
           </div>
           <button
@@ -174,9 +233,9 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
           </button>
         </div>
 
-        {/* Mode Tabs: PDF Print vs Standalone HTML App */}
+        {/* Mode Tabs: PDF Print vs Word .docx vs Standalone HTML App */}
         <div className="px-5 pt-4">
-          <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#ECE9E0] dark:bg-[#1A1A22]">
+          <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-[#ECE9E0] dark:bg-[#1A1A22]">
             <button
               type="button"
               onClick={() => {
@@ -185,13 +244,29 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
                 setErrorMsg(null);
               }}
               disabled={exporting}
-              className={`py-2 px-3 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+              className={`py-2 px-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
                 activeTab === 'pdf'
                   ? 'bg-white dark:bg-[#252530] text-[#171717] dark:text-white shadow-sm'
                   : 'text-[#5C5952] dark:text-[#9A9AA8] hover:text-[#171717] dark:hover:text-white'
               }`}
             >
-              PDF для печати
+              PDF (печать)
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('docx');
+                setDoneMessage(null);
+                setErrorMsg(null);
+              }}
+              disabled={exporting}
+              className={`py-2 px-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                activeTab === 'docx'
+                  ? 'bg-white dark:bg-[#252530] text-[#171717] dark:text-white shadow-sm'
+                  : 'text-[#5C5952] dark:text-[#9A9AA8] hover:text-[#171717] dark:hover:text-white'
+              }`}
+            >
+              Word (.docx)
             </button>
             <button
               type="button"
@@ -201,13 +276,13 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
                 setErrorMsg(null);
               }}
               disabled={exporting}
-              className={`py-2 px-3 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+              className={`py-2 px-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
                 activeTab === 'html'
                   ? 'bg-white dark:bg-[#252530] text-[#171717] dark:text-white shadow-sm'
                   : 'text-[#5C5952] dark:text-[#9A9AA8] hover:text-[#171717] dark:hover:text-white'
               }`}
             >
-              HTML-копия программы
+              HTML-копия
             </button>
           </div>
         </div>
@@ -467,19 +542,62 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
                     className="accent-[#C85A32] w-4 h-4"
                   />
                 </label>
+
+                {options.mode === 'duplex-imposed' && nupGrid.perSheet >= 2 && (
+                  <label className="flex items-start justify-between gap-3 pt-2 border-t border-[#E6E3DA] dark:border-[#222228] text-xs cursor-pointer">
+                    <div className="space-y-0.5">
+                      <span className="font-medium">
+                        Раскладка нескольких разворотов на лист A4 ({nupGrid.cols}×{nupGrid.rows} = {nupGrid.perSheet} разв./лист)
+                      </span>
+                      <div className="text-[11px] text-[#6B6760] dark:text-[#9A9AA6]">
+                        Удобно для A8/A9 на домашнем принтере: оборот автоматически зеркалится под двустороннюю печать с пунктирной сеткой реза.
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(options.nupOnA4)}
+                      onChange={(e) =>
+                        setOptions((o) => ({ ...o, nupOnA4: e.target.checked }))
+                      }
+                      className="accent-[#C85A32] w-4 h-4 mt-0.5 shrink-0"
+                    />
+                  </label>
+                )}
+
+                <label className="flex items-start justify-between gap-3 pt-2 border-t border-[#E6E3DA] dark:border-[#222228] text-xs cursor-pointer">
+                  <div className="space-y-0.5">
+                    <span className="font-medium">
+                      Встроить исходник проекта в PDF (обратное открытие)
+                    </span>
+                    <div className="text-[11px] text-[#6B6760] dark:text-[#9A9AA6]">
+                      Внутрь PDF прикрепляется файл проекта — его можно открыть обратно через «Открыть .pdf / .json». Визуальные правки в Acrobat в исходник не переносятся.
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={options.embedProjectSource !== false}
+                    onChange={(e) =>
+                      setOptions((o) => ({ ...o, embedProjectSource: e.target.checked }))
+                    }
+                    className="accent-[#C85A32] w-4 h-4 mt-0.5 shrink-0"
+                  />
+                </label>
               </div>
 
               {/* Output Summary */}
               <div className="p-3 rounded-lg bg-[#F1EFE8] dark:bg-[#1A1A21] text-xs font-mono-tabular space-y-1 text-[#4A4741] dark:text-[#B8B8C4]">
                 <div>
                   Размер страницы PDF:{' '}
-                  {options.mode === 'duplex-imposed'
-                    ? `${geom.pdfSheetWidthMm.toFixed(1)} × ${geom.pdfSheetHeightMm.toFixed(1)} мм`
-                    : `${(geom.pageWidthMm + ((options.includeBleed ? project.settings.bleedMm : 0) + (options.includeCropMarks ? 8 : 0)) * 2).toFixed(1)} × ${(geom.pageHeightMm + ((options.includeBleed ? project.settings.bleedMm : 0) + (options.includeCropMarks ? 8 : 0)) * 2).toFixed(1)} мм`}
+                  {useNupActive
+                    ? `297.0 × 210.0 мм (A4 альбомный, ${nupGrid.perSheet} разв./лист)`
+                    : options.mode === 'duplex-imposed'
+                      ? `${geom.pdfSheetWidthMm.toFixed(1)} × ${geom.pdfSheetHeightMm.toFixed(1)} мм`
+                      : `${(geom.pageWidthMm + ((options.includeBleed ? project.settings.bleedMm : 0) + (options.includeCropMarks ? 8 : 0)) * 2).toFixed(1)} × ${(geom.pageHeightMm + ((options.includeBleed ? project.settings.bleedMm : 0) + (options.includeCropMarks ? 8 : 0)) * 2).toFixed(1)} мм`}
                 </div>
                 <div>
                   Сторон в файле: {pdfPagesCount} · Сдвиг сгиба: +{geom.totalCreepMm} мм ·{' '}
                   {options.renderEngine === 'vector' ? 'Векторный TTF' : `${options.dpi} DPI PNG`}
+                  {options.embedProjectSource !== false ? ' · Умный PDF' : ''}
                 </div>
               </div>
 
@@ -503,6 +621,29 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
                 </div>
               )}
             </>
+          ) : activeTab === 'docx' ? (
+            <div className="space-y-4">
+              <p className="text-xs sm:text-sm text-[#3A3731] dark:text-[#D2D2DC] leading-relaxed">
+                Экспорт в стандартный документ <strong>Microsoft Word / LibreOffice / Google Docs (.docx)</strong>. Подходит для литературной правки, вычитки редактором или передачи рукописи вне «Строфы».
+              </p>
+
+              <div className="p-3.5 rounded-lg bg-[#F1EFE8] dark:bg-[#1A1A21] border border-[#E2DFD5] dark:border-[#262630] space-y-2 text-xs text-[#4A4741] dark:text-[#C0C0CC]">
+                <div className="flex items-center gap-2 font-semibold text-[#171717] dark:text-[#EDEDEA]">
+                  <FileText className="w-4 h-4 text-[#C85A32] shrink-0" />
+                  <span>Что сохраняется в файле .docx</span>
+                </div>
+                <ul className="space-y-1.5 pl-1">
+                  <li>· Точный физический размер страницы ({geom.pageWidthMm.toFixed(geom.pageWidthMm % 1 === 0 ? 0 : 1)} × {geom.pageHeightMm.toFixed(geom.pageHeightMm % 1 === 0 ? 0 : 1)} мм) и поля</li>
+                  <li>· Разрывы страниц 1-к-1 ({project.pages.length} полос), заголовки, эпиграфы и строфы стихов</li>
+                  <li>· Шрифты, кегли, цвета, межстрочный интервал и выравнивание каждой полосы</li>
+                  <li>· Встроенные верхние и нижние иллюстрации-виньетки</li>
+                </ul>
+              </div>
+
+              <div className="p-3 rounded-lg border border-[#DDD9CE] dark:border-[#272730] bg-[#FAF9F6] dark:bg-[#16161C] text-[11px] leading-relaxed text-[#5C5952] dark:text-[#A4A4B0]">
+                <strong>Ограничение формата Word:</strong> в .docx не переносятся вылет под обрез, метки реза, припуск на сгиб (creep), фоновые иллюстрации навылет и двусторонний спуск полос. После редактуры текст можно загрузить обратно в «Строфу» через «Импорт стихов (.docx)».
+              </div>
+            </div>
           ) : (
             <div className="space-y-4">
               <div className="space-y-2">
@@ -517,10 +658,10 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
                   <span>Что включено в один HTML-файл</span>
                 </div>
                 <ul className="space-y-1.5 pl-1">
-                  <li>· Полный WYSIWYG-редактор, форматы A4–A7/A8, иллюстрации и история Undo/Redo</li>
+                  <li>· Полный WYSIWYG-редактор, форматы страниц A5–A9, мастер «Новый проект», иллюстрации и история Undo/Redo</li>
                   <li>· Пакетный импорт стихов из .docx, .md и .txt с автоподбором листов</li>
                   <li>· Интерактивный 3D-предпросмотр буклета с листанием страниц</li>
-                  <li>· Векторный PDF со встроенными кириллическими TTF-шрифтами + растр 300–600 DPI и предпечатная проверка</li>
+                  <li>· Умный векторный PDF (со встроенным исходником проекта), N-up на A4, растр 300–600 DPI и экспорт в Word (.docx)</li>
                   <li>· Иллюстрированная справка со встроенными фото и схемами + её экспорт в PDF/HTML</li>
                   <li>· Тёмная и светлая темы, мобильный интерфейс и повторный экспорт в HTML</li>
                 </ul>
@@ -595,6 +736,16 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
             >
               <Download className="w-3.5 h-3.5" />
               <span>{exporting ? 'Формирование PDF…' : 'Сформировать и скачать PDF'}</span>
+            </button>
+          ) : activeTab === 'docx' ? (
+            <button
+              type="button"
+              onClick={handleGenerateDocx}
+              disabled={exporting}
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg bg-[#C85A32] text-white hover:bg-[#B24B26] disabled:opacity-50 transition-colors cursor-pointer"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              <span>{exporting ? 'Сборка .docx…' : 'Скачать редактируемый .docx'}</span>
             </button>
           ) : (
             <button

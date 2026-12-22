@@ -118,8 +118,8 @@ export async function signOutUser(): Promise<void> {
 function sanitizeSettingsForFirestore(s: BookletSettings): BookletSettings {
   return {
     formatId: s.formatId,
-    sheetWidthMm: clampNumber(s.sheetWidthMm, 60, 600),
-    sheetHeightMm: clampNumber(s.sheetHeightMm, 60, 600),
+    sheetWidthMm: clampNumber(s.sheetWidthMm, 45, 600),
+    sheetHeightMm: clampNumber(s.sheetHeightMm, 45, 600),
     sheetCount: Math.round(clampNumber(s.sheetCount, 1, 25)),
     marginTopMm: clampNumber(s.marginTopMm, 0, 60),
     marginBottomMm: clampNumber(s.marginBottomMm, 0, 60),
@@ -134,7 +134,7 @@ function sanitizeSettingsForFirestore(s: BookletSettings): BookletSettings {
     footerText: String(s.footerText || '').slice(0, 120),
     paperTint: String(s.paperTint || '#FAF7F0').slice(0, 16),
     defaultFont: String(s.defaultFont || 'Cormorant Garamond').slice(0, 64),
-    defaultFontSizePt: clampNumber(s.defaultFontSizePt, 5, 36),
+    defaultFontSizePt: clampNumber(s.defaultFontSizePt, 3.5, 36),
     defaultLineHeight: clampNumber(s.defaultLineHeight, 1.0, 3.0),
     defaultTextColor: String(s.defaultTextColor || '#1D1B18').slice(0, 16),
   };
