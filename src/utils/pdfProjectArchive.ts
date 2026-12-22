@@ -7,7 +7,9 @@ import {
   PDFRawStream,
   PDFString,
   StandardFonts,
+  degrees,
   rgb,
+  type PDFPage,
 } from 'pdf-lib';
 import { unzlibSync } from 'fflate';
 import type { ChapbookProject, PdfExportOptions } from '../types/chapbook';
@@ -26,12 +28,16 @@ export interface NupGridLayout {
   cols: number;
   rows: number;
   perSheet: number;
-  cellWidthMm: number;
-  cellHeightMm: number;
+  rotated90: boolean;
+  cellWidthMm: number; // source spread width before rotation
+  cellHeightMm: number; // source spread height before rotation
+  placedWidthMm: number; // slot width on A4 after optional 90deg rotation
+  placedHeightMm: number; // slot height on A4 after optional 90deg rotation
   gapMm: number;
   marginMm: number;
   offsetXMm: number;
   offsetYMm: number;
+  fitsInsideMargin: boolean;
 }
 
 export interface ProjectArchiveEnvelope {
@@ -50,10 +56,20 @@ export interface ExtractedPdfProject {
   warnings: string[];
 }
 
+export interface NupCompositionMeta {
+  bleedMm: number;
+  trimWidthMm: number;
+  trimHeightMm: number;
+}
+
 /**
- * Computes the optimal N-up grid for placing multiple booklet spread PDF pages onto A4 sheets.
- * Defaults to A4 landscape (297x210 mm) for duplex-imposed spreads so short-edge (mirror X)
- * and long-edge (mirror Y + 180deg) printer flips stay physically exact.
+ * Computes the optimal N-up grid for placing booklet spread pages onto landscape A4 (297x210 mm).
+ * Evaluates both 0deg and 90deg cell rotation to maximize spreads per A4 sheet while staying inside
+ * home/office printer safe margins (no borderless clipping).
+ *
+ * Landscape A4 keeps duplex flip axes unambiguous across printers:
+ * - short-edge flip (book turn left↔right) mirrors columns (X)
+ * - long-edge flip (calendar turn top↔bottom, paired with 180deg rotated back spread) mirrors rows (Y)
  */
 export function computeNupGrid(
   cellWidthMm: number,
@@ -62,67 +78,379 @@ export function computeNupGrid(
     marginMm?: number;
     gapMm?: number;
     forceLandscape?: boolean;
+    allowRotation?: boolean;
   }
 ): NupGridLayout {
-  const marginMm = options?.marginMm ?? 6;
+  const marginMm = options?.marginMm ?? 8;
   const gapMm = options?.gapMm ?? 3;
+  const allowRotation = options?.allowRotation !== false;
   const safeW = Math.max(10, cellWidthMm);
   const safeH = Math.max(10, cellHeightMm);
 
   const buildCandidate = (
     sheetW: number,
     sheetH: number,
-    orientation: 'landscape' | 'portrait'
+    orientation: 'landscape' | 'portrait',
+    rotated90: boolean
   ): NupGridLayout => {
+    const placedW = rotated90 ? safeH : safeW;
+    const placedH = rotated90 ? safeW : safeH;
     const availW = Math.max(1, sheetW - marginMm * 2);
     const availH = Math.max(1, sheetH - marginMm * 2);
-    const cols = Math.max(1, Math.floor((availW + gapMm) / (safeW + gapMm)));
-    const rows = Math.max(1, Math.floor((availH + gapMm) / (safeH + gapMm)));
-    const fits = safeW <= availW && safeH <= availH;
-    const finalCols = fits ? cols : 1;
-    const finalRows = fits ? rows : 1;
-    const gridW = finalCols * safeW + (finalCols - 1) * gapMm;
-    const gridH = finalRows * safeH + (finalRows - 1) * gapMm;
+    const fitsInsideMargin = placedW <= availW + 0.05 && placedH <= availH + 0.05;
+    const cols = fitsInsideMargin
+      ? Math.max(1, Math.floor((availW + gapMm + 0.05) / (placedW + gapMm)))
+      : 1;
+    const rows = fitsInsideMargin
+      ? Math.max(1, Math.floor((availH + gapMm + 0.05) / (placedH + gapMm)))
+      : 1;
+    const gridW = cols * placedW + (cols - 1) * gapMm;
+    const gridH = rows * placedH + (rows - 1) * gapMm;
     return {
       sheetWidthMm: sheetW,
       sheetHeightMm: sheetH,
       orientation,
-      cols: finalCols,
-      rows: finalRows,
-      perSheet: fits ? finalCols * finalRows : 1,
+      cols,
+      rows,
+      perSheet: cols * rows,
+      rotated90,
       cellWidthMm: safeW,
       cellHeightMm: safeH,
+      placedWidthMm: placedW,
+      placedHeightMm: placedH,
       gapMm,
       marginMm,
       offsetXMm: Math.max(0, (sheetW - gridW) / 2),
       offsetYMm: Math.max(0, (sheetH - gridH) / 2),
+      fitsInsideMargin,
     };
   };
 
-  const landscape = buildCandidate(A4_LANDSCAPE_MM.width, A4_LANDSCAPE_MM.height, 'landscape');
-  if (options?.forceLandscape !== false) {
-    return landscape;
+  const candidates: NupGridLayout[] = [
+    buildCandidate(A4_LANDSCAPE_MM.width, A4_LANDSCAPE_MM.height, 'landscape', false),
+  ];
+
+  if (allowRotation) {
+    candidates.push(
+      buildCandidate(A4_LANDSCAPE_MM.width, A4_LANDSCAPE_MM.height, 'landscape', true)
+    );
   }
-  const portrait = buildCandidate(A4_PORTRAIT_MM.width, A4_PORTRAIT_MM.height, 'portrait');
-  return portrait.perSheet > landscape.perSheet ? portrait : landscape;
+
+  if (options?.forceLandscape === false) {
+    candidates.push(
+      buildCandidate(A4_PORTRAIT_MM.width, A4_PORTRAIT_MM.height, 'portrait', false)
+    );
+    if (allowRotation) {
+      candidates.push(
+        buildCandidate(A4_PORTRAIT_MM.width, A4_PORTRAIT_MM.height, 'portrait', true)
+      );
+    }
+  }
+
+  candidates.sort((a, b) => {
+    if (a.fitsInsideMargin !== b.fitsInsideMargin) return a.fitsInsideMargin ? -1 : 1;
+    if (a.perSheet !== b.perSheet) return b.perSheet - a.perSheet;
+    // Prefer unrotated when yields tie so spreads read left-to-right on screen
+    if (a.rotated90 !== b.rotated90) return a.rotated90 ? 1 : -1;
+    return a.orientation === 'landscape' ? -1 : 1;
+  });
+
+  return candidates[0];
+}
+
+/**
+ * Draws subtle, printer-safe feed-edge & orientation marks inside the A4 margin zone (~4.5 mm from edge)
+ * so manual duplex re-feeding is unmistakable AND holding Sheet 1 to the light immediately verifies
+ * front/back registration accuracy (including `dx / dy` compensation).
+ */
+function drawDuplexFeedAndRegistrationMarks(
+  page: PDFPage,
+  side: 'front' | 'back',
+  sheetWpt: number,
+  sheetHpt: number,
+  flipAxis: 'short-edge' | 'long-edge',
+  shiftXPt: number,
+  shiftYPt: number
+): void {
+  const insetPt = 4.3 * MM_TO_PT; // Safely inside 4-5mm unprintable margin on home printers
+  const markColor = rgb(0.5, 0.5, 0.5);
+  const accentColor = rgb(0.32, 0.32, 0.32);
+  const tri = 2.0 * MM_TO_PT;
+
+  // Apply printer drift shift only on back side so holding sheet up to light shows physical alignment
+  const dx = side === 'back' ? shiftXPt : 0;
+  const dy = side === 'back' ? shiftYPt : 0;
+
+  // Corner L-brackets for instant upside-down detection (asymmetric: one corner on front, mirrored on back)
+  const arm = 2.8 * MM_TO_PT;
+  const drawCornerL = (cx: number, cy: number, sx: number, sy: number) => {
+    page.drawLine({
+      start: { x: cx, y: cy },
+      end: { x: cx + sx * arm, y: cy },
+      thickness: 0.45,
+      color: accentColor,
+      opacity: 0.85,
+    });
+    page.drawLine({
+      start: { x: cx, y: cy },
+      end: { x: cx, y: cy + sy * arm },
+      thickness: 0.45,
+      color: accentColor,
+      opacity: 0.85,
+    });
+  };
+
+  if (flipAxis === 'short-edge') {
+    // Landscape A4 short-edge flip = vertical right edge axis (X mirrored)
+    const cx = (side === 'front' ? sheetWpt - insetPt : insetPt) + dx;
+    const cy = sheetHpt / 2 + dy;
+
+    if (side === 'front') {
+      // Subtle outward-pointing chevron on right short edge = feed/flip reference edge
+      page.drawSvgPath(
+        `M ${cx - tri * 0.7} ${cy - tri} L ${cx + tri * 0.7} ${cy} L ${cx - tri * 0.7} ${cy + tri} Z`,
+        {
+          color: accentColor,
+          opacity: 0.78,
+        }
+      );
+      // Small solid corner dot in top-right quadrant for asymmetric orientation check
+      page.drawCircle({
+        x: sheetWpt - insetPt,
+        y: sheetHpt - insetPt,
+        size: 1.0 * MM_TO_PT,
+        color: accentColor,
+        opacity: 0.8,
+      });
+      drawCornerL(sheetWpt - insetPt, sheetHpt - insetPt, -1, -1);
+    } else {
+      // Mirrored hollow crosshair ring on left short edge — coincides with front chevron on light check!
+      page.drawCircle({
+        x: cx,
+        y: cy,
+        size: tri * 0.65,
+        borderColor: markColor,
+        borderWidth: 0.45,
+        opacity: 0,
+        borderOpacity: 0.9,
+      });
+      page.drawLine({
+        start: { x: cx - tri, y: cy },
+        end: { x: cx + tri, y: cy },
+        thickness: 0.35,
+        color: markColor,
+        opacity: 0.85,
+      });
+      page.drawLine({
+        start: { x: cx, y: cy - tri },
+        end: { x: cx, y: cy + tri },
+        thickness: 0.35,
+        color: markColor,
+        opacity: 0.85,
+      });
+      // Mirrored corner L-bracket in top-left quadrant
+      const kx = insetPt + dx;
+      const ky = sheetHpt - insetPt + dy;
+      page.drawCircle({
+        x: kx,
+        y: ky,
+        size: 1.2 * MM_TO_PT,
+        borderColor: markColor,
+        borderWidth: 0.4,
+        opacity: 0,
+        borderOpacity: 0.85,
+      });
+      drawCornerL(kx, ky, 1, -1);
+    }
+  } else {
+    // Landscape A4 long-edge flip = horizontal top edge axis (Y mirrored + 180deg)
+    const cx = sheetWpt / 2 + dx;
+    const cy = (side === 'front' ? sheetHpt - insetPt : insetPt) + dy;
+
+    if (side === 'front') {
+      page.drawSvgPath(
+        `M ${cx - tri} ${cy - tri * 0.7} L ${cx} ${cy + tri * 0.7} L ${cx + tri} ${cy - tri * 0.7} Z`,
+        {
+          color: accentColor,
+          opacity: 0.78,
+        }
+      );
+      page.drawCircle({
+        x: sheetWpt - insetPt,
+        y: sheetHpt - insetPt,
+        size: 1.0 * MM_TO_PT,
+        color: accentColor,
+        opacity: 0.8,
+      });
+      drawCornerL(sheetWpt - insetPt, sheetHpt - insetPt, -1, -1);
+    } else {
+      page.drawCircle({
+        x: cx,
+        y: cy,
+        size: tri * 0.65,
+        borderColor: markColor,
+        borderWidth: 0.45,
+        opacity: 0,
+        borderOpacity: 0.9,
+      });
+      page.drawLine({
+        start: { x: cx - tri, y: cy },
+        end: { x: cx + tri, y: cy },
+        thickness: 0.35,
+        color: markColor,
+        opacity: 0.85,
+      });
+      page.drawLine({
+        start: { x: cx, y: cy - tri },
+        end: { x: cx, y: cy + tri },
+        thickness: 0.35,
+        color: markColor,
+        opacity: 0.85,
+      });
+      const kx = insetPt + dx;
+      const ky = insetPt + dy;
+      page.drawCircle({
+        x: kx,
+        y: ky,
+        size: 1.2 * MM_TO_PT,
+        borderColor: markColor,
+        borderWidth: 0.4,
+        opacity: 0,
+        borderOpacity: 0.85,
+      });
+      drawCornerL(kx, ky, 1, 1);
+    }
+  }
+}
+
+function drawCellPrintMarks(
+  page: PDFPage,
+  slotXPt: number,
+  slotYPt: number,
+  slotWPt: number,
+  slotHPt: number,
+  bleedPt: number,
+  rotated90: boolean,
+  includeCropMarks: boolean,
+  includeFoldMarks: boolean
+): void {
+  const trimX = slotXPt + bleedPt;
+  const trimY = slotYPt + bleedPt;
+  const trimW = Math.max(1, slotWPt - bleedPt * 2);
+  const trimH = Math.max(1, slotHPt - bleedPt * 2);
+  const cutColor = rgb(0.45, 0.45, 0.45);
+  const foldColor = rgb(0.5, 0.5, 0.5);
+
+  // Subtle dashed trim line (clean visual cut guide directly on the A4 sheet)
+  if (includeCropMarks) {
+    page.drawRectangle({
+      x: trimX,
+      y: trimY,
+      width: trimW,
+      height: trimH,
+      borderColor: cutColor,
+      borderWidth: 0.3,
+      borderDashArray: [2.5, 2],
+      opacity: 0,
+      borderOpacity: 0.72,
+    });
+
+    // Short crisp corner ticks just outside bleed boundary
+    const tick = 1.8 * MM_TO_PT;
+    const gap = 0.4 * MM_TO_PT;
+    const corners: Array<[number, number, number, number]> = [
+      [trimX, trimY, -1, -1],
+      [trimX + trimW, trimY, 1, -1],
+      [trimX, trimY + trimH, -1, 1],
+      [trimX + trimW, trimY + trimH, 1, 1],
+    ];
+    for (const [cx, cy, sx, sy] of corners) {
+      page.drawLine({
+        start: { x: cx + sx * (bleedPt + gap), y: cy },
+        end: { x: cx + sx * (bleedPt + gap + tick), y: cy },
+        thickness: 0.35,
+        color: cutColor,
+        opacity: 0.85,
+      });
+      page.drawLine({
+        start: { x: cx, y: cy + sy * (bleedPt + gap) },
+        end: { x: cx, y: cy + sy * (bleedPt + gap + tick) },
+        thickness: 0.35,
+        color: cutColor,
+        opacity: 0.85,
+      });
+    }
+  }
+
+  // Center fold/crease marks along the booklet spine
+  if (includeFoldMarks) {
+    const foldLen = 2.0 * MM_TO_PT;
+    const foldGap = 0.4 * MM_TO_PT;
+    if (!rotated90) {
+      const fx = trimX + trimW / 2;
+      page.drawLine({
+        start: { x: fx, y: trimY - bleedPt - foldGap },
+        end: { x: fx, y: trimY - bleedPt - foldGap - foldLen },
+        thickness: 0.35,
+        color: foldColor,
+        borderDashArray: undefined,
+        opacity: 0.85,
+      } as Parameters<PDFPage['drawLine']>[0]);
+      page.drawLine({
+        start: { x: fx, y: trimY + trimH + bleedPt + foldGap },
+        end: { x: fx, y: trimY + trimH + bleedPt + foldGap + foldLen },
+        thickness: 0.35,
+        color: foldColor,
+        opacity: 0.85,
+      });
+    } else {
+      const fy = trimY + trimH / 2;
+      page.drawLine({
+        start: { x: trimX - bleedPt - foldGap, y: fy },
+        end: { x: trimX - bleedPt - foldGap - foldLen, y: fy },
+        thickness: 0.35,
+        color: foldColor,
+        opacity: 0.85,
+      });
+      page.drawLine({
+        start: { x: trimX + trimW + bleedPt + foldGap, y: fy },
+        end: { x: trimX + trimW + bleedPt + foldGap + foldLen, y: fy },
+        thickness: 0.35,
+        color: foldColor,
+        opacity: 0.85,
+      });
+    }
+  }
 }
 
 /**
  * Post-processes a jsPDF output buffer via pdf-lib:
- * 1) Optionally composes multiple duplex spreads onto A4 sheets (N-up) with pure vector fidelity
- *    and mirrored front/back coordinates for exact duplex printing.
+ * 1) Composes duplex spreads onto true A4 sheets (N-up, with 0deg/90deg auto-rotation, shared
+ *    vector trim/fold marks, subtle feed-edge & mirror registration marks, printer drift dx/dy,
+ *    and flexible manual/auto duplex page ordering).
  * 2) Optionally embeds `strofa_project.json` inside the PDF (/EmbeddedFiles) for full round-trip editing.
  */
 export async function attachProjectAndApplyNup(
   sourcePdfBytes: Uint8Array,
   project: ChapbookProject,
-  options: PdfExportOptions
+  options: PdfExportOptions,
+  compositionMeta?: NupCompositionMeta
 ): Promise<Uint8Array> {
   const shouldNup =
     Boolean(options.nupOnA4) && options.mode === 'duplex-imposed';
   const shouldEmbed = options.embedProjectSource !== false;
+  const sideFilter = options.sideFilter ?? 'all';
+  const pageOrder = options.duplexPageOrder ?? 'interleaved';
+  const reverseBack = Boolean(options.reverseBackOrder);
+  const includeFeedMarks = options.includeFeedMarks !== false;
 
-  if (!shouldNup && !shouldEmbed) {
+  const clampShift = (v: number | undefined) =>
+    Math.max(-5, Math.min(5, Number.isFinite(v) ? (v as number) : 0));
+  const shiftXPt = clampShift(options.duplexOffsetXMm) * MM_TO_PT;
+  // User-facing Y offset: positive = down, negative = up (PDF Y grows upward, so negate)
+  const shiftYPt = -clampShift(options.duplexOffsetYMm) * MM_TO_PT;
+
+  if (!shouldNup && !shouldEmbed && sideFilter === 'all' && pageOrder === 'interleaved') {
     return sourcePdfBytes;
   }
 
@@ -134,123 +462,212 @@ export async function attachProjectAndApplyNup(
     const firstSize = srcDoc.getPage(0).getSize();
     const cellWMm = firstSize.width * PT_TO_MM;
     const cellHMm = firstSize.height * PT_TO_MM;
+    const bleedMm = compositionMeta?.bleedMm ?? 0;
+
     const grid = computeNupGrid(cellWMm, cellHMm, {
-      marginMm: 6,
+      marginMm: 8,
       gapMm: 3,
       forceLandscape: true,
+      allowRotation: true,
     });
 
-    if (grid.perSheet >= 2) {
-      appliedGrid = grid;
-      const nupDoc = await PDFDocument.create();
-      const labelFont = await nupDoc.embedFont(StandardFonts.Helvetica);
+    appliedGrid = grid;
+    const nupDoc = await PDFDocument.create();
+    const labelFont = await nupDoc.embedFont(StandardFonts.Helvetica);
 
-      const pageCount = srcDoc.getPageCount();
-      const sheetPairCount = Math.floor(pageCount / 2);
-      const a4WPt = grid.sheetWidthMm * MM_TO_PT;
-      const a4HPt = grid.sheetHeightMm * MM_TO_PT;
-      const cellWPt = grid.cellWidthMm * MM_TO_PT;
-      const cellHPt = grid.cellHeightMm * MM_TO_PT;
-      const gapPt = grid.gapMm * MM_TO_PT;
-      const offsetXPt = grid.offsetXMm * MM_TO_PT;
-      const offsetYPt = grid.offsetYMm * MM_TO_PT;
+    const pageCount = srcDoc.getPageCount();
+    const sheetPairCount = Math.floor(pageCount / 2);
+    const a4WPt = grid.sheetWidthMm * MM_TO_PT;
+    const a4HPt = grid.sheetHeightMm * MM_TO_PT;
+    const srcWPt = grid.cellWidthMm * MM_TO_PT;
+    const srcHPt = grid.cellHeightMm * MM_TO_PT;
+    const slotWPt = grid.placedWidthMm * MM_TO_PT;
+    const slotHPt = grid.placedHeightMm * MM_TO_PT;
+    const gapPt = grid.gapMm * MM_TO_PT;
+    const offsetXPt = grid.offsetXMm * MM_TO_PT;
+    const offsetYPt = grid.offsetYMm * MM_TO_PT;
+    const bleedPt = bleedMm * MM_TO_PT;
 
-      const embeddedPages = await nupDoc.embedPages(srcDoc.getPages());
+    const embeddedPages = await nupDoc.embedPages(srcDoc.getPages());
 
-      for (let groupStart = 0; groupStart < sheetPairCount; groupStart += grid.perSheet) {
-        const groupEnd = Math.min(sheetPairCount, groupStart + grid.perSheet);
-        const frontSheet = nupDoc.addPage([a4WPt, a4HPt]);
-        const backSheet = nupDoc.addPage([a4WPt, a4HPt]);
+    interface SheetPairSpec {
+      a4Index: number;
+      groupStart: number;
+      groupEnd: number;
+    }
 
-        for (let s = groupStart; s < groupEnd; s += 1) {
-          const slotIdx = s - groupStart;
-          const col = slotIdx % grid.cols;
-          const row = Math.floor(slotIdx / grid.cols);
+    const groups: SheetPairSpec[] = [];
+    for (let groupStart = 0; groupStart < sheetPairCount; groupStart += grid.perSheet) {
+      groups.push({
+        a4Index: groups.length + 1,
+        groupStart,
+        groupEnd: Math.min(sheetPairCount, groupStart + grid.perSheet),
+      });
+    }
 
-          const frontX = offsetXPt + col * (cellWPt + gapPt);
-          const frontY = a4HPt - offsetYPt - (row + 1) * cellHPt - row * gapPt;
+    const renderGroupSide = (group: SheetPairSpec, side: 'front' | 'back') => {
+      const targetPage = nupDoc.addPage([a4WPt, a4HPt]);
+      const dx = side === 'back' ? shiftXPt : 0;
+      const dy = side === 'back' ? shiftYPt : 0;
 
-          // Match duplex flip axis exactly:
-          // - short-edge flip (left-to-right book turn) mirrors columns (X)
-          // - long-edge flip (bottom-to-top calendar turn, paired with 180deg rotated spread) mirrors rows (Y)
-          const backCol = options.duplexFlip === 'short-edge' ? grid.cols - 1 - col : col;
-          const backRow = options.duplexFlip === 'long-edge' ? grid.rows - 1 - row : row;
-          const backX = offsetXPt + backCol * (cellWPt + gapPt);
-          const backY = a4HPt - offsetYPt - (backRow + 1) * cellHPt - backRow * gapPt;
+      for (let s = group.groupStart; s < group.groupEnd; s += 1) {
+        const slotIdx = s - group.groupStart;
+        const col = slotIdx % grid.cols;
+        const row = Math.floor(slotIdx / grid.cols);
 
-          const frontEmbedded = embeddedPages[s * 2];
-          const backEmbedded = embeddedPages[s * 2 + 1];
+        const actualCol =
+          side === 'back' && options.duplexFlip === 'short-edge'
+            ? grid.cols - 1 - col
+            : col;
+        const actualRow =
+          side === 'back' && options.duplexFlip === 'long-edge'
+            ? grid.rows - 1 - row
+            : row;
 
-          frontSheet.drawPage(frontEmbedded, {
-            x: frontX,
-            y: frontY,
-            width: cellWPt,
-            height: cellHPt,
+        const slotX = offsetXPt + actualCol * (slotWPt + gapPt) + dx;
+        const slotY =
+          a4HPt - offsetYPt - (actualRow + 1) * slotHPt - actualRow * gapPt + dy;
+
+        const embedded = embeddedPages[side === 'front' ? s * 2 : s * 2 + 1];
+
+        if (grid.rotated90) {
+          // 90deg CCW rotation places (0,0) at bottom-right of slot [slotX+srcH, slotY]
+          targetPage.drawPage(embedded, {
+            x: slotX + srcHPt,
+            y: slotY,
+            width: srcWPt,
+            height: srcHPt,
+            rotate: degrees(90),
           });
-          backSheet.drawPage(backEmbedded, {
-            x: backX,
-            y: backY,
-            width: cellWPt,
-            height: cellHPt,
-          });
-
-          // Subtle dashed cut frame around each imposed spread cell
-          const cutColor = rgb(0.55, 0.55, 0.55);
-          frontSheet.drawRectangle({
-            x: frontX,
-            y: frontY,
-            width: cellWPt,
-            height: cellHPt,
-            borderColor: cutColor,
-            borderWidth: 0.35,
-            borderDashArray: [3, 2],
-            opacity: 0,
-            borderOpacity: 0.75,
-          });
-          backSheet.drawRectangle({
-            x: backX,
-            y: backY,
-            width: cellWPt,
-            height: cellHPt,
-            borderColor: cutColor,
-            borderWidth: 0.35,
-            borderDashArray: [3, 2],
-            opacity: 0,
-            borderOpacity: 0.75,
+        } else {
+          targetPage.drawPage(embedded, {
+            x: slotX,
+            y: slotY,
+            width: srcWPt,
+            height: srcHPt,
           });
         }
 
-        const slug = `A4 N-up ${grid.cols}x${grid.rows} | Sheets ${groupStart + 1}-${groupEnd}/${sheetPairCount} | Flip: ${options.duplexFlip}`;
-        const labelColor = rgb(0.42, 0.42, 0.42);
-        frontSheet.drawText(`${slug} | FRONT`, {
-          x: 6 * MM_TO_PT,
-          y: 2.3 * MM_TO_PT,
-          size: 6,
-          font: labelFont,
-          color: labelColor,
-        });
-        backSheet.drawText(`${slug} | BACK`, {
-          x: 6 * MM_TO_PT,
-          y: 2.3 * MM_TO_PT,
-          size: 6,
-          font: labelFont,
-          color: labelColor,
-        });
+        drawCellPrintMarks(
+          targetPage,
+          slotX,
+          slotY,
+          slotWPt,
+          slotHPt,
+          bleedPt,
+          grid.rotated90,
+          options.includeCropMarks,
+          options.includeFoldMarks
+        );
       }
 
-      // If odd trailing page exists, preserve it verbatim
-      if (pageCount % 2 === 1) {
-        const tailPage = nupDoc.addPage([cellWPt, cellHPt]);
-        tailPage.drawPage(embeddedPages[pageCount - 1], {
-          x: 0,
-          y: 0,
-          width: cellWPt,
-          height: cellHPt,
-        });
+      if (includeFeedMarks) {
+        drawDuplexFeedAndRegistrationMarks(
+          targetPage,
+          side,
+          a4WPt,
+          a4HPt,
+          options.duplexFlip,
+          shiftXPt,
+          shiftYPt
+        );
       }
 
-      targetDoc = nupDoc;
+      if (options.includeSheetLabels) {
+        const sideTag = side === 'front' ? 'FRONT' : 'BACK';
+        const flipTag = options.duplexFlip === 'short-edge' ? 'SHORT-EDGE' : 'LONG-EDGE';
+        const shiftInfo =
+          side === 'back' && (shiftXPt !== 0 || shiftYPt !== 0)
+            ? ` | dx=${clampShift(options.duplexOffsetXMm).toFixed(1)} dy=${clampShift(options.duplexOffsetYMm).toFixed(1)}mm`
+            : '';
+        const slug = `A4 ${grid.cols}x${grid.rows}${grid.rotated90 ? ' R90' : ''} | S${group.a4Index}/${groups.length} ${sideTag} | L:${group.groupStart + 1}-${group.groupEnd}/${sheetPairCount} | ${flipTag} | 100%${shiftInfo}`;
+        targetPage.drawText(slug, {
+          x: 8 * MM_TO_PT,
+          y: 3.9 * MM_TO_PT,
+          size: 5.5,
+          font: labelFont,
+          color: rgb(0.45, 0.45, 0.45),
+        });
+      }
+    };
+
+    if (sideFilter === 'test-sheet') {
+      if (groups.length > 0) {
+        renderGroupSide(groups[0], 'front');
+        renderGroupSide(groups[0], 'back');
+      }
+    } else if (sideFilter === 'fronts') {
+      for (const g of groups) renderGroupSide(g, 'front');
+    } else if (sideFilter === 'backs') {
+      const backGroups = reverseBack ? [...groups].reverse() : groups;
+      for (const g of backGroups) renderGroupSide(g, 'back');
+    } else if (pageOrder === 'fronts-then-backs') {
+      for (const g of groups) renderGroupSide(g, 'front');
+      const backGroups = reverseBack ? [...groups].reverse() : groups;
+      for (const g of backGroups) renderGroupSide(g, 'back');
+    } else {
+      for (const g of groups) {
+        renderGroupSide(g, 'front');
+        renderGroupSide(g, 'back');
+      }
     }
+
+    targetDoc = nupDoc;
+  } else if (
+    options.mode === 'duplex-imposed' &&
+    srcDoc.getPageCount() >= 2 &&
+    (sideFilter !== 'all' || pageOrder !== 'interleaved' || includeFeedMarks || shiftXPt !== 0 || shiftYPt !== 0)
+  ) {
+    // Non-N-up duplex-imposed PDF (e.g. direct A5/A4 spreads): still honor feed marks, dx/dy, ordering & sideFilter!
+    const reorderedDoc = await PDFDocument.create();
+    const pairCount = Math.floor(srcDoc.getPageCount() / 2);
+    const embeddedPages = await reorderedDoc.embedPages(srcDoc.getPages());
+
+    const copySide = (pageIdx: number, side: 'front' | 'back') => {
+      const srcSize = srcDoc.getPage(pageIdx).getSize();
+      const targetPage = reorderedDoc.addPage([srcSize.width, srcSize.height]);
+      const dx = side === 'back' ? shiftXPt : 0;
+      const dy = side === 'back' ? shiftYPt : 0;
+      targetPage.drawPage(embeddedPages[pageIdx], {
+        x: dx,
+        y: dy,
+        width: srcSize.width,
+        height: srcSize.height,
+      });
+      if (includeFeedMarks) {
+        drawDuplexFeedAndRegistrationMarks(
+          targetPage,
+          side,
+          srcSize.width,
+          srcSize.height,
+          options.duplexFlip,
+          shiftXPt,
+          shiftYPt
+        );
+      }
+    };
+
+    const indices = Array.from({ length: pairCount }, (_, i) => i);
+    if (sideFilter === 'test-sheet') {
+      copySide(0, 'front');
+      copySide(1, 'back');
+    } else if (sideFilter === 'fronts') {
+      for (const i of indices) copySide(i * 2, 'front');
+    } else if (sideFilter === 'backs') {
+      const backIdx = reverseBack ? [...indices].reverse() : indices;
+      for (const i of backIdx) copySide(i * 2 + 1, 'back');
+    } else if (pageOrder === 'fronts-then-backs') {
+      for (const i of indices) copySide(i * 2, 'front');
+      const backIdx = reverseBack ? [...indices].reverse() : indices;
+      for (const i of backIdx) copySide(i * 2 + 1, 'back');
+    } else {
+      for (const i of indices) {
+        copySide(i * 2, 'front');
+        copySide(i * 2 + 1, 'back');
+      }
+    }
+
+    targetDoc = reorderedDoc;
   }
 
   const now = new Date();
@@ -258,7 +675,7 @@ export async function attachProjectAndApplyNup(
   targetDoc.setAuthor(project.author || '');
   targetDoc.setSubject(
     appliedGrid
-      ? `Strofa N-up A4 (${appliedGrid.cols}x${appliedGrid.rows}) chapbook`
+      ? `Strofa A4 (${appliedGrid.cols}x${appliedGrid.rows}${appliedGrid.rotated90 ? ' R90' : ''}) duplex chapbook`
       : 'Strofa poetry chapbook'
   );
   targetDoc.setCreator('Strofa Chapbook Studio');

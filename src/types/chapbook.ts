@@ -258,6 +258,10 @@ export interface BookletSpread {
   label: string;
 }
 
+export type DuplexMethod = 'manual' | 'auto';
+export type DuplexPageOrder = 'interleaved' | 'fronts-then-backs';
+export type PrintSideFilter = 'all' | 'fronts' | 'backs' | 'test-sheet';
+
 export interface PdfExportOptions {
   mode: 'duplex-imposed' | 'single-pages';
   renderEngine: 'vector' | 'raster';
@@ -269,6 +273,13 @@ export interface PdfExportOptions {
   includeSheetLabels: boolean;
   embedProjectSource?: boolean;
   nupOnA4?: boolean;
+  duplexMethod?: DuplexMethod;
+  duplexPageOrder?: DuplexPageOrder;
+  reverseBackOrder?: boolean;
+  includeFeedMarks?: boolean;
+  duplexOffsetXMm?: number;
+  duplexOffsetYMm?: number;
+  sideFilter?: PrintSideFilter;
 }
 
 export interface CollaboratorPresence {

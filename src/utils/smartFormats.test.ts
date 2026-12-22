@@ -73,16 +73,74 @@ test('A9 geometry and preflight allow 37x52mm micro-booklet without cramped-marg
   assert.equal(smallFont, undefined, 'A9 4pt font should be acceptable for A9');
 });
 
-test('computeNupGrid places multiple A8 and A9 spreads onto landscape A4', () => {
-  // A8 with 2mm bleed = 109 x 78 mm
-  const a8Grid = computeNupGrid(109, 78, { marginMm: 6, gapMm: 3, forceLandscape: true });
-  assert.equal(a8Grid.orientation, 'landscape');
-  assert.ok(a8Grid.perSheet >= 4, `Expected >=4 A8 spreads per A4, got ${a8Grid.perSheet}`);
-
-  // A9 with 1.5mm bleed = 77 x 55 mm
-  const a9Grid = computeNupGrid(77, 55, { marginMm: 6, gapMm: 3, forceLandscape: true });
+test('computeNupGrid maximizes A4 landscape yield with 0/90deg rotation and safe 8mm margins', () => {
+  // A9 with 1.5mm bleed = 77 x 55 mm -> 3x3 = 9 spreads per A4
+  const a9Grid = computeNupGrid(77, 55, { marginMm: 8, gapMm: 3, forceLandscape: true, allowRotation: true });
   assert.equal(a9Grid.orientation, 'landscape');
-  assert.ok(a9Grid.perSheet >= 6, `Expected >=6 A9 spreads per A4, got ${a9Grid.perSheet}`);
+  assert.equal(a9Grid.perSheet, 9);
+  assert.equal(a9Grid.rotated90, false);
+
+  // A8 with 2mm bleed = 109 x 78 mm -> 2x2 = 4 spreads per A4
+  const a8Grid = computeNupGrid(109, 78, { marginMm: 8, gapMm: 3, forceLandscape: true, allowRotation: true });
+  assert.equal(a8Grid.orientation, 'landscape');
+  assert.equal(a8Grid.perSheet, 4);
+
+  // A7 with 2mm bleed = 152 x 109 mm -> rotated 90deg fits 2 spreads side-by-side on A4 landscape!
+  const a7Grid = computeNupGrid(152, 109, { marginMm: 8, gapMm: 3, forceLandscape: true, allowRotation: true });
+  assert.equal(a7Grid.orientation, 'landscape');
+  assert.equal(a7Grid.perSheet, 2);
+  assert.equal(a7Grid.rotated90, true);
+
+  // A6 with 2mm bleed = 214 x 152 mm -> 1 centered spread per A4 landscape
+  const a6Grid = computeNupGrid(214, 152, { marginMm: 8, gapMm: 3, forceLandscape: true, allowRotation: true });
+  assert.equal(a6Grid.orientation, 'landscape');
+  assert.equal(a6Grid.perSheet, 1);
+});
+
+test('attachProjectAndApplyNup supports manual duplex ordering, reverseBackOrder, sideFilter, dx/dy, and feed marks', async () => {
+  const fonts = loadNodeFonts();
+  // 4 sheets of A7 (rotated 2-up on A4) => 2 A4 sheets (4 total sides: F1, B1, F2, B2)
+  const project = createEmptyChapbookProject('A7 тест', 'Автор', 4, 'local', 'Автор', 'a6-half');
+  project.pages[0].title = 'Обложка';
+
+  const baseOpts: PdfExportOptions = {
+    mode: 'duplex-imposed',
+    renderEngine: 'vector',
+    duplexFlip: 'short-edge',
+    duplexMethod: 'manual',
+    duplexPageOrder: 'fronts-then-backs',
+    reverseBackOrder: true,
+    includeFeedMarks: true,
+    duplexOffsetXMm: 1.2,
+    duplexOffsetYMm: -0.6,
+    dpi: 300,
+    includeBleed: true,
+    includeCropMarks: true,
+    includeFoldMarks: true,
+    includeSheetLabels: true,
+    embedProjectSource: false,
+    nupOnA4: true,
+  };
+
+  // Full split PDF: [F1, F2, B2, B1] -> 4 A4 landscape pages
+  const fullBlob = await exportChapbookToPdf(project, { ...baseOpts, sideFilter: 'all' }, undefined, fonts);
+  const fullDoc = await PDFDocument.load(new Uint8Array(await fullBlob.arrayBuffer()));
+  assert.equal(fullDoc.getPageCount(), 4);
+
+  // Fronts only: [F1, F2] -> 2 pages
+  const frontsBlob = await exportChapbookToPdf(project, { ...baseOpts, sideFilter: 'fronts' }, undefined, fonts);
+  const frontsDoc = await PDFDocument.load(new Uint8Array(await frontsBlob.arrayBuffer()));
+  assert.equal(frontsDoc.getPageCount(), 2);
+
+  // Backs only: [B2, B1] -> 2 pages
+  const backsBlob = await exportChapbookToPdf(project, { ...baseOpts, sideFilter: 'backs' }, undefined, fonts);
+  const backsDoc = await PDFDocument.load(new Uint8Array(await backsBlob.arrayBuffer()));
+  assert.equal(backsDoc.getPageCount(), 2);
+
+  // Test sheet 1 only: [F1, B1] -> 2 pages
+  const testBlob = await exportChapbookToPdf(project, { ...baseOpts, sideFilter: 'test-sheet' }, undefined, fonts);
+  const testDoc = await PDFDocument.load(new Uint8Array(await testBlob.arrayBuffer()));
+  assert.equal(testDoc.getPageCount(), 2);
 });
 
 test('Smart PDF round-trip embeds and extracts full project including A9 N-up A4 imposition', async () => {

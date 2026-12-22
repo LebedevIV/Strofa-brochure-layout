@@ -197,9 +197,12 @@ export async function exportChapbookToPdf(
   }
 
   // Mode: Duplex Saddle-Stitch Imposed Print Sheets (Спуск полос)
+  // When composing onto A4 (N-up), render clean trim+bleed cells without jsPDF's outer 8mm crop halo;
+  // shared cut/fold/feed marks are drawn once directly on the A4 sheet by pdf-lib for maximum yield.
+  const isNupMode = Boolean(options.nupOnA4);
   const geom = computePrintGeometry(settings, {
     includeBleed: options.includeBleed,
-    includeCropMarks: options.includeCropMarks,
+    includeCropMarks: isNupMode ? false : options.includeCropMarks,
   });
 
   const sheets = calculateSaddleStitchImposition(settings.sheetCount, settings.creepPerSheetMm);
@@ -333,7 +336,7 @@ export async function exportChapbookToPdf(
         );
       }
 
-      if (options.includeCropMarks || options.includeFoldMarks) {
+      if (!isNupMode && (options.includeCropMarks || options.includeFoldMarks)) {
         drawVectorPrintMarks(doc, trimX, trimY, geom.sheetWidthMm, geom.sheetHeightMm, bleedMm, {
           cropMarks: options.includeCropMarks,
           foldMarks: options.includeFoldMarks,
@@ -352,12 +355,16 @@ export async function exportChapbookToPdf(
       current: totalSides,
       total: totalSides,
       label: options.nupOnA4
-        ? 'Компоновка листов A4 (N-up) и встраивание проекта…'
+        ? 'Компоновка листов A4 и расстановка меток…'
         : 'Встраивание исходника проекта в PDF…',
     });
   }
   const rawBytes = new Uint8Array(doc.output('arraybuffer'));
-  const finalBytes = await attachProjectAndApplyNup(rawBytes, project, options);
+  const finalBytes = await attachProjectAndApplyNup(rawBytes, project, options, {
+    bleedMm,
+    trimWidthMm: geom.sheetWidthMm,
+    trimHeightMm: geom.sheetHeightMm,
+  });
   return new Blob([finalBytes as unknown as BlobPart], { type: 'application/pdf' });
 }
 
