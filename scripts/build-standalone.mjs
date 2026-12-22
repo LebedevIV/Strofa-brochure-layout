@@ -10,7 +10,7 @@ const __dirname = path.dirname(__filename);
 const rootDir = path.resolve(__dirname, '..');
 
 const GOOGLE_FONTS_LINK =
-  'https://fonts.googleapis.com/css2?family=Bad+Script&family=Caveat:wght@400;600&family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400;1,600&family=EB+Garamond:ital,wght@0,400;0,600;1,400&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;1,7..72,400&family=Lora:ital,wght@0,400;0,600;1,400&family=Manrope:wght@400;500;600;700&family=Marck+Script&family=PT+Serif:ital,wght@0,400;0,700;1,400&family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,400&display=swap';
+  'https://fonts.googleapis.com/css2?family=Bad+Script&family=Caveat:wght@400;600&family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400;1,600&family=EB+Garamond:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;1,7..72,400&family=Lora:ital,wght@0,400;0,500;0,600;1,400&family=Manrope:wght@400;500;600;700&family=Marck+Script&family=PT+Serif:ital,wght@0,400;0,700;1,400&family=Playfair+Display:ital,wght@0,400;0,600;0,700;1,400&display=swap';
 
 async function buildStandaloneHtml() {
   const result = await build({
@@ -73,15 +73,20 @@ async function buildStandaloneHtml() {
 <html lang="ru" class="dark">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#101014" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#FAF9F6" media="(prefers-color-scheme: light)" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <title>Строфа — Автономная студия вёрстки микрокнижек</title>
-    <meta name="description" content="Полная автономная версия студии «Строфа» для вёрстки, спуска полос, 3D-просмотра и печати поэтических микрокнижек." />
+    <meta name="description" content="Полная автономная версия студии «Строфа» для вёрстки, спуска полос, 3D-просмотра, двусторонней печати A4 и экспорта поэтических микрокнижек." />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link rel="stylesheet" href="${GOOGLE_FONTS_LINK}" />
     <style data-strofa-standalone-css="true">${safeCss}</style>
   </head>
-  <body>
+  <body class="bg-[#F6F5F1] text-[#171717] dark:bg-[#0B0B0D] dark:text-[#EDEDEA] antialiased selection:bg-[#C85A32]/25 selection:text-inherit">
     <div id="root"></div>
     <script>window.__STROFA_STANDALONE__ = true;</script>
     <script data-strofa-standalone-bundle="true">${safeJs}</script>
