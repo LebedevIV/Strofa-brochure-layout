@@ -22,6 +22,7 @@ import {
   type HelpPdfProgress,
 } from '../utils/helpExporter';
 import { triggerBlobDownload } from '../utils/pdfExporter';
+import { AgentApiHelpSection } from './AgentApiHelpSection';
 
 interface HelpViewProps {
   isDarkTheme: boolean;
@@ -354,6 +355,17 @@ export const HelpView: React.FC<HelpViewProps> = ({
                 <Code2 className="w-3.5 h-3.5 text-[#C85A32]" />
                 <span>HTML-копия программы</span>
               </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const el = document.getElementById('help-section-agent-api');
+                  if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }}
+                className="w-full flex items-center gap-2 px-3 py-2 text-xs rounded-lg border border-[#DDD9CE] dark:border-[#27272E] hover:border-[#C85A32] transition-colors cursor-pointer"
+              >
+                <Code2 className="w-3.5 h-3.5 text-[#2E7D6B]" />
+                <span>API и скилы для агентов</span>
+              </button>
             </div>
           </aside>
 
@@ -465,6 +477,8 @@ export const HelpView: React.FC<HelpViewProps> = ({
                 </table>
               </div>
             </section>
+
+            <AgentApiHelpSection />
           </article>
         </div>
       </div>

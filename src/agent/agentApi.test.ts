@@ -1,0 +1,350 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { createSeedChapbookProject } from '../data/defaultChapbook';
+import { resizePagesForSheetCount } from '../utils/imposition';
+import {
+  AGENT_TOOL_DEFINITIONS,
+  buildAgentManifest,
+  STROFA_AGENT_PROTOCOL,
+  validateToolArgs,
+} from './toolDefinitions';
+import {
+  createStrofaAgentController,
+  type StrofaAgentHost,
+} from './strofaAgentCore';
+import {
+  isAllowedMessageOrigin,
+  mountPostMessageAdapter,
+  mountWebMcpAdapter,
+  type WebMcpToolRegistration,
+} from './adapters';
+
+function createMockHost() {
+  let project = createSeedChapbookProject('u1', 'Test Author');
+  let activeTab: 'editor' | 'imposition' | 'preview3d' | 'projects' | 'help' = 'editor';
+  let activePageNumber = 5;
+  let isDark = true;
+  const past: typeof project[] = [];
+  const future: typeof project[] = [];
+  const snapshots: string[] = [];
+
+  const push = (next: typeof project) => {
+    past.push(project);
+    future.length = 0;
+    project = next;
+  };
+
+  const host: StrofaAgentHost = {
+    getProject: () => project,
+    getUiState: () => ({
+      activeTab,
+      activePageNumber,
+      isDark,
+      canUndo: past.length > 0,
+      canRedo: future.length > 0,
+      isCloud: false,
+      isStandalone: false,
+    }),
+    updateProjectMeta: (patch) => push({ ...project, ...patch, updatedAtMs: Date.now() }),
+    updateSettings: (patch) =>
+      push({ ...project, settings: { ...project.settings, ...patch }, updatedAtMs: Date.now() }),
+    changeSheetCount: (sheetCount) =>
+      push({
+        ...project,
+        settings: { ...project.settings, sheetCount },
+        pages: resizePagesForSheetCount(project.pages, sheetCount),
+        updatedAtMs: Date.now(),
+      }),
+    updatePage: (pageNumber, patch) =>
+      push({
+        ...project,
+        pages: project.pages.map((p) => (p.pageNumber === pageNumber ? { ...p, ...patch } : p)),
+        updatedAtMs: Date.now(),
+      }),
+    resetPageStyle: (pageNumber) =>
+      push({
+        ...project,
+        pages: project.pages.map((p) => (p.pageNumber === pageNumber ? { ...p, style: {} } : p)),
+        updatedAtMs: Date.now(),
+      }),
+    applyBulkImport: (nextProject) => push(nextProject),
+    createProject: (params) => {
+      if (params.saveSnapshotFirst) snapshots.push(`before:${project.title}`);
+      push({
+        ...createSeedChapbookProject('u1', params.author),
+        title: params.title,
+        author: params.author,
+        settings: { ...project.settings, formatId: params.formatId, sheetCount: params.sheetCount },
+      });
+    },
+    createSnapshot: (label) => {
+      snapshots.push(label);
+    },
+    undo: () => {
+      const prev = past.pop();
+      if (prev) {
+        future.push(project);
+        project = prev;
+      }
+    },
+    redo: () => {
+      const next = future.pop();
+      if (next) {
+        past.push(project);
+        project = next;
+      }
+    },
+    navigate: (params) => {
+      if (params.tab) activeTab = params.tab;
+      if (typeof params.pageNumber === 'number') activePageNumber = params.pageNumber;
+      if (params.theme) isDark = params.theme === 'dark';
+    },
+    exportFile: async ({ format, download, pdfOptions }) => ({
+      format,
+      filename: `mock.${format === 'docx' ? 'docx' : format === 'json' ? 'json' : 'pdf'}`,
+      sizeBytes: 1234,
+      downloaded: download,
+      notes: pdfOptions.nupOnA4 ? `nup=${pdfOptions.sideFilter}` : 'raw',
+    }),
+  };
+
+  return { host, snapshots, getProject: () => project };
+}
+
+test('agent manifest defines 19 unique validated tools with strict safety guarantees', () => {
+  const manifest = buildAgentManifest();
+  assert.equal(manifest.protocol, STROFA_AGENT_PROTOCOL);
+  assert.equal(manifest.tools.length, 19);
+  assert.equal(manifest.safety.noEval, true);
+  assert.equal(manifest.safety.cloudDestructiveActionsExcluded, true);
+
+  const names = new Set<string>();
+  for (const tool of manifest.tools) {
+    assert.ok(/^[a-z][a-z0-9_]*$/.test(tool.name), `Invalid tool name: ${tool.name}`);
+    assert.equal(names.has(tool.name), false, `Duplicate tool name: ${tool.name}`);
+    names.add(tool.name);
+    assert.equal(tool.inputSchema.type, 'object');
+    assert.equal(tool.inputSchema.additionalProperties, false);
+  }
+  assert.equal(names.has('delete_cloud_project'), false);
+  assert.equal(names.has('sign_out'), false);
+});
+
+test('validateToolArgs rejects unknown tools, missing args, range violations, and prototype pollution', () => {
+  assert.equal(validateToolArgs('nonexistent_tool', {}).ok, false);
+  assert.equal(validateToolArgs('get_page', {}).ok, false);
+  assert.equal(validateToolArgs('set_sheet_count', { sheetCount: 99 }).ok, false);
+  assert.equal(validateToolArgs('set_sheet_count', { sheetCount: 2.5 }).ok, false);
+  assert.equal(
+    validateToolArgs('update_page', { pageNumber: 1, body: 'x'.repeat(40001) }).ok,
+    false
+  );
+  assert.equal(
+    validateToolArgs('set_page_style', { pageNumber: 1, style: { extraBadKey: 1 } }).ok,
+    false
+  );
+
+  // Prototype-pollution check via JSON.parse (creates own "__proto__" key)
+  const pollutedJson = JSON.parse('{"pageNumber":1,"__proto__":{"x":1}}');
+  const res = validateToolArgs('update_page', pollutedJson);
+  assert.equal(res.ok, false);
+  if (!res.ok) assert.equal(res.code, 'INVALID_ARGS');
+});
+
+test('controller executes read, A9 format/imposition, edits with Undo/Redo, manuscript import, and export', async () => {
+  const { host, snapshots, getProject } = createMockHost();
+  const controller = createStrofaAgentController(host);
+
+  let stateNotifications = 0;
+  const unsub = controller.subscribe(() => {
+    stateNotifications += 1;
+  });
+
+  // Switch to A9 and check A4 N-up plan = 9 spreads/sheet
+  const fmtRes = await controller.call('set_format', { formatId: 'a8-half', applyRecommended: true });
+  assert.equal(fmtRes.ok, true);
+  assert.equal(getProject().settings.sheetWidthMm, 74);
+  assert.equal(getProject().settings.sheetHeightMm, 52);
+
+  const impRes = await controller.call('get_imposition_plan', { includeBleed: true });
+  assert.equal(impRes.ok, true);
+  if (impRes.ok) {
+    const data = impRes.result as { a4DuplexPlan: { fitsPerA4Sheet: number } };
+    assert.equal(data.a4DuplexPlan.fitsPerA4Sheet, 9);
+  }
+
+  // Edit page 5 and undo/redo
+  const origTitle = getProject().pages.find((p) => p.pageNumber === 5)!.title;
+  const updRes = await controller.call('update_page', { pageNumber: 5, title: 'Новое стихотворение' });
+  assert.equal(updRes.ok, true);
+  assert.equal(getProject().pages.find((p) => p.pageNumber === 5)!.title, 'Новое стихотворение');
+
+  await controller.call('undo');
+  assert.equal(getProject().pages.find((p) => p.pageNumber === 5)!.title, origTitle);
+  await controller.call('redo');
+  assert.equal(getProject().pages.find((p) => p.pageNumber === 5)!.title, 'Новое стихотворение');
+
+  // Snapshot
+  await controller.call('create_snapshot', { label: 'Перед импортом' });
+  assert.deepEqual(snapshots, ['Перед импортом']);
+
+  // Manuscript dryRun + apply
+  const rawText = 'Первый\nСтрока раз\nСтрока два\n---\nВторой\nСтрока три\nСтрока четыре';
+  const dry = await controller.call('import_manuscript', { rawText, mode: 'replace', dryRun: true });
+  assert.equal(dry.ok, true);
+  if (dry.ok) {
+    assert.equal((dry.result as { poemCount: number }).poemCount, 2);
+  }
+  const applied = await controller.call('import_manuscript', { rawText, mode: 'replace', dryRun: false });
+  assert.equal(applied.ok, true);
+
+  // Export smart PDF with calibration
+  const exp = await controller.call('export_file', {
+    format: 'smart-pdf',
+    nupOnA4: true,
+    sideFilter: 'test-sheet',
+    duplexOffsetXMm: 1.5,
+  });
+  assert.equal(exp.ok, true);
+
+  // Subscriber notifications fire cleanly
+  controller.notifyStateChange();
+  assert.ok(stateNotifications >= 1);
+  unsub();
+});
+
+test('mountWebMcpAdapter prefers document.modelContext with AbortSignal and falls back to navigator.modelContext', async () => {
+  const { host } = createMockHost();
+  const controller = createStrofaAgentController(host);
+
+  const registeredDoc: Array<{ tool: WebMcpToolRegistration; signal?: AbortSignal }> = [];
+  let abortedCount = 0;
+
+  const docHandle = mountWebMcpAdapter(controller, {
+    doc: {
+      modelContext: {
+        registerTool: (tool, opts) => {
+          opts?.signal?.addEventListener('abort', () => {
+            abortedCount += 1;
+          });
+          registeredDoc.push({ tool, signal: opts?.signal });
+        },
+      },
+    },
+    nav: {
+      modelContext: {
+        registerTool: () => {
+          throw new Error('Should prefer document.modelContext over navigator.modelContext');
+        },
+      },
+    },
+  });
+
+  assert.equal(docHandle.transport, 'document.modelContext');
+  assert.equal(docHandle.registeredCount, AGENT_TOOL_DEFINITIONS.length);
+  const out = JSON.parse(await registeredDoc[0].tool.execute({}));
+  assert.equal(out.ok, true);
+
+  docHandle.dispose();
+  assert.equal(abortedCount, AGENT_TOOL_DEFINITIONS.length);
+
+  // Fallback to early navigator.modelContext
+  let navCount = 0;
+  const navHandle = mountWebMcpAdapter(controller, {
+    doc: {},
+    nav: {
+      modelContext: {
+        registerTool: () => {
+          navCount += 1;
+        },
+      },
+    },
+  });
+  assert.equal(navHandle.transport, 'navigator.modelContext');
+  assert.equal(navCount, AGENT_TOOL_DEFINITIONS.length);
+  navHandle.dispose();
+});
+
+test('mountPostMessageAdapter strictly enforces same-origin and never replies to wildcard cross-origin', async () => {
+  const { host } = createMockHost();
+  const controller = createStrofaAgentController(host);
+
+  const holder: { fn: ((e: MessageEvent<unknown>) => Promise<void> | void) | null } = { fn: null };
+  const mockWin = {
+    location: { origin: 'https://strofa.example.com' } as Location,
+    addEventListener: (_type: string, fn: EventListener) => {
+      holder.fn = fn as unknown as (e: MessageEvent<unknown>) => Promise<void> | void;
+    },
+    removeEventListener: () => {
+      holder.fn = null;
+    },
+    postMessage: () => undefined,
+  };
+
+  assert.equal(
+    isAllowedMessageOrigin('https://evil.example', {}, 'https://strofa.example.com', mockWin),
+    false
+  );
+  assert.equal(
+    isAllowedMessageOrigin('https://strofa.example.com', {}, 'https://strofa.example.com', mockWin),
+    true
+  );
+  assert.equal(isAllowedMessageOrigin('null', mockWin, 'null', mockWin), true);
+  assert.equal(isAllowedMessageOrigin('null', {}, 'null', mockWin), false);
+
+  const dispose = mountPostMessageAdapter(controller, { win: mockWin });
+  assert.ok(holder.fn);
+
+  const replies: Array<{ msg: unknown; origin: string }> = [];
+  const makeSource = () => ({
+    postMessage: (msg: unknown, origin: string) => {
+      replies.push({ msg, origin });
+    },
+  });
+
+  // Cross-origin MUST be ignored
+  await holder.fn({
+    origin: 'https://attacker.example',
+    source: makeSource(),
+    data: { protocol: STROFA_AGENT_PROTOCOL, id: '1', type: 'getState' },
+  } as unknown as MessageEvent<unknown>);
+  assert.equal(replies.length, 0);
+
+  // Same-origin MUST reply strictly to caller origin
+  await holder.fn({
+    origin: 'https://strofa.example.com',
+    source: makeSource(),
+    data: { protocol: STROFA_AGENT_PROTOCOL, id: '2', type: 'getState' },
+  } as unknown as MessageEvent<unknown>);
+  assert.equal(replies.length, 1);
+  assert.equal(replies[0].origin, 'https://strofa.example.com');
+  assert.equal((replies[0].msg as { ok: boolean; id: string }).ok, true);
+  assert.equal((replies[0].msg as { ok: boolean; id: string }).id, '2');
+
+  dispose();
+  assert.equal(holder.fn, null);
+});
+
+test('AGENTS.md and AAIF SKILL.md files exist and follow agentskills.io frontmatter spec', () => {
+  const root = process.cwd();
+  assert.ok(fs.existsSync(path.join(root, 'AGENTS.md')));
+  assert.ok(fs.existsSync(path.join(root, 'public/llms.txt')));
+
+  for (const skillDir of ['strofa-typesetting', 'strofa-print-prep']) {
+    const content = fs.readFileSync(path.join(root, 'skills', skillDir, 'SKILL.md'), 'utf8');
+    const fmMatch = content.match(/^---\n([\s\S]*?)\n---/);
+    assert.ok(fmMatch, `${skillDir}/SKILL.md missing YAML frontmatter`);
+    const fm = fmMatch[1];
+    const nameMatch = fm.match(/^name:\s*(.+)$/m);
+    const descMatch = fm.match(/^description:\s*(.+)$/m);
+    assert.ok(nameMatch, `${skillDir} missing name`);
+    assert.ok(descMatch, `${skillDir} missing description`);
+    const name = nameMatch[1].trim();
+    const desc = descMatch[1].trim();
+    assert.equal(name, skillDir);
+    assert.ok(/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name) && name.length <= 64);
+    assert.ok(desc.length > 20 && desc.length <= 1024);
+  }
+});

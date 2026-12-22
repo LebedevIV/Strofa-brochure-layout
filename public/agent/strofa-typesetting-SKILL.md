@@ -1,0 +1,47 @@
+---
+name: strofa-typesetting
+description: Typeset, structure, format (A5–A9), import manuscripts, adjust typography, and validate poetry micro-booklets inside Strofa via window.strofa, WebMCP (document.modelContext), or same-origin postMessage. Use when creating or editing a poetry chapbook, importing poems, changing page sizes, fixing overflow/contrast warnings, or creating safe backup snapshots.
+compatibility: Runs in any browser hosting Strofa (web app or offline strofa-standalone.html) via WebMCP or window.strofa JS API.
+metadata:
+  author: Strofa
+  version: "1.0.0"
+  protocol: strofa.agent.v1
+---
+
+# Strofa Typesetting Workflow
+
+You are controlling **«Строфа»**, a Russian poetry chapbook typesetting studio. Use the typed agent API (`window.strofa.call(tool, args)` or registered WebMCP tools) rather than fragile DOM scraping.
+
+## Core Safety Rules
+- **Always snapshot before major restructuring**: call `create_snapshot` before changing paper formats, replacing manuscripts, or resizing sheets.
+- All document edits flow through Undo/Redo (`undo`, `redo`).
+- Never expect or request cloud deletion or account sign-out tools — those are intentionally excluded.
+
+## Standard Multi-Step Workflow
+
+### 1. Inspect current state & catalog
+1. Call `get_project_summary` to read current title, formatId, page size (mm), sheetCount, totalPages, and Undo state.
+2. Call `get_format_catalog` if choosing a format (`a4-half`=A5, `a5-half`=A6, `a6-half`=A7, `a7-half`=A8, `a8-half`=A9, `b5-half`=B6, `letter-half`, `custom`) or font family.
+3. Call `list_pages` (and `get_page` for specific pages) to inspect content before overwriting anything.
+
+### 2. Initialize or switch format safely
+- For a brand new booklet: call `create_project` with `{ mode: "empty", title, author, formatId, sheetCount, saveSnapshotFirst: true }`.
+- To resize an existing booklet's physical page size: call `set_format` with `applyRecommended: true` so margins, bleed, and readable font sizes automatically adapt (crucial for tiny A7/A8/A9 books!).
+- To change page count (always multiples of 4): call `set_sheet_count` with `sheetCount` in `1..25`.
+
+### 3. Import or edit poems
+- For multiple poems in Markdown or plain text, first call `import_manuscript` with `{ rawText, mode: "replace" | "append", dryRun: true }` to confirm parsed poem count, titles, and required sheets.
+- Once confirmed, call `import_manuscript` with `dryRun: false`.
+- For individual edits (cover, title page, epigraph, colophon, poem tweaks), call `update_page` with `{ pageNumber, kind?, title?, epigraph?, body?, footerNote? }`.
+- For per-page visual polish (drop caps, ornaments, alignment, font size, colors), call `set_page_style` (or `{ pageNumber, reset: true }` to revert to global defaults).
+- For booklet-wide margins, fonts, running headers, or paper tint, call `update_booklet_settings`.
+
+### 4. Validate layout & show the human
+1. Call `run_preflight` with `{ renderEngine: "vector", includeBleed: true }`.
+2. Fix any reported errors (text overflow, cramped margins, low contrast, tiny font) by adjusting page styles (`set_page_style`), booklet font size (`update_booklet_settings`), or splitting long poems across pages.
+3. Call `navigate` to show the finished result (`{ tab: "editor", pageNumber: 1 }` or `{ tab: "preview3d" }`).
+
+## Error Handling
+- Every tool returns `{ ok: true, result }` or `{ ok: false, error: { code, message } }`.
+- If `code === "INVALID_ARGS"`, inspect the schema via `window.strofa.getSchema()` and retry with valid types/ranges.
+- If `code === "NOT_FOUND"`, verify `totalPages` via `get_project_summary`.

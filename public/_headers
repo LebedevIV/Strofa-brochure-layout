@@ -12,5 +12,14 @@
 /strofa-standalone.html
   Cache-Control: no-store
 
+/agent-tools.json
+  Cache-Control: no-store
+
+/llms.txt
+  Cache-Control: no-store
+
+/agent/*
+  Cache-Control: no-store
+
 /assets/*
   Cache-Control: public, max-age=31536000, immutable

@@ -77,6 +77,19 @@ import {
 } from './utils/collabMerge';
 import { registerOfflineBrowserFonts } from './utils/vectorPdfFonts';
 import { extractProjectFromPdfBytes } from './utils/pdfProjectArchive';
+import { exportChapbookToPdf, triggerBlobDownload } from './utils/pdfExporter';
+import { exportChapbookToDocx } from './utils/docxExporter';
+import {
+  exportFullAppAsStandaloneHtml,
+  isRunningStandaloneHtml,
+} from './utils/standaloneHtml';
+import { printPdfBlobDirectly } from './utils/directPrint';
+import {
+  createStrofaAgentController,
+  type StrofaAgentController,
+  type StrofaAgentHost,
+} from './agent/strofaAgentCore';
+import { mountAllStrofaAgentAdapters } from './agent/adapters';
 
 const LOCAL_STORAGE_KEY = 'strofa_chapbook_project_v1';
 const THEME_STORAGE_KEY = 'strofa_theme_v1';
@@ -795,6 +808,180 @@ function StudioApp() {
     }
     await refreshCloudList(user.uid);
   };
+
+  // Mount unified AI agent connectors (WebMCP, window.strofa, same-origin postMessage)
+  const agentControllerRef = useRef<StrofaAgentController | null>(null);
+  const agentHostDepsRef = useRef<{
+    project: ChapbookProject;
+    activeTab: WorkspaceTab;
+    activePageNumber: number;
+    isDark: boolean;
+    canUndo: boolean;
+    canRedo: boolean;
+    handleUpdateProjectMeta: (patch: { title?: string; author?: string }) => void;
+    handleUpdateSettings: (patch: Partial<BookletSettings>) => void;
+    handleChangeSheetCount: (rawSheets: number) => void;
+    handleUpdatePage: (pageNumber: number, patch: Partial<ChapbookPage>) => void;
+    handleResetPageStyle: (pageNumber: number) => void;
+    handleApplyBulkImport: (nextProject: ChapbookProject, summaryText: string) => void;
+    handleConfirmNewProject: (payload: NewProjectPayload) => void;
+    handleCreateSnapshot: (label: string) => void;
+    handleUndo: () => void;
+    handleRedo: () => void;
+    openExportModal: (tab?: ExportModalTab) => void;
+    showToast: (msg: string) => void;
+  } | null>(null);
+
+  agentHostDepsRef.current = {
+    project,
+    activeTab,
+    activePageNumber,
+    isDark,
+    canUndo,
+    canRedo,
+    handleUpdateProjectMeta,
+    handleUpdateSettings,
+    handleChangeSheetCount,
+    handleUpdatePage,
+    handleResetPageStyle,
+    handleApplyBulkImport,
+    handleConfirmNewProject,
+    handleCreateSnapshot,
+    handleUndo,
+    handleRedo,
+    openExportModal,
+    showToast,
+  };
+
+  useEffect(() => {
+    const host: StrofaAgentHost = {
+      getProject: () => agentHostDepsRef.current!.project,
+      getUiState: () => {
+        const d = agentHostDepsRef.current!;
+        return {
+          activeTab: d.activeTab,
+          activePageNumber: d.activePageNumber,
+          isDark: d.isDark,
+          canUndo: d.canUndo,
+          canRedo: d.canRedo,
+          isCloud: Boolean(d.project.isCloud),
+          isStandalone: isRunningStandaloneHtml(),
+        };
+      },
+      updateProjectMeta: (patch) => agentHostDepsRef.current!.handleUpdateProjectMeta(patch),
+      updateSettings: (patch) => agentHostDepsRef.current!.handleUpdateSettings(patch),
+      changeSheetCount: (sheetCount) => agentHostDepsRef.current!.handleChangeSheetCount(sheetCount),
+      updatePage: (pageNumber, patch) =>
+        agentHostDepsRef.current!.handleUpdatePage(pageNumber, patch),
+      resetPageStyle: (pageNumber) => agentHostDepsRef.current!.handleResetPageStyle(pageNumber),
+      applyBulkImport: (nextProject, summaryText) =>
+        agentHostDepsRef.current!.handleApplyBulkImport(nextProject, summaryText),
+      createProject: (params) => {
+        agentHostDepsRef.current!.handleConfirmNewProject({
+          mode: params.mode === 'demo' ? 'demo' : 'blank',
+          title: params.title,
+          author: params.author,
+          formatId: params.formatId,
+          sheetCount: params.sheetCount,
+          saveSnapshotFirst: params.saveSnapshotFirst,
+        });
+      },
+      createSnapshot: (label) => agentHostDepsRef.current!.handleCreateSnapshot(label),
+      undo: () => agentHostDepsRef.current!.handleUndo(),
+      redo: () => agentHostDepsRef.current!.handleRedo(),
+      navigate: (params) => {
+        if (params.tab) setActiveTab(params.tab);
+        if (typeof params.pageNumber === 'number') {
+          const maxPages = agentHostDepsRef.current!.project.pages.length;
+          setActivePageNumber(Math.max(1, Math.min(maxPages, params.pageNumber)));
+        }
+        if (params.theme === 'dark') setIsDark(true);
+        if (params.theme === 'light') setIsDark(false);
+        if (params.openExportTab) {
+          agentHostDepsRef.current!.openExportModal(params.openExportTab);
+        }
+      },
+      exportFile: async ({ format, download, pdfOptions }) => {
+        const d = agentHostDepsRef.current!;
+        const currentProj = d.project;
+        const safeSlug = (currentProj.title || 'chapbook')
+          .toLowerCase()
+          .replace(/[^a-zа-яё0-9]+/gi, '_')
+          .replace(/^_|_$/g, '') || 'chapbook';
+
+        if (format === 'json') {
+          const jsonText = JSON.stringify(currentProj, null, 2);
+          const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' });
+          const filename = `strofa_${safeSlug}.json`;
+          if (download) triggerBlobDownload(blob, filename);
+          return { format, filename, sizeBytes: blob.size, downloaded: download };
+        }
+
+        if (format === 'docx') {
+          const blob = await exportChapbookToDocx(currentProj);
+          const filename = `strofa_${safeSlug}.docx`;
+          if (download) triggerBlobDownload(blob, filename);
+          return { format, filename, sizeBytes: blob.size, downloaded: download };
+        }
+
+        if (format === 'standalone-html') {
+          const out = await exportFullAppAsStandaloneHtml(currentProj, d.isDark, true);
+          if (download) triggerBlobDownload(out.blob, out.filename);
+          return {
+            format,
+            filename: out.filename,
+            sizeBytes: out.sizeBytes,
+            downloaded: download,
+          };
+        }
+
+        const pdfBlob = await exportChapbookToPdf(currentProj, pdfOptions);
+        const suffix =
+          format === 'single-pages-pdf'
+            ? 'pages'
+            : pdfOptions.sideFilter && pdfOptions.sideFilter !== 'all'
+              ? pdfOptions.sideFilter
+              : pdfOptions.nupOnA4
+                ? 'a4_duplex'
+                : 'print';
+        const filename = `strofa_${safeSlug}_${suffix}.pdf`;
+
+        if (format === 'print-pdf') {
+          const printRes = await printPdfBlobDirectly(pdfBlob);
+          if (!printRes.triggered) {
+            triggerBlobDownload(pdfBlob, filename);
+            d.showToast('Прямая печать ограничена браузером — PDF сохранён для печати.');
+            return {
+              format,
+              filename,
+              sizeBytes: pdfBlob.size,
+              printed: false,
+              fallbackToDownload: true,
+              downloaded: true,
+              notes: printRes.reason,
+            };
+          }
+          return { format, filename, sizeBytes: pdfBlob.size, printed: true };
+        }
+
+        if (download) triggerBlobDownload(pdfBlob, filename);
+        return { format, filename, sizeBytes: pdfBlob.size, downloaded: download };
+      },
+    };
+
+    const controller = createStrofaAgentController(host);
+    agentControllerRef.current = controller;
+    const mounted = mountAllStrofaAgentAdapters(controller);
+
+    return () => {
+      mounted.dispose();
+      agentControllerRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    agentControllerRef.current?.notifyStateChange();
+  }, [project, activeTab, activePageNumber, isDark, canUndo, canRedo]);
 
   const activePage =
     project.pages.find((p) => p.pageNumber === activePageNumber) || project.pages[0];

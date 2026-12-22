@@ -1,0 +1,50 @@
+---
+name: strofa-print-prep
+description: Prepare poetry chapbooks for accurate double-sided A4 printing, saddle-stitch imposition, calibration test sheets, Smart PDF archival, Word (.docx) export, or standalone offline HTML export in Strofa. Use when verifying sheet imposition, calibrating printer duplex offset (dx/dy mm), exporting PDFs/DOCX/HTML, or triggering direct printing.
+compatibility: Runs in any browser hosting Strofa (web app or offline strofa-standalone.html) via WebMCP or window.strofa JS API.
+metadata:
+  author: Strofa
+  version: "1.0.0"
+  protocol: strofa.agent.v1
+---
+
+# Strofa Print Prep & Export Workflow
+
+Use this skill to move a finished chapbook safely from screen layout to double-sided A4 paper printing or archival export via `window.strofa.call(...)` or WebMCP.
+
+## 1. Run Preflight & Imposition Check
+1. Call `run_preflight` for the target engine:
+   - `"vector"` (default, sharpest Cyrillic TTF text, compact files) — note if handwritten web fonts are used on any page (vector mode substitutes Liberation Serif Italic).
+   - `"raster"` (300/450/600 DPI) when 100% pixel-identical handwritten or display webfonts are required.
+2. Call `get_imposition_plan` with `{ includeBleed: true }` to confirm:
+   - Saddle-stitch sheet order and centerfold.
+   - How many spreads fit per landscape A4 sheet (`a4DuplexPlan`: A9 = 9/A4, A8 = 4/A4, A7 = 2/A4 rotated 90°, A6 = 1/A4 centered).
+
+## 2. Two-Step Calibration for Manual Duplex A4 Printing
+Before printing the entire booklet stack:
+1. Export or print a single calibration sheet using `export_file`:
+   ```json
+   {
+     "format": "smart-pdf",
+     "nupOnA4": true,
+     "duplexMethod": "manual",
+     "duplexFlip": "short-edge",
+     "duplexPageOrder": "fronts-then-backs",
+     "includeFeedMarks": true,
+     "sideFilter": "test-sheet"
+   }
+   ```
+2. Remind the human to print at **100% / Actual Size** (never "Fit to page"), flip according to the subtle edge mark (`▸` right for short-edge, `▲` top for long-edge), and hold the sheet up to light: the corner dot on FRONT and mirror `⊕` crosshair on BACK must overlap.
+3. If the back side drifts horizontally or vertically, pass `duplexOffsetXMm` / `duplexOffsetYMm` (mm, `-15..+15`) on subsequent exports.
+
+## 3. Production Export Options
+- **Full duplex PDF (with embedded project source)**: `format: "smart-pdf"`, `embedProjectSource: true`, `sideFilter: "all"`.
+- **Two-pass manual stack printing**: run once with `sideFilter: "fronts"`, flip the printed stack following `▸`/`▲`, then run with `sideFilter: "backs"` (set `reverseBackOrder: true` if the printer outputs pages face-up).
+- **Direct print without saving a file**: `format: "print-pdf"` (falls back cleanly to PDF download in restricted mobile WebViews).
+- **Sequential proofing PDF**: `format: "single-pages-pdf"`.
+- **Editable Word document (text proofing in MS Word / LibreOffice)**: `format: "docx"` (note: preserves page size A5–A9, margins, fonts, colors, vignettes; bleed, crop marks, creep, and imposition are PDF-only).
+- **Full offline portable copy**: `format: "standalone-html"` (exports entire studio + embedded project into a single HTML file).
+- **Raw project backup**: `format: "json"`.
+
+## 4. Safety Note on Smart PDF
+When `embedProjectSource: true`, `strofa_project.json` is attached inside the PDF so it can be re-opened later in Strofa. Visual edits made later in Adobe Acrobat or Preview do NOT update the embedded source.
