@@ -13,10 +13,8 @@ import {
   FolderOpen,
   HelpCircle,
   Layers,
-  Moon,
   Redo2,
   SlidersHorizontal,
-  Sun,
   Undo2,
   X,
 } from 'lucide-react';
@@ -32,6 +30,7 @@ import { BulkImportModal } from './components/BulkImportModal';
 import { NewProjectModal, type NewProjectPayload } from './components/NewProjectModal';
 import { HelpView } from './components/HelpView';
 import { StartScreen } from './components/StartScreen';
+import { ThemeCycleButton } from './components/ThemeCycleButton';
 import {
   createEmptyChapbookProject,
   createSeedChapbookProject,
@@ -87,6 +86,13 @@ import {
   upsertRecentProject,
   type RecentProjectEntry,
 } from './utils/recentProjects';
+import {
+  cycleThemeMode,
+  loadThemeMode,
+  resolveIsDark,
+  saveThemeMode,
+  type ThemeMode,
+} from './utils/themePreference';
 import { registerOfflineBrowserFonts } from './utils/vectorPdfFonts';
 import { extractProjectFromPdfBytes } from './utils/pdfProjectArchive';
 import { exportChapbookToPdf, triggerBlobDownload } from './utils/pdfExporter';
@@ -104,7 +110,6 @@ import {
 import { mountAllStrofaAgentAdapters } from './agent/adapters';
 
 const LOCAL_STORAGE_KEY = LEGACY_DRAFT_STORAGE_KEY;
-const THEME_STORAGE_KEY = 'strofa_theme_v1';
 
 interface InitialSessionState {
   project: ChapbookProject;
@@ -186,23 +191,24 @@ function resolveInitialSession(): InitialSessionState {
   };
 }
 
-function loadInitialDarkTheme(): boolean {
-  try {
-    const saved = localStorage.getItem(THEME_STORAGE_KEY);
-    if (saved === 'light') return false;
-    if (saved === 'dark') return true;
-  } catch {
-    // Fallback to embedded standalone theme or default dark studio
-  }
-  if (typeof window !== 'undefined' && typeof window.__STROFA_EMBEDDED_STATE__?.isDark === 'boolean') {
-    return window.__STROFA_EMBEDDED_STATE__.isDark;
-  }
-  return true;
+function getInitialSystemPrefersDark(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return true;
+  return window.matchMedia('(prefers-color-scheme: dark)').matches;
 }
 
 function StudioApp() {
   const [initialSession] = useState<InitialSessionState>(resolveInitialSession);
-  const [isDark, setIsDark] = useState<boolean>(loadInitialDarkTheme);
+  const [themeMode, setThemeMode] = useState<ThemeMode>(() =>
+    loadThemeMode(
+      undefined,
+      typeof window !== 'undefined' ? window.__STROFA_EMBEDDED_STATE__?.isDark : undefined
+    )
+  );
+  const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(getInitialSystemPrefersDark);
+  const isDark = resolveIsDark(themeMode, systemPrefersDark);
+  const handleCycleTheme = useCallback(() => {
+    setThemeMode((prev) => saveThemeMode(cycleThemeMode(prev)));
+  }, []);
   const [activeTab, setActiveTab] = useState<WorkspaceTab>(initialSession.initialTab);
   const [showStartScreen, setShowStartScreen] = useState<boolean>(initialSession.showStartScreen);
   const [hasActiveProject, setHasActiveProject] = useState<boolean>(initialSession.hasActiveProject);
@@ -320,17 +326,27 @@ function StudioApp() {
     }
   }, [inviteParams.projectId]);
 
-  // Sync Tailwind v4 `.dark` class on <html>
+  // Listen to OS color-scheme changes for 'system' theme mode
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    setSystemPrefersDark(mq.matches);
+    const onChange = (event: MediaQueryListEvent) => setSystemPrefersDark(event.matches);
+    if (typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', onChange);
+      return () => mq.removeEventListener('change', onChange);
+    }
+    mq.addListener(onChange);
+    return () => mq.removeListener(onChange);
+  }, []);
+
+  // Sync Tailwind v4 `.dark` class on <html> and persist selected ThemeMode
   useEffect(() => {
     const root = document.documentElement;
     if (isDark) root.classList.add('dark');
     else root.classList.remove('dark');
-    try {
-      localStorage.setItem(THEME_STORAGE_KEY, isDark ? 'dark' : 'light');
-    } catch {
-      // Ignore storage quota issues
-    }
-  }, [isDark]);
+    saveThemeMode(themeMode);
+  }, [isDark, themeMode]);
 
   // Local draft auto-save + recent projects index (debounced 500ms, only when a real project is open)
   useEffect(() => {
@@ -1089,8 +1105,8 @@ function StudioApp() {
           const maxPages = agentHostDepsRef.current!.project.pages.length;
           setActivePageNumber(Math.max(1, Math.min(maxPages, params.pageNumber)));
         }
-        if (params.theme === 'dark') setIsDark(true);
-        if (params.theme === 'light') setIsDark(false);
+        if (params.theme === 'dark') setThemeMode(saveThemeMode('dark'));
+        if (params.theme === 'light') setThemeMode(saveThemeMode('light'));
         if (params.openExportTab) {
           agentHostDepsRef.current!.openExportModal(params.openExportTab);
         }
@@ -1225,8 +1241,9 @@ function StudioApp() {
         <StartScreen
           recentProjects={recentProjects}
           autoOpenLastProject={autoOpenLastProject}
-          isDark={isDark}
-          onToggleTheme={() => setIsDark((d) => !d)}
+          themeMode={themeMode}
+          onCycleTheme={handleCycleTheme}
+          onOpenStandaloneExport={() => openExportModal('html')}
           onToggleAutoOpenLastProject={handleToggleAutoOpenLastProject}
           onNewProject={() => setNewProjectModalOpen(true)}
           onOpenProjectFile={() => openFileInputRef.current?.click()}
@@ -1247,6 +1264,14 @@ function StudioApp() {
             {toastNotice}
           </div>
         )}
+        <PdfExportModal
+          project={project}
+          hasActiveProject={false}
+          isDarkTheme={isDark}
+          isOpen={exportModalOpen}
+          initialTab="html"
+          onClose={() => setExportModalOpen(false)}
+        />
         <NewProjectModal
           isOpen={newProjectModalOpen}
           currentProjectTitle={hasActiveProject ? project.title : ''}
@@ -1441,15 +1466,7 @@ function StudioApp() {
             <span className="md:hidden">HTML</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => setIsDark((d) => !d)}
-            aria-label={isDark ? 'Включить светлую тему' : 'Включить тёмную тему'}
-            className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 rounded-md border border-[#DDD9CE] dark:border-[#2A2A33] text-[#4A4741] dark:text-[#C5C5CE] hover:text-[#171717] dark:hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            {isDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-            <span className="hidden sm:inline">{isDark ? 'Светлая' : 'Тёмная'}</span>
-          </button>
+          <ThemeCycleButton mode={themeMode} onCycle={handleCycleTheme} size="xs" />
         </div>
       </div>
 
@@ -1693,6 +1710,7 @@ function StudioApp() {
       {/* Unified High-Resolution PDF (Vector + Raster + Preflight) & Standalone HTML Export Modal */}
       <PdfExportModal
         project={project}
+        hasActiveProject={hasActiveProject}
         isDarkTheme={isDark}
         isOpen={exportModalOpen}
         initialTab={exportModalTab}

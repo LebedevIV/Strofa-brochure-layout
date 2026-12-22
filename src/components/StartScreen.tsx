@@ -3,21 +3,23 @@ import {
   BookOpenText,
   Clock,
   Cloud,
+  Code2,
   FilePlus2,
   FolderOpen,
   HelpCircle,
-  Moon,
-  Sun,
   Trash2,
 } from 'lucide-react';
 import { PAPER_FORMATS } from '../types/chapbook';
 import type { RecentProjectEntry } from '../utils/recentProjects';
+import type { ThemeMode } from '../utils/themePreference';
+import { ThemeCycleButton } from './ThemeCycleButton';
 
 interface StartScreenProps {
   recentProjects: RecentProjectEntry[];
   autoOpenLastProject: boolean;
-  isDark: boolean;
-  onToggleTheme: () => void;
+  themeMode: ThemeMode;
+  onCycleTheme: () => void;
+  onOpenStandaloneExport: () => void;
   onToggleAutoOpenLastProject: (enabled: boolean) => void;
   onNewProject: () => void;
   onOpenProjectFile: () => void;
@@ -50,8 +52,9 @@ function formatUpdatedAt(timestampMs: number): string {
 export const StartScreen: React.FC<StartScreenProps> = ({
   recentProjects,
   autoOpenLastProject,
-  isDark,
-  onToggleTheme,
+  themeMode,
+  onCycleTheme,
+  onOpenStandaloneExport,
   onToggleAutoOpenLastProject,
   onNewProject,
   onOpenProjectFile,
@@ -64,30 +67,33 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   return (
     <div className="h-dvh w-screen flex flex-col overflow-hidden bg-[#F6F5F1] dark:bg-[#0B0B0D] text-[#171717] dark:text-[#EDEDEA]">
       {/* Minimal calm header matching Strofa brand */}
-      <header className="min-h-14 pt-[env(safe-area-inset-top,0px)] shrink-0 px-4 sm:px-6 border-b border-[#DDD9CE] dark:border-[#222228] bg-[#FAF9F6] dark:bg-[#101014] flex items-center justify-between gap-3">
-        <span className="font-editorial text-2xl font-semibold tracking-tight text-[#171717] dark:text-[#F5F5F2] whitespace-nowrap">
+      <header className="min-h-14 pt-[env(safe-area-inset-top,0px)] shrink-0 px-3.5 sm:px-6 border-b border-[#DDD9CE] dark:border-[#222228] bg-[#FAF9F6] dark:bg-[#101014] flex items-center justify-between gap-2 sm:gap-3">
+        <span className="font-editorial text-2xl font-semibold tracking-tight text-[#171717] dark:text-[#F5F5F2] whitespace-nowrap shrink-0">
           Строфа
         </span>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <button
             type="button"
             onClick={onOpenHelp}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-[#DDD9CE] dark:border-[#2A2A33] text-[#4A4741] dark:text-[#C5C5CE] hover:border-[#C85A32] hover:text-[#171717] dark:hover:text-white transition-colors whitespace-nowrap cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 text-xs font-medium rounded-md border border-[#DDD9CE] dark:border-[#2A2A33] text-[#4A4741] dark:text-[#C5C5CE] hover:border-[#C85A32] hover:text-[#171717] dark:hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <HelpCircle className="w-3.5 h-3.5" />
+            <HelpCircle className="w-3.5 h-3.5 shrink-0" />
             <span>Справка</span>
           </button>
 
           <button
             type="button"
-            onClick={onToggleTheme}
-            aria-label={isDark ? 'Включить светлую тему' : 'Включить тёмную тему'}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-[#DDD9CE] dark:border-[#2A2A33] text-[#4A4741] dark:text-[#C5C5CE] hover:text-[#171717] dark:hover:text-white transition-colors whitespace-nowrap cursor-pointer"
+            onClick={onOpenStandaloneExport}
+            aria-label="Экспорт всей программы в автономный HTML"
+            className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 text-xs font-medium rounded-md border border-[#DDD9CE] dark:border-[#2A2A33] text-[#4A4741] dark:text-[#C5C5CE] hover:border-[#C85A32] hover:text-[#171717] dark:hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            {isDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-            <span className="hidden sm:inline">{isDark ? 'Светлая' : 'Тёмная'}</span>
+            <Code2 className="w-3.5 h-3.5 text-[#C85A32] shrink-0" />
+            <span className="hidden md:inline">HTML-копия</span>
+            <span className="md:hidden">HTML</span>
           </button>
+
+          <ThemeCycleButton mode={themeMode} onCycle={onCycleTheme} size="sm" />
         </div>
       </header>
 

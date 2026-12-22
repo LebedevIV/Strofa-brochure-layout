@@ -141,13 +141,21 @@ function captureSelfStandaloneTemplate(): string | null {
 <html lang="ru" class="dark">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#101014" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#FAF9F6" media="(prefers-color-scheme: light)" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <title>Строфа — Автономная студия вёрстки микрокнижек</title>
-    <meta name="description" content="Полная автономная версия студии «Строфа» для вёрстки и печати поэтических микрокнижек." />
+    <meta name="description" content="Полная автономная версия студии «Строфа» для вёрстки, спуска полос, 3D-просмотра, двусторонней печати A4 и экспорта поэтических микрокнижек." />
+    <meta name="strofa-agent-api" content="window.strofa, document.modelContext, postMessage:same-origin" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     ${fontLinks}
     <style ${STYLE_ATTR}>${safeCss}</style>
   </head>
-  <body>
+  <body class="bg-[#F6F5F1] text-[#171717] dark:bg-[#0B0B0D] dark:text-[#EDEDEA] antialiased selection:bg-[#C85A32]/25 selection:text-inherit">
     <div id="root"></div>
     <script>window.__STROFA_STANDALONE__ = true;</script>
     ${BUNDLE_OPEN_TAG}${safeBundleJs}</script>

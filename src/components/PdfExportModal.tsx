@@ -40,6 +40,7 @@ export type ExportModalTab = 'pdf' | 'docx' | 'html';
 
 interface PdfExportModalProps {
   project: ChapbookProject;
+  hasActiveProject?: boolean;
   isDarkTheme: boolean;
   isOpen: boolean;
   initialTab?: ExportModalTab;
@@ -49,13 +50,16 @@ interface PdfExportModalProps {
 
 export const PdfExportModal: React.FC<PdfExportModalProps> = ({
   project,
+  hasActiveProject = true,
   isDarkTheme,
   isOpen,
   initialTab = 'pdf',
   onClose,
   onJumpToPage,
 }) => {
-  const [activeTab, setActiveTab] = useState<ExportModalTab>(initialTab);
+  const [activeTab, setActiveTab] = useState<ExportModalTab>(
+    hasActiveProject ? initialTab : 'html'
+  );
   const [options, setOptions] = useState<PdfExportOptions>(() => {
     const saved = loadStoredDuplexPrefs();
     return {
@@ -78,7 +82,7 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
     };
   });
 
-  const [embedCurrentProject, setEmbedCurrentProject] = useState<boolean>(true);
+  const [embedCurrentProject, setEmbedCurrentProject] = useState<boolean>(hasActiveProject);
   const [exporting, setExporting] = useState(false);
   const [progress, setProgress] = useState<PdfProgress | null>(null);
   const [doneMessage, setDoneMessage] = useState<string | null>(null);
@@ -87,7 +91,8 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
 
   useEffect(() => {
     if (isOpen) {
-      setActiveTab(initialTab);
+      setActiveTab(hasActiveProject ? initialTab : 'html');
+      setEmbedCurrentProject(hasActiveProject);
       setOptions((prev) => ({
         ...prev,
         includeBleed: project.settings.bleedMm > 0,
@@ -97,7 +102,7 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
       setErrorMsg(null);
       setLastPrintedFronts(false);
     }
-  }, [isOpen, initialTab, project.settings.bleedMm, project.settings.sheetWidthMm]);
+  }, [isOpen, initialTab, hasActiveProject, project.settings.bleedMm, project.settings.sheetWidthMm]);
 
   useEffect(() => {
     saveStoredDuplexPrefs({
@@ -282,7 +287,7 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
       const { blob, filename, sizeBytes } = await exportFullAppAsStandaloneHtml(
         project,
         isDarkTheme,
-        embedCurrentProject
+        hasActiveProject ? embedCurrentProject : false
       );
       triggerBlobDownload(blob, filename);
       setDoneMessage(
@@ -337,58 +342,60 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
         </div>
 
         {/* Mode Tabs: PDF Print vs Word .docx vs Standalone HTML App */}
-        <div className="px-5 pt-4">
-          <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-[#ECE9E0] dark:bg-[#1A1A22]">
-            <button
-              type="button"
-              onClick={() => {
-                setActiveTab('pdf');
-                setDoneMessage(null);
-                setErrorMsg(null);
-              }}
-              disabled={exporting}
-              className={`py-2 px-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                activeTab === 'pdf'
-                  ? 'bg-white dark:bg-[#252530] text-[#171717] dark:text-white shadow-sm'
-                  : 'text-[#5C5952] dark:text-[#9A9AA8] hover:text-[#171717] dark:hover:text-white'
-              }`}
-            >
-              PDF (печать)
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setActiveTab('docx');
-                setDoneMessage(null);
-                setErrorMsg(null);
-              }}
-              disabled={exporting}
-              className={`py-2 px-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                activeTab === 'docx'
-                  ? 'bg-white dark:bg-[#252530] text-[#171717] dark:text-white shadow-sm'
-                  : 'text-[#5C5952] dark:text-[#9A9AA8] hover:text-[#171717] dark:hover:text-white'
-              }`}
-            >
-              Word (.docx)
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setActiveTab('html');
-                setDoneMessage(null);
-                setErrorMsg(null);
-              }}
-              disabled={exporting}
-              className={`py-2 px-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                activeTab === 'html'
-                  ? 'bg-white dark:bg-[#252530] text-[#171717] dark:text-white shadow-sm'
-                  : 'text-[#5C5952] dark:text-[#9A9AA8] hover:text-[#171717] dark:hover:text-white'
-              }`}
-            >
-              HTML-копия
-            </button>
+        {hasActiveProject && (
+          <div className="px-5 pt-4">
+            <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-[#ECE9E0] dark:bg-[#1A1A22]">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('pdf');
+                  setDoneMessage(null);
+                  setErrorMsg(null);
+                }}
+                disabled={exporting}
+                className={`py-2 px-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                  activeTab === 'pdf'
+                    ? 'bg-white dark:bg-[#252530] text-[#171717] dark:text-white shadow-sm'
+                    : 'text-[#5C5952] dark:text-[#9A9AA8] hover:text-[#171717] dark:hover:text-white'
+                }`}
+              >
+                PDF (печать)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('docx');
+                  setDoneMessage(null);
+                  setErrorMsg(null);
+                }}
+                disabled={exporting}
+                className={`py-2 px-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                  activeTab === 'docx'
+                    ? 'bg-white dark:bg-[#252530] text-[#171717] dark:text-white shadow-sm'
+                    : 'text-[#5C5952] dark:text-[#9A9AA8] hover:text-[#171717] dark:hover:text-white'
+                }`}
+              >
+                Word (.docx)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('html');
+                  setDoneMessage(null);
+                  setErrorMsg(null);
+                }}
+                disabled={exporting}
+                className={`py-2 px-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                  activeTab === 'html'
+                    ? 'bg-white dark:bg-[#252530] text-[#171717] dark:text-white shadow-sm'
+                    : 'text-[#5C5952] dark:text-[#9A9AA8] hover:text-[#171717] dark:hover:text-white'
+                }`}
+              >
+                HTML-копия
+              </button>
+            </div>
           </div>
-        </div>
+        )}
 
         {/* Body */}
         <div className="p-5 space-y-5 max-h-[72vh] overflow-y-auto">
@@ -1070,26 +1077,33 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
                   <li>· Интерактивный 3D-предпросмотр буклета с листанием страниц</li>
                   <li>· Умный векторный PDF (со встроенным исходником проекта), N-up на A4, растр 300–600 DPI и экспорт в Word (.docx)</li>
                   <li>· Иллюстрированная справка со встроенными фото и схемами + её экспорт в PDF/HTML</li>
-                  <li>· Тёмная и светлая темы, мобильный интерфейс и повторный экспорт в HTML</li>
+                  <li>· Светлая, тёмная и системная темы, мобильный интерфейс, стартовый экран и повторный экспорт в HTML</li>
+                  <li>· Встроенные коннекторы для ИИ-агентов (window.strofa, WebMCP, same-origin postMessage)</li>
                 </ul>
               </div>
 
-              <label className="flex items-start justify-between gap-3 p-3 rounded-lg border border-[#DDD9CE] dark:border-[#272730] cursor-pointer">
-                <div className="space-y-0.5">
-                  <div className="text-xs font-semibold">
-                    Вшить текущий сборник «{project.title}» внутрь файла
+              {hasActiveProject ? (
+                <label className="flex items-start justify-between gap-3 p-3 rounded-lg border border-[#DDD9CE] dark:border-[#272730] cursor-pointer">
+                  <div className="space-y-0.5">
+                    <div className="text-xs font-semibold">
+                      Вшить текущий сборник «{project.title}» внутрь файла
+                    </div>
+                    <div className="text-[11px] text-[#6B6760] dark:text-[#9A9AA6]">
+                      При открытии файла на телефоне или другом ПК сразу откроются ваши текущие стихи ({project.pages.length} стр.) и настройки.
+                    </div>
                   </div>
-                  <div className="text-[11px] text-[#6B6760] dark:text-[#9A9AA6]">
-                    При открытии файла на телефоне или другом ПК сразу откроются ваши текущие стихи ({project.pages.length} стр.) и настройки.
-                  </div>
+                  <input
+                    type="checkbox"
+                    checked={embedCurrentProject}
+                    onChange={(e) => setEmbedCurrentProject(e.target.checked)}
+                    className="accent-[#C85A32] w-4 h-4 mt-0.5 shrink-0"
+                  />
+                </label>
+              ) : (
+                <div className="p-3 rounded-lg border border-[#DDD9CE] dark:border-[#272730] bg-[#FAF9F6] dark:bg-[#16161C] text-[11px] leading-relaxed text-[#5C5952] dark:text-[#A4A4B0]">
+                  Будет скачана чистая копия студии (<span className="font-mono-tabular">strofa_studio_offline.html</span>) без вшитого проекта — при открытии она покажет стартовый экран со списком последних проектов.
                 </div>
-                <input
-                  type="checkbox"
-                  checked={embedCurrentProject}
-                  onChange={(e) => setEmbedCurrentProject(e.target.checked)}
-                  className="accent-[#C85A32] w-4 h-4 mt-0.5 shrink-0"
-                />
-              </label>
+              )}
 
               <div className="p-3 rounded-lg border border-[#DDD9CE] dark:border-[#272730] bg-[#FAF9F6] dark:bg-[#16161C] text-[11px] leading-relaxed text-[#4A4741] dark:text-[#B4B4C2] space-y-1.5">
                 <div className="font-semibold text-[#171717] dark:text-[#EDEDEA]">
