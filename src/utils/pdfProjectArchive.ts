@@ -13,6 +13,7 @@ import {
 } from 'pdf-lib';
 import { unzlibSync } from 'fflate';
 import type { ChapbookProject, PdfExportOptions } from '../types/chapbook';
+import { sanitizeImportedChapbookProject } from './imposition';
 
 export const EMBEDDED_PROJECT_FILENAME = 'strofa_project.json';
 export const MM_TO_PT = 72 / 25.4;
@@ -791,7 +792,12 @@ export async function extractProjectFromPdfBytes(
     throw new Error('Встроенный исходник проекта в PDF имеет неподдерживаемый формат потока.');
   }
 
+  const MAX_EMBEDDED_RAW_BYTES = 25 * 1024 * 1024;
+  const MAX_EMBEDDED_JSON_BYTES = 30 * 1024 * 1024;
   const rawBytes = streamObj.getContents();
+  if (rawBytes.byteLength > MAX_EMBEDDED_RAW_BYTES) {
+    throw new Error('Встроенный исходник проекта в PDF превышает допустимый размер (25 МБ).');
+  }
   let jsonBytes: Uint8Array = rawBytes;
   if (isFlateEncoded(streamObj.dict)) {
     try {
@@ -799,6 +805,9 @@ export async function extractProjectFromPdfBytes(
     } catch {
       throw new Error('Не удалось распаковать встроенный файл проекта из PDF.');
     }
+  }
+  if (jsonBytes.byteLength > MAX_EMBEDDED_JSON_BYTES) {
+    throw new Error('Распакованный исходник проекта превышает допустимый размер (30 МБ).');
   }
 
   let parsed: unknown;
@@ -858,12 +867,14 @@ export async function extractProjectFromPdfBytes(
     // Missing or malformed ModDate is harmless
   }
 
+  const sanitizedProject = sanitizeImportedChapbookProject({
+    ...project,
+    isCloud: false,
+    updatedAtMs: Date.now(),
+  });
+
   return {
-    project: {
-      ...project,
-      isCloud: false,
-      updatedAtMs: Date.now(),
-    },
+    project: sanitizedProject,
     exportedAtIso,
     pdfModifiedAtIso,
     wasModifiedExternally,

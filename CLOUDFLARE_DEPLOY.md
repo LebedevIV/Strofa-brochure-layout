@@ -51,5 +51,8 @@
 
 ## Примечания по безопасности
 - `firebase-applet-config.json` содержит только публичные клиентские идентификаторы Firebase Web SDK (это не серверные секреты), а доступ к данным защищается правилами `firestore.rules`.
-- Перед публикацией убедитесь, что вы не меняли `firestore.rules` в сторону открытого чтения/записи.
+- Рекомендуется дополнительно ограничить веб-ключ Firebase в **Google Cloud Console → APIs & Services → Credentials** по HTTP-referrers (например, `https://<ваш-проект>.pages.dev/*` и ваш домен).
+- Перед публикацией убедитесь, что правила `firestore.rules` развёрнуты в актуальной версии (см. [`security_spec.md`](./security_spec.md)).
 - Если сессия Cloudflare Access истечёт прямо во время открытой вкладки, при нажатии «HTML-копия» приложение покажет понятную ошибку — просто обновите страницу для повторного входа.
+
+См. также: [`README.md`](./README.md) · [`AGENTS.md`](./AGENTS.md) · [`security_spec.md`](./security_spec.md).

@@ -131,6 +131,7 @@ function captureSelfStandaloneTemplate(): string | null {
   if (!bundleScript || !styleTag) return null;
 
   const fontLinks = Array.from(document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]'))
+    .filter((el) => /^https?:\/\//i.test(el.href || ''))
     .map((el) => `<link rel="stylesheet" href="${escapeHtmlText(el.href)}" />`)
     .join('\n    ');
 

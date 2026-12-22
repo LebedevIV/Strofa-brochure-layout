@@ -29,6 +29,7 @@ import type {
 import { PAPER_FORMATS } from '../types/chapbook';
 import { exportChapbookToDocx } from '../utils/docxExporter';
 import type { ProjectBackupSnapshot } from '../utils/historyStack';
+import { sanitizeImportedChapbookProject } from '../utils/imposition';
 import { triggerBlobDownload } from '../utils/pdfExporter';
 import { extractProjectFromPdfBytes } from '../utils/pdfProjectArchive';
 import { isRunningStandaloneHtml } from '../utils/standaloneHtml';
@@ -170,9 +171,14 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
       ) {
         throw new Error('Файл не содержит корректный проект «Строфы».');
       }
-      onImportJsonProject({ ...parsed, isCloud: false, updatedAtMs: Date.now() });
+      const sanitized = sanitizeImportedChapbookProject({
+        ...parsed,
+        isCloud: false,
+        updatedAtMs: Date.now(),
+      });
+      onImportJsonProject(sanitized);
       setErrorText(null);
-      setFeedback(`Проект «${parsed.title || 'Без названия'}» успешно загружен.`);
+      setFeedback(`Проект «${sanitized.title || 'Без названия'}» успешно загружен.`);
     } catch (err) {
       setErrorText(
         err instanceof Error ? err.message : 'Не удалось открыть файл проекта (.pdf / .json).'

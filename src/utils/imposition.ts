@@ -310,24 +310,77 @@ export function getRecommendedSettingsForFormat(
   };
 }
 
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{3,8}$/;
+const SAFE_RASTER_DATA_URL_RE = /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
+const FORBIDDEN_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+export function isValidHexColor(value: unknown): value is string {
+  return typeof value === 'string' && value.length >= 4 && value.length <= 16 && HEX_COLOR_RE.test(value);
+}
+
+export function isSafeRasterImageDataUrl(value: unknown): value is string {
+  return typeof value === 'string' && SAFE_RASTER_DATA_URL_RE.test(value);
+}
+
+function randomBytes(length: number): Uint8Array {
+  const bytes = new Uint8Array(length);
+  const cryptoObj = typeof globalThis !== 'undefined' ? globalThis.crypto : undefined;
+  if (cryptoObj && typeof cryptoObj.getRandomValues === 'function') {
+    cryptoObj.getRandomValues(bytes);
+    return bytes;
+  }
+  throw new Error('Secure random generator is unavailable in this environment.');
+}
+
 /**
- * Strips undefined keys from style overrides so Firestore rules & setDoc stay strictly compliant.
+ * Strips prototype-pollution keys (__proto__, constructor, prototype) recursively from parsed JSON.
+ */
+export function stripDangerousKeys<T>(value: T): T {
+  if (!value || typeof value !== 'object') return value;
+  if (Array.isArray(value)) {
+    return value.map((item) => stripDangerousKeys(item)) as unknown as T;
+  }
+  const clean: Record<string, unknown> = {};
+  for (const key of Object.keys(value as Record<string, unknown>)) {
+    if (FORBIDDEN_JSON_KEYS.has(key)) continue;
+    clean[key] = stripDangerousKeys((value as Record<string, unknown>)[key]);
+  }
+  return clean as T;
+}
+
+/**
+ * Strips undefined keys and invalid color strings from style overrides so Firestore rules & setDoc stay strictly compliant.
  */
 export function sanitizePageStyle(style: PageStyleOverrides): PageStyleOverrides {
   const clean: PageStyleOverrides = {};
-  if (style.fontFamily !== undefined) clean.fontFamily = style.fontFamily.slice(0, 64);
+  if (style.fontFamily !== undefined && typeof style.fontFamily === 'string') {
+    clean.fontFamily = style.fontFamily.slice(0, 64);
+  }
   if (style.fontSizePt !== undefined) clean.fontSizePt = clampNumber(style.fontSizePt, 3.5, 36);
   if (style.titleFontSizePt !== undefined) clean.titleFontSizePt = clampNumber(style.titleFontSizePt, 4.5, 48);
   if (style.lineHeight !== undefined) clean.lineHeight = clampNumber(style.lineHeight, 1.0, 3.0);
-  if (style.align !== undefined) clean.align = style.align;
-  if (style.verticalAlign !== undefined) clean.verticalAlign = style.verticalAlign;
-  if (style.textColor !== undefined) clean.textColor = style.textColor.slice(0, 16);
-  if (style.accentColor !== undefined) clean.accentColor = style.accentColor.slice(0, 16);
-  if (style.backgroundColor !== undefined) clean.backgroundColor = style.backgroundColor.slice(0, 16);
-  if (style.ornament !== undefined) clean.ornament = style.ornament;
+  if (style.align === 'left' || style.align === 'center' || style.align === 'right') clean.align = style.align;
+  if (style.verticalAlign === 'top' || style.verticalAlign === 'center' || style.verticalAlign === 'bottom') {
+    clean.verticalAlign = style.verticalAlign;
+  }
+  if (isValidHexColor(style.textColor)) clean.textColor = style.textColor;
+  if (isValidHexColor(style.accentColor)) clean.accentColor = style.accentColor;
+  if (isValidHexColor(style.backgroundColor)) clean.backgroundColor = style.backgroundColor;
+  if (
+    style.ornament === 'none' ||
+    style.ornament === 'asterism' ||
+    style.ornament === 'fleuron' ||
+    style.ornament === 'rule' ||
+    style.ornament === 'diamond' ||
+    style.ornament === 'frame'
+  ) {
+    clean.ornament = style.ornament;
+  }
   if (style.showPageNumber !== undefined) clean.showPageNumber = Boolean(style.showPageNumber);
   if (style.showHeader !== undefined) clean.showHeader = Boolean(style.showHeader);
-  if (style.customHeader !== undefined) clean.customHeader = style.customHeader.slice(0, 120);
+  if (style.customHeader !== undefined && typeof style.customHeader === 'string') {
+    clean.customHeader = style.customHeader.slice(0, 120);
+  }
   if (style.letterSpacingEm !== undefined) clean.letterSpacingEm = clampNumber(style.letterSpacingEm, -0.05, 0.4);
   if (style.dropCap !== undefined) clean.dropCap = Boolean(style.dropCap);
   return clean;
@@ -341,6 +394,9 @@ export function sanitizePageIllustration(
     return null;
   }
   if (illustration.dataUrl.length > maxDataUrlLen) {
+    return null;
+  }
+  if (!isSafeRasterImageDataUrl(illustration.dataUrl)) {
     return null;
   }
   const placement =
@@ -358,22 +414,78 @@ export function sanitizePageIllustration(
     scalePercent: Math.round(clampNumber(illustration.scalePercent, 20, 100)),
     opacity: Number(clampNumber(illustration.opacity, 0.08, 1).toFixed(2)),
   };
-  if (illustration.caption && illustration.caption.trim()) {
+  if (typeof illustration.caption === 'string' && illustration.caption.trim()) {
     clean.caption = illustration.caption.trim().slice(0, 160);
   }
   return clean;
 }
 
+/**
+ * Sanitizes an untrusted ChapbookProject loaded from an external .json or Smart PDF file.
+ * Strips dangerous prototype keys, invalid illustration schemes, and malformed colors.
+ */
+export function sanitizeImportedChapbookProject<T extends {
+  settings: BookletSettings;
+  pages: ChapbookPage[];
+}>(rawProject: T): T {
+  const safe = stripDangerousKeys(rawProject);
+  const safePaperTint = isValidHexColor(safe.settings.paperTint)
+    ? safe.settings.paperTint
+    : '#FAF7F0';
+  const safeDefaultTextColor = isValidHexColor(safe.settings.defaultTextColor)
+    ? safe.settings.defaultTextColor
+    : '#1D1B18';
+
+  const safePages = safe.pages.slice(0, MAX_SHEETS * 4).map((p, idx) => ({
+    ...p,
+    pageNumber:
+      typeof p.pageNumber === 'number' && Number.isFinite(p.pageNumber)
+        ? Math.round(clampNumber(p.pageNumber, 1, MAX_SHEETS * 4))
+        : idx + 1,
+    kind:
+      p.kind === 'cover' ||
+      p.kind === 'title' ||
+      p.kind === 'poem' ||
+      p.kind === 'epigraph' ||
+      p.kind === 'colophon' ||
+      p.kind === 'blank'
+        ? p.kind
+        : 'poem',
+    title: typeof p.title === 'string' ? p.title.slice(0, 200) : '',
+    epigraph: typeof p.epigraph === 'string' ? p.epigraph.slice(0, 500) : '',
+    body: typeof p.body === 'string' ? p.body.slice(0, 12000) : '',
+    footerNote: typeof p.footerNote === 'string' ? p.footerNote.slice(0, 200) : '',
+    style: sanitizePageStyle(p.style && typeof p.style === 'object' ? p.style : {}),
+    illustration: sanitizePageIllustration(p.illustration, 220000),
+  }));
+
+  return {
+    ...safe,
+    settings: {
+      ...safe.settings,
+      paperTint: safePaperTint,
+      defaultTextColor: safeDefaultTextColor,
+    },
+    pages: safePages,
+  };
+}
+
 export function generateShareCode(length = 8): string {
+  // 32-character alphabet => masking byte with 0x1f avoids modulo bias
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = randomBytes(length);
   let out = '';
   for (let i = 0; i < length; i += 1) {
-    out += alphabet[Math.floor(Math.random() * alphabet.length)];
+    out += alphabet[bytes[i] & 0x1f];
   }
   return out;
 }
 
 export function generateProjectId(): string {
-  const rand = Math.random().toString(36).slice(2, 10);
+  const bytes = randomBytes(8);
+  let rand = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    rand += bytes[i].toString(16).padStart(2, '0');
+  }
   return `chapbook_${Date.now().toString(36)}_${rand}`;
 }

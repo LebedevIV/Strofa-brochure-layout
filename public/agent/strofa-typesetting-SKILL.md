@@ -16,6 +16,8 @@ You are controlling **«Строфа»**, a Russian poetry chapbook typesetting 
 - **Always snapshot before major restructuring**: call `create_snapshot` before changing paper formats, replacing manuscripts, or resizing sheets.
 - All document edits flow through Undo/Redo (`undo`, `redo`).
 - Never expect or request cloud deletion or account sign-out tools — those are intentionally excluded.
+- The studio opens on a launcher Start Screen (no auto-loaded demo); calling a mutating tool (`create_project`, `update_page`, `import_manuscript`, etc.) automatically activates the workspace.
+- Illustrations must be safe raster base64 data URLs (`PNG`, `JPEG`, `WEBP`, `GIF`, max ~220 KB); SVG/HTML/remote URLs are stripped automatically.
 
 ## Standard Multi-Step Workflow
 

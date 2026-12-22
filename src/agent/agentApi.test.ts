@@ -333,7 +333,7 @@ test('AGENTS.md and AAIF SKILL.md files exist and follow agentskills.io frontmat
   assert.ok(fs.existsSync(path.join(root, 'public/llms.txt')));
 
   for (const skillDir of ['strofa-typesetting', 'strofa-print-prep']) {
-    const content = fs.readFileSync(path.join(root, 'skills', skillDir, 'SKILL.md'), 'utf8');
+    const content = fs.readFileSync(path.join(root, '.agents', 'skills', skillDir, 'SKILL.md'), 'utf8');
     const fmMatch = content.match(/^---\n([\s\S]*?)\n---/);
     assert.ok(fmMatch, `${skillDir}/SKILL.md missing YAML frontmatter`);
     const fm = fmMatch[1];

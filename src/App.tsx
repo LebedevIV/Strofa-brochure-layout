@@ -58,7 +58,7 @@ import {
   type CollaboratorPresence,
   type WorkspaceTab,
 } from './types/chapbook';
-import { resizePagesForSheetCount } from './utils/imposition';
+import { resizePagesForSheetCount, sanitizeImportedChapbookProject } from './utils/imposition';
 import {
   createHistoryState,
   deleteLocalSnapshot,
@@ -904,12 +904,12 @@ function StudioApp() {
         }
         setActiveCloudId(null);
         setPageConflicts([]);
-        const opened: ChapbookProject = {
+        const opened: ChapbookProject = sanitizeImportedChapbookProject({
           ...parsed,
-          id: parsed.id || `proj_${Date.now().toString(36)}`,
+          id: typeof parsed.id === 'string' && parsed.id.trim() ? parsed.id.trim().slice(0, 64) : `proj_${Date.now().toString(36)}`,
           isCloud: false,
           updatedAtMs: Date.now(),
-        };
+        });
         activateProject(opened, {
           isDemo: isDemoChapbookProject(opened),
           pageNumber: 1,

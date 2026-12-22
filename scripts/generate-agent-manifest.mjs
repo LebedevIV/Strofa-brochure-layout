@@ -16,19 +16,20 @@ const manifest = buildAgentManifest();
 const manifestTarget = path.resolve(publicDir, 'agent-tools.json');
 fs.writeFileSync(manifestTarget, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
 
-// 2. Sync root AGENTS.md & AAIF skills into public/agent/ for static hosting
+// 2. Sync root AGENTS.md & canonical .agents/skills/* into public/agent/ for static hosting
 const copyPairs = [
   ['AGENTS.md', 'agent/AGENTS.md'],
-  ['skills/strofa-typesetting/SKILL.md', 'agent/strofa-typesetting-SKILL.md'],
-  ['skills/strofa-print-prep/SKILL.md', 'agent/strofa-print-prep-SKILL.md'],
+  ['.agents/skills/strofa-typesetting/SKILL.md', 'agent/strofa-typesetting-SKILL.md'],
+  ['.agents/skills/strofa-print-prep/SKILL.md', 'agent/strofa-print-prep-SKILL.md'],
 ];
 
 for (const [srcRel, dstRel] of copyPairs) {
   const srcPath = path.resolve(rootDir, srcRel);
   const dstPath = path.resolve(publicDir, dstRel);
-  if (fs.existsSync(srcPath)) {
-    fs.copyFileSync(srcPath, dstPath);
+  if (!fs.existsSync(srcPath)) {
+    throw new Error(`[strofa] Missing agent documentation source file: ${srcRel}`);
   }
+  fs.copyFileSync(srcPath, dstPath);
 }
 
 console.log(

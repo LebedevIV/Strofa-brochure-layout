@@ -32,6 +32,10 @@ service cloud.firestore {
       return code is string && code.size() >= 6 && code.size() <= 16 && code.matches('^[A-Z0-9]+$');
     }
 
+    function isValidHexColor(color) {
+      return color is string && color.size() >= 4 && color.size() <= 16 && color.matches('^#[0-9a-fA-F]{3,8}$');
+    }
+
     function projectPath(projectId) {
       return /databases/$(database)/documents/projects/$(projectId);
     }
@@ -46,11 +50,14 @@ service cloud.firestore {
     }
 
     function isProjectMemberById(projectId) {
-      return exists(memberPath(projectId, request.auth.uid));
+      return exists(projectPath(projectId)) &&
+        exists(memberPath(projectId, request.auth.uid));
     }
 
     function canAccessProjectById(projectId) {
-      return isProjectOwnerById(projectId) || isProjectMemberById(projectId);
+      return exists(projectPath(projectId)) &&
+        (get(projectPath(projectId)).data.ownerId == request.auth.uid ||
+         exists(memberPath(projectId, request.auth.uid)));
     }
 
     // --- Validation Blueprints (Anti-Update-Gap) ---
@@ -85,11 +92,11 @@ service cloud.firestore {
         && s.showPageNumbers is bool
         && s.headerText is string && s.headerText.size() <= 120
         && s.footerText is string && s.footerText.size() <= 120
-        && s.paperTint is string && s.paperTint.size() >= 4 && s.paperTint.size() <= 16
+        && isValidHexColor(s.paperTint)
         && s.defaultFont is string && s.defaultFont.size() >= 1 && s.defaultFont.size() <= 64
         && s.defaultFontSizePt is number && s.defaultFontSizePt >= 3.5 && s.defaultFontSizePt <= 36
         && s.defaultLineHeight is number && s.defaultLineHeight >= 1.0 && s.defaultLineHeight <= 3.0
-        && s.defaultTextColor is string && s.defaultTextColor.size() >= 4 && s.defaultTextColor.size() <= 16;
+        && isValidHexColor(s.defaultTextColor);
     }
 
     function isValidProject(data) {
@@ -130,9 +137,9 @@ service cloud.firestore {
         && (!('lineHeight' in st) || (st.lineHeight is number && st.lineHeight >= 1.0 && st.lineHeight <= 3.0))
         && (!('align' in st) || (st.align in ['left', 'center', 'right']))
         && (!('verticalAlign' in st) || (st.verticalAlign in ['top', 'center', 'bottom']))
-        && (!('textColor' in st) || (st.textColor is string && st.textColor.size() <= 16))
-        && (!('accentColor' in st) || (st.accentColor is string && st.accentColor.size() <= 16))
-        && (!('backgroundColor' in st) || (st.backgroundColor is string && st.backgroundColor.size() <= 16))
+        && (!('textColor' in st) || isValidHexColor(st.textColor))
+        && (!('accentColor' in st) || isValidHexColor(st.accentColor))
+        && (!('backgroundColor' in st) || isValidHexColor(st.backgroundColor))
         && (!('ornament' in st) || (st.ornament in ['none', 'asterism', 'fleuron', 'rule', 'diamond', 'frame']))
         && (!('showPageNumber' in st) || (st.showPageNumber is bool))
         && (!('showHeader' in st) || (st.showHeader is bool))
@@ -149,7 +156,10 @@ service cloud.firestore {
         && ill.keys().hasOnly([
           'dataUrl', 'naturalWidth', 'naturalHeight', 'placement', 'scalePercent', 'opacity', 'caption'
         ])
-        && ill.dataUrl is string && ill.dataUrl.size() >= 16 && ill.dataUrl.size() <= 220000
+        && ill.dataUrl is string
+        && ill.dataUrl.size() >= 24
+        && ill.dataUrl.size() <= 220000
+        && ill.dataUrl.matches('^data:image/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$')
         && ill.naturalWidth is int && ill.naturalWidth >= 16 && ill.naturalWidth <= 12000
         && ill.naturalHeight is int && ill.naturalHeight >= 16 && ill.naturalHeight <= 12000
         && ill.placement in ['top', 'bottom', 'background', 'full-bleed']
@@ -331,6 +341,7 @@ service cloud.firestore {
           && incoming().inviteCode == existing().inviteCode
           && incoming().joinedAt == existing().joinedAt
           && incoming().updatedAt == request.time
+          && exists(projectPath(projectId))
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'displayName', 'activePageNumber', 'color', 'updatedAt'
           ]);
@@ -357,7 +368,12 @@ service cloud.firestore {
         && request.auth.uid == userId
         && isValidMembership(incoming(), projectId)
         && incoming().joinedAt == request.time
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (
+          (incoming().role == 'owner' && isProjectOwnerById(projectId))
+          ||
+          (incoming().role == 'editor' && isProjectMemberById(projectId))
+        );
 
       allow update: if isVerified()
         && isValidId(userId)
@@ -367,6 +383,11 @@ service cloud.firestore {
         && incoming().projectId == existing().projectId
         && incoming().joinedAt == existing().joinedAt
         && incoming().updatedAt == request.time
+        && (
+          (incoming().role == 'owner' && isProjectOwnerById(projectId))
+          ||
+          (incoming().role == 'editor' && isProjectMemberById(projectId))
+        )
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'title', 'role', 'updatedAt'
         ]);

@@ -32,7 +32,7 @@ import type {
   CloudProjectSummary,
   CollaboratorPresence,
 } from '../types/chapbook';
-import { clampNumber, sanitizePageIllustration, sanitizePageStyle } from '../utils/imposition';
+import { clampNumber, isValidHexColor, sanitizePageIllustration, sanitizePageStyle } from '../utils/imposition';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
@@ -54,14 +54,10 @@ export interface FirestoreErrorInfo {
   path: string | null;
   authInfo: {
     userId?: string | null;
-    email?: string | null;
     emailVerified?: boolean | null;
     isAnonymous?: boolean | null;
     tenantId?: string | null;
-    providerInfo?: {
-      providerId?: string | null;
-      email?: string | null;
-    }[];
+    providerIds?: string[];
   };
 }
 
@@ -74,15 +70,11 @@ export function handleFirestoreError(
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
       userId: auth.currentUser?.uid,
-      email: auth.currentUser?.email,
       emailVerified: auth.currentUser?.emailVerified,
       isAnonymous: auth.currentUser?.isAnonymous,
       tenantId: auth.currentUser?.tenantId,
-      providerInfo:
-        auth.currentUser?.providerData?.map((provider) => ({
-          providerId: provider.providerId,
-          email: provider.email,
-        })) || [],
+      providerIds:
+        auth.currentUser?.providerData?.map((provider) => provider.providerId) || [],
     },
     operationType,
     path,
@@ -132,11 +124,11 @@ function sanitizeSettingsForFirestore(s: BookletSettings): BookletSettings {
     showPageNumbers: Boolean(s.showPageNumbers),
     headerText: String(s.headerText || '').slice(0, 120),
     footerText: String(s.footerText || '').slice(0, 120),
-    paperTint: String(s.paperTint || '#FAF7F0').slice(0, 16),
+    paperTint: isValidHexColor(s.paperTint) ? s.paperTint : '#FAF7F0',
     defaultFont: String(s.defaultFont || 'Cormorant Garamond').slice(0, 64),
     defaultFontSizePt: clampNumber(s.defaultFontSizePt, 3.5, 36),
     defaultLineHeight: clampNumber(s.defaultLineHeight, 1.0, 3.0),
-    defaultTextColor: String(s.defaultTextColor || '#1D1B18').slice(0, 16),
+    defaultTextColor: isValidHexColor(s.defaultTextColor) ? s.defaultTextColor : '#1D1B18',
   };
 }
 
@@ -450,6 +442,35 @@ export async function updateCollaboratorActivePage(
 export async function deleteCloudProjectById(projectId: string): Promise<void> {
   const path = `projects/${projectId}`;
   try {
+    // Best-effort cleanup of pages and members subcollections before deleting parent
+    // (Firestore rules require owner access & existing parent during subcollection deletes)
+    const cleanupBatch = writeBatch(db);
+    let pendingOps = 0;
+
+    try {
+      const pagesSnap = await getDocs(query(collection(db, `${path}/pages`), limit(100)));
+      pagesSnap.forEach((docSnap) => {
+        cleanupBatch.delete(docSnap.ref);
+        pendingOps += 1;
+      });
+    } catch {
+      // Proceed to delete parent even if subcollection read fails
+    }
+
+    try {
+      const membersSnap = await getDocs(query(collection(db, `${path}/members`), limit(50)));
+      membersSnap.forEach((docSnap) => {
+        cleanupBatch.delete(docSnap.ref);
+        pendingOps += 1;
+      });
+    } catch {
+      // Proceed to delete parent even if subcollection read fails
+    }
+
+    if (pendingOps > 0) {
+      await cleanupBatch.commit();
+    }
+
     await deleteDoc(doc(db, path));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);

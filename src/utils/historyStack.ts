@@ -102,8 +102,11 @@ export function saveLocalSnapshot(
 ): ProjectBackupSnapshot[] {
   if (typeof window === 'undefined') return [];
   const existing = listLocalSnapshots();
+  const randBytes = new Uint8Array(4);
+  globalThis.crypto.getRandomValues(randBytes);
+  const randHex = Array.from(randBytes, (b) => b.toString(16).padStart(2, '0')).join('');
   const entry: ProjectBackupSnapshot = {
-    id: `snap_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+    id: `snap_${Date.now().toString(36)}_${randHex}`,
     label: label.trim() || project.title || 'Снимок',
     createdAtMs: Date.now(),
     pageCount: project.pages.length,

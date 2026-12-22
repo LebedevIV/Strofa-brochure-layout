@@ -111,7 +111,7 @@
         },
         "illustration": {
           "type": "object",
-          "description": "Optional page or cover illustration/vignette (dataUrl <= 220KB, naturalWidth, naturalHeight, placement, scalePercent, opacity, optional caption)."
+          "description": "Optional page or cover illustration/vignette (raster base64 dataUrl: PNG/JPEG/WEBP/GIF <= 220KB, naturalWidth, naturalHeight, placement, scalePercent, opacity, optional caption)."
         },
         "updatedBy": {
           "type": "string",

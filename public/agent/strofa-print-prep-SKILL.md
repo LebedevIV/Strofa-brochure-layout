@@ -43,8 +43,8 @@ Before printing the entire booklet stack:
 - **Direct print without saving a file**: `format: "print-pdf"` (falls back cleanly to PDF download in restricted mobile WebViews).
 - **Sequential proofing PDF**: `format: "single-pages-pdf"`.
 - **Editable Word document (text proofing in MS Word / LibreOffice)**: `format: "docx"` (note: preserves page size A5–A9, margins, fonts, colors, vignettes; bleed, crop marks, creep, and imposition are PDF-only).
-- **Full offline portable copy**: `format: "standalone-html"` (exports entire studio + embedded project into a single HTML file).
+- **Full offline portable copy**: `format: "standalone-html"` (exports entire studio + embedded project into a single HTML file; from the Start Screen without an open book, the UI also exports a clean empty `strofa_studio_offline.html`).
 - **Raw project backup**: `format: "json"`.
 
 ## 4. Safety Note on Smart PDF
-When `embedProjectSource: true`, `strofa_project.json` is attached inside the PDF so it can be re-opened later in Strofa. Visual edits made later in Adobe Acrobat or Preview do NOT update the embedded source.
+When `embedProjectSource: true`, `strofa_project.json` is attached inside the PDF so it can be re-opened later in Strofa. Visual edits made later in Adobe Acrobat or Preview do NOT update the embedded source. On re-import, Strofa enforces decompression size limits (25 MB raw / 30 MB JSON) and sanitizes dangerous keys, colors, and illustration URLs.

@@ -25,16 +25,38 @@ function decodeXmlEntities(raw: string): string {
     .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
 }
 
+const MAX_DOCX_ARCHIVE_BYTES = 20 * 1024 * 1024;
+const MAX_DOCX_XML_BYTES = 15 * 1024 * 1024;
+
 /**
  * Extracts structured Markdown-like text from a .docx binary buffer (ZIP containing word/document.xml).
  * Preserves Word Headings (Heading1/Heading2) as `# Title`, page breaks as `---`, and stanza line breaks.
  * Pure & dependency-light: runs identically in Node tests and offline standalone HTML.
  */
 export function extractStructuredTextFromDocx(buffer: Uint8Array): string {
-  const unzipped = unzipSync(buffer);
+  if (buffer.byteLength > MAX_DOCX_ARCHIVE_BYTES) {
+    throw new Error('Файл .docx слишком большой (максимум 20 МБ).');
+  }
+  let oversizedEntry = false;
+  const unzipped = unzipSync(buffer, {
+    filter: (file) => {
+      if (file.name !== 'word/document.xml') return false;
+      if (typeof file.originalSize === 'number' && file.originalSize > MAX_DOCX_XML_BYTES) {
+        oversizedEntry = true;
+        return false;
+      }
+      return true;
+    },
+  });
+  if (oversizedEntry) {
+    throw new Error('Внутренний документ .docx превышает допустимый размер (15 МБ).');
+  }
   const docXmlBytes = unzipped['word/document.xml'];
   if (!docXmlBytes) {
     throw new Error('Файл .docx повреждён или не содержит word/document.xml.');
+  }
+  if (docXmlBytes.byteLength > MAX_DOCX_XML_BYTES) {
+    throw new Error('Внутренний документ .docx превышает допустимый размер (15 МБ).');
   }
   const xml = strFromU8(docXmlBytes);
   const paragraphMatches = xml.match(/<w:p\b[\s\S]*?<\/w:p>/g) || [];

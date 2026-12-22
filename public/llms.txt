@@ -1,6 +1,6 @@
 # Строфа (Strofa) — Poetry Chapbook Typesetting Studio
 
-> Client-side WYSIWYG poetry micro-booklet studio (finished page sizes A5–A9, saddle-stitch imposition, A4 duplex N-up printing with feed/registration marks and X/Y calibration, direct print, Smart PDF with embedded source, Word `.docx`, illustrated Help, and self-contained offline HTML export).
+> Client-side WYSIWYG poetry micro-booklet studio (Start Screen launcher with deduplicated recents, 3-state theme, always-visible offline HTML copy export, finished page sizes A5–A9, saddle-stitch imposition, A4 duplex N-up printing with feed/registration marks and X/Y calibration, direct print, Smart PDF with embedded source, Word `.docx`, and illustrated Help).
 
 ## For AI Agents & Automation
 Strofa is designed to be human-first in the UI and natively controllable by AI agents through a single validated command layer (`strofa.agent.v1`, 19 tools).
@@ -12,11 +12,12 @@ Strofa is designed to be human-first in the UI and natively controllable by AI a
 
 ## Supported Browser Connectors
 1. **WebMCP (W3C Draft)**: Registers all tools via `document.modelContext.registerTool(..., { signal })` (with fallback to early `navigator.modelContext.registerTool`).
-2. **Direct JS API**: `window.strofa` (`listTools()`, `getSchema()`, `getState()`, `call(tool, args)`, `subscribe(cb)`).
+2. **Direct JS API**: `window.strofa` (`listTools()`, `getSchema()`, `getState()`, `call(tool, args)`, `subscribe(cb)`), frozen with `Object.freeze`.
 3. **`postMessage` Bridge**: Same-origin only (`protocol: "strofa.agent.v1"`), rejecting cross-origin origins by default.
 
 ## Safety Boundaries
 - No `eval` or arbitrary code execution.
 - Strict JSON Schema validation on every call; prototype-pollution keys rejected.
+- All imported `.json`/PDF payloads are sanitized (raster-only base64 images, valid hex colors, bounded `.docx`/PDF decompression).
 - All document edits flow through the Undo/Redo history stack.
 - Cloud-destructive actions (deleting cloud projects, signing out, changing sharing rules) are intentionally excluded.

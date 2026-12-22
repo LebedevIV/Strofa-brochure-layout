@@ -1,22 +1,40 @@
 # Security Specification — Строфа (Poetry Chapbook Studio)
 
-## 1. Data Invariants
+## 1. Data & Access Invariants (Firestore)
 1. Every `/projects/{projectId}` document must have an immutable `ownerId` matching `request.auth.uid` on creation and a verified email (`request.auth.token.email_verified == true`).
-2. Access to `/projects/{projectId}/pages/{pageId}` and `/projects/{projectId}/members/{memberUid}` is gated synchronously by the Master Gate: the caller must either be the project's `ownerId` or have an active document in `/projects/{projectId}/members/{uid}`.
-3. A collaborator can only join `/projects/{projectId}/members/{uid}` when the parent project exists, `isShared == true`, and `incoming().inviteCode == parent.shareCode`, and can only join with `role == 'editor'` (never `'owner'`).
-4. No PII (`email`, `phone`, `address`) is stored in `/projects` or its subcollections. User private project index `/users/{userId}/memberships/{projectId}` is strictly owner-isolated (`request.auth.uid == userId`).
-5. Every string has an explicit `.size()` cap, every document ID matches `^[a-zA-Z0-9_\-]+$`, and every `createdAt`/`updatedAt` equals `request.time`.
+2. Access to `/projects/{projectId}/pages/{pageId}` and `/projects/{projectId}/members/{memberUid}` is gated synchronously by the Master Gate **and** requires `exists(projectPath(projectId))`: deleting a parent project immediately revokes access to any remaining subcollection documents.
+3. Member presence updates (`members/{memberUid}`) also require `exists(projectPath(projectId))`. Project deletion in `src/services/firebase.ts` runs best-effort batch cleanup of `pages` and `members` before removing the parent document.
+4. A collaborator can only join `/projects/{projectId}/members/{uid}` when the parent project exists, `isShared == true`, and `incoming().inviteCode == parent.shareCode`, and can only join with `role == 'editor'` (never `'owner'`).
+5. No PII (`email`, `phone`, `address`) is stored in `/projects` or its subcollections. Diagnostic errors in `handleFirestoreError()` omit raw email addresses.
+6. User private project index `/users/{userId}/memberships/{projectId}` is strictly owner-isolated (`request.auth.uid == userId`), and `create`/`update` verify active ownership or membership on the referenced project (`isProjectOwnerById` / `isProjectMemberById`).
+7. Every string has an explicit `.size()` cap, every document ID matches `^[a-zA-Z0-9_\-]+$`, every `createdAt`/`updatedAt` equals `request.time`, and every color field (`paperTint`, `defaultTextColor`, `textColor`, `accentColor`, `backgroundColor`) matches `^#[0-9a-fA-F]{3,8}$`.
+8. Page illustration `dataUrl` values must match `^data:image/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$` (max 220,000 chars). SVG, HTML, `javascript:`, and remote URLs are rejected.
 
-## 2. The "Dirty Dozen" Attack Payloads (All Must Return PERMISSION_DENIED)
+## 2. Client, Import & Connector Invariants
+1. **Untrusted imports (`.json` & Smart PDF)**: All loaded projects pass through `stripDangerousKeys()` (removes `__proto__`, `constructor`, `prototype`) and `sanitizeImportedChapbookProject()` (validates page counts, kinds, lengths, hex colors, and raster-only illustration URLs).
+2. **Bounded decompression**: `.docx` ZIP extraction (`src/utils/bulkImport.ts`) caps archives at 20 MB and reads only `word/document.xml` up to 15 MB. Smart PDF embedded stream extraction (`src/utils/pdfProjectArchive.ts`) caps raw streams at 25 MB and decompressed JSON at 30 MB.
+3. **Cryptographic randomness**: Share codes (`generateShareCode`, unbiased 32-char alphabet), project IDs (`generateProjectId`), and snapshot IDs use `crypto.getRandomValues` (never `Math.random()`).
+4. **Standalone HTML self-export**: Embedded JSON escapes `<`, `>`, `&`, and Unicode line separators; `captureSelfStandaloneTemplate()` copies only `http://` and `https://` stylesheet links.
+5. **AI agent connectors (`strofa.agent.v1`)**: `window.strofa` is frozen; `postMessage` enforces strict same-origin matching (self-window only on opaque `file://`); tool validation blocks prototype-pollution keys; no `eval` or cloud-destructive actions exist.
+6. **Per-user vs per-browser isolation**: Cloud projects (`Firestore`) are isolated per Google account. Local `«Последние проекты»`, drafts, and snapshots live in browser `localStorage` per browser profile (shared-device caveat: signing out of Google does not wipe offline local drafts).
+
+## 3. Automated Verification
+- Firestore rules linting: `npx eslint firestore.rules`
+- Security unit tests: `npx tsx --test src/utils/security.test.ts src/agent/agentApi.test.ts`
+- Dependency audit: `bun audit`
+
+## 4. Core Attack Scenarios (Must Be Rejected)
 1. **Identity Spoofing on Project Create**: Creating `/projects/p1` with `ownerId: "victim_uid"` while authenticated as `"attacker_uid"`.
 2. **Unverified Email Write**: Creating `/projects/p1` with `request.auth.token.email_verified == false`.
-3. **Shadow Field Injection on Create**: Creating `/projects/p1` with extra ghost field `isAdmin: true`.
-4. **Shadow Field Injection on Update**: Updating `/projects/p1` with extra ghost field `unlimitedQuota: true`.
-5. **Owner Hijack on Update**: Editor updating `/projects/p1` attempting to mutate `ownerId` or `createdAt` or `isShared`.
-6. **Unauthorized Share Join (Wrong Code)**: Stranger creating `/projects/p1/members/attacker` with wrong `inviteCode: "000000"`.
-7. **Self-Assigned Owner Role on Join**: Collaborator creating `/projects/p1/members/attacker` with `role: "owner"`.
-8. **Private Project Intrusion**: Stranger reading or joining `/projects/p1` when `isShared == false`.
-9. **Orphan Page Creation**: Creating `/projects/nonexistent/pages/page_1` where parent project does not exist.
-10. **ID Poisoning**: Creating `/projects/../../../etc` or an ID > 128 chars.
-11. **Value Poisoning (Oversized Body)**: Updating `/projects/p1/pages/page_1` with `body` > 12000 characters or invalid `kind: "script"`.
+3. **Shadow Field Injection on Create/Update**: Writing extra ghost fields (`isAdmin`, `unlimitedQuota`).
+4. **Owner Hijack on Update**: Editor attempting to mutate `ownerId`, `createdAt`, or `isShared`.
+5. **Unauthorized Share Join (Wrong Code)**: Stranger joining with wrong `inviteCode`.
+6. **Self-Assigned Owner Role on Join**: Collaborator joining with `role: "owner"`.
+7. **Private Project Intrusion**: Stranger reading or joining when `isShared == false`.
+8. **Orphan Subcollection Access**: Accessing `/projects/<deletedId>/pages/page_1` or updating presence after parent project deletion.
+9. **Forged Membership Index Entry**: Creating `/users/attacker/memberships/foreign_id` without ownership/membership on `foreign_id`.
+10. **ID Poisoning**: Creating `/projects/../../../etc` or ID > 128 chars.
+11. **Value & Media Poisoning**: Body > 12,000 chars, invalid `kind`, non-hex color string, or non-raster illustration `dataUrl` (`image/svg+xml`, `javascript:`, remote URL).
 12. **Cross-User Membership Snooping**: Reading `/users/victim_uid/memberships/p1` as `"attacker_uid"`.
+13. **Prototype Pollution & Archive Bomb**: Crafted `.json`/Smart PDF with `__proto__` keys or oversized `.docx` ZIP / zlib stream.
+14. **Cross-Origin Agent Call**: `postMessage` targeting `strofa.agent.v1` from an untrusted origin.
