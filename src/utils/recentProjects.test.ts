@@ -1,0 +1,158 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  isDemoChapbookProject,
+  LEGACY_DRAFT_STORAGE_KEY,
+  listRecentProjects,
+  loadStartupPrefs,
+  MAX_RECENT_PROJECTS,
+  migrateLegacyDraftIntoRecent,
+  removeRecentProject,
+  saveStartupPrefs,
+  upsertRecentProject,
+  type StorageLike,
+} from './recentProjects';
+import {
+  createEmptyChapbookProject,
+  createSeedChapbookProject,
+} from '../data/defaultChapbook';
+
+function createMemoryStorage(initial: Record<string, string> = {}): StorageLike {
+  const map = new Map<string, string>(Object.entries(initial));
+  return {
+    getItem: (key) => (map.has(key) ? map.get(key)! : null),
+    setItem: (key, value) => {
+      map.set(key, value);
+    },
+    removeItem: (key) => {
+      map.delete(key);
+    },
+  };
+}
+
+test('startup preferences default to showing StartScreen (autoOpenLastProject: false)', () => {
+  const storage = createMemoryStorage();
+  assert.deepEqual(loadStartupPrefs(storage), { autoOpenLastProject: false });
+
+  saveStartupPrefs({ autoOpenLastProject: true }, storage);
+  assert.deepEqual(loadStartupPrefs(storage), { autoOpenLastProject: true });
+
+  saveStartupPrefs({ autoOpenLastProject: false }, storage);
+  assert.deepEqual(loadStartupPrefs(storage), { autoOpenLastProject: false });
+});
+
+test('startup preferences tolerate corrupted JSON gracefully', () => {
+  const storage = createMemoryStorage({
+    strofa_startup_prefs_v1: '{broken',
+  });
+  assert.deepEqual(loadStartupPrefs(storage), { autoOpenLastProject: false });
+});
+
+test('upsertRecentProject deduplicates by id, sorts newest-first, and caps at MAX_RECENT_PROJECTS', () => {
+  const storage = createMemoryStorage();
+
+  const p1 = createEmptyChapbookProject('Первый', 'Автор', 4);
+  p1.id = 'proj_1';
+  upsertRecentProject(p1, { updatedAtMs: 1000 }, storage);
+
+  const p2 = createEmptyChapbookProject('Второй', 'Автор', 6);
+  p2.id = 'proj_2';
+  upsertRecentProject(p2, { updatedAtMs: 2000 }, storage);
+
+  // Re-open p1 with newer timestamp -> should move to top without duplicate
+  const p1Updated = { ...p1, title: 'Первый (правка)' };
+  upsertRecentProject(p1Updated, { updatedAtMs: 3000 }, storage);
+
+  const afterDup = listRecentProjects(storage);
+  assert.equal(afterDup.length, 2);
+  assert.equal(afterDup[0].id, 'proj_1');
+  assert.equal(afterDup[0].title, 'Первый (правка)');
+  assert.equal(afterDup[1].id, 'proj_2');
+
+  // Fill beyond MAX_RECENT_PROJECTS
+  for (let i = 3; i <= MAX_RECENT_PROJECTS + 4; i += 1) {
+    const p = createEmptyChapbookProject(`Сборник ${i}`, 'Автор', 2);
+    p.id = `proj_${i}`;
+    upsertRecentProject(p, { updatedAtMs: i * 1000 }, storage);
+  }
+
+  const capped = listRecentProjects(storage);
+  assert.equal(capped.length, MAX_RECENT_PROJECTS);
+  assert.equal(capped[0].id, `proj_${MAX_RECENT_PROJECTS + 4}`);
+});
+
+test('upsertRecentProject marks demo projects accurately and strips isCloud flag', () => {
+  const storage = createMemoryStorage();
+  const demo = createSeedChapbookProject();
+  demo.isCloud = true;
+
+  assert.equal(isDemoChapbookProject(demo), true);
+  upsertRecentProject(demo, { isDemo: true, updatedAtMs: 5000 }, storage);
+
+  const items = listRecentProjects(storage);
+  assert.equal(items.length, 1);
+  assert.equal(items[0].isDemo, true);
+  assert.equal(items[0].project.isCloud, false);
+});
+
+test('removeRecentProject deletes only the specified entry', () => {
+  const storage = createMemoryStorage();
+  const a = createEmptyChapbookProject('A', 'Автор', 2);
+  a.id = 'id_a';
+  const b = createEmptyChapbookProject('B', 'Автор', 2);
+  b.id = 'id_b';
+
+  upsertRecentProject(a, { updatedAtMs: 100 }, storage);
+  upsertRecentProject(b, { updatedAtMs: 200 }, storage);
+
+  const remaining = removeRecentProject('id_a', storage);
+  assert.equal(remaining.length, 1);
+  assert.equal(remaining[0].id, 'id_b');
+});
+
+test('migrateLegacyDraftIntoRecent promotes existing draft once without deleting legacy key', () => {
+  const legacyDraft = createEmptyChapbookProject('Старый черновик', 'М. Петров', 3);
+  legacyDraft.id = 'legacy_1';
+  legacyDraft.updatedAtMs = 42000;
+
+  const storage = createMemoryStorage({
+    [LEGACY_DRAFT_STORAGE_KEY]: JSON.stringify(legacyDraft),
+  });
+
+  const migrated = migrateLegacyDraftIntoRecent(LEGACY_DRAFT_STORAGE_KEY, storage);
+  assert.equal(migrated.length, 1);
+  assert.equal(migrated[0].id, 'legacy_1');
+  assert.equal(migrated[0].title, 'Старый черновик');
+  assert.ok(storage.getItem(LEGACY_DRAFT_STORAGE_KEY));
+
+  // Calling again when recents is already populated is a no-op
+  const again = migrateLegacyDraftIntoRecent(LEGACY_DRAFT_STORAGE_KEY, storage);
+  assert.equal(again.length, 1);
+  assert.equal(again[0].id, 'legacy_1');
+});
+
+test('upsertRecentProject gracefully trims older items on localStorage quota errors', () => {
+  const backing = new Map<string, string>();
+  const tightStorage: StorageLike = {
+    getItem: (key) => backing.get(key) ?? null,
+    setItem: (key, value) => {
+      if (value.length > 9000) {
+        throw new Error('QuotaExceededError');
+      }
+      backing.set(key, value);
+    },
+    removeItem: (key) => {
+      backing.delete(key);
+    },
+  };
+
+  for (let i = 1; i <= 8; i += 1) {
+    const p = createEmptyChapbookProject(`Книга ${i}`, 'Автор', 2);
+    p.id = `quota_${i}`;
+    upsertRecentProject(p, { updatedAtMs: i * 1000 }, tightStorage);
+  }
+
+  const stored = listRecentProjects(tightStorage);
+  assert.ok(stored.length >= 1 && stored.length < 8);
+  assert.equal(stored[0].id, 'quota_8');
+});

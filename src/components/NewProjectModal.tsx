@@ -51,9 +51,9 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
       setMode('blank');
       setTitle('');
       setAuthor('');
-      setSaveSnapshotFirst(true);
+      setSaveSnapshotFirst(Boolean(currentProjectTitle));
     }
-  }, [isOpen]);
+  }, [isOpen, currentProjectTitle]);
 
   if (!isOpen) return null;
 
@@ -338,23 +338,25 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
             </>
           )}
 
-          {/* Safety Snapshot Toggle */}
-          <label className="flex items-start justify-between gap-3 p-3 rounded-lg border border-[#DDD9CE] dark:border-[#272730] bg-[#F3F1EB]/60 dark:bg-[#18181F] cursor-pointer">
-            <div className="space-y-0.5">
-              <div className="text-xs font-medium">
-                Сохранить снимок текущего проекта перед заменой
+          {/* Safety Snapshot Toggle (only when replacing an active project) */}
+          {currentProjectTitle && (
+            <label className="flex items-start justify-between gap-3 p-3 rounded-lg border border-[#DDD9CE] dark:border-[#272730] bg-[#F3F1EB]/60 dark:bg-[#18181F] cursor-pointer">
+              <div className="space-y-0.5">
+                <div className="text-xs font-medium">
+                  Сохранить снимок текущего проекта перед заменой
+                </div>
+                <div className="text-[11px] text-[#6B6760] dark:text-[#9A9AA6]">
+                  «{currentProjectTitle}» останется в локальных снимках вкладки «Проекты».
+                </div>
               </div>
-              <div className="text-[11px] text-[#6B6760] dark:text-[#9A9AA6]">
-                «{currentProjectTitle || 'Текущий макет'}» останется в локальных снимках вкладки «Проекты».
-              </div>
-            </div>
-            <input
-              type="checkbox"
-              checked={saveSnapshotFirst}
-              onChange={(e) => setSaveSnapshotFirst(e.target.checked)}
-              className="accent-[#C85A32] w-4 h-4 mt-0.5 shrink-0"
-            />
-          </label>
+              <input
+                type="checkbox"
+                checked={saveSnapshotFirst}
+                onChange={(e) => setSaveSnapshotFirst(e.target.checked)}
+                className="accent-[#C85A32] w-4 h-4 mt-0.5 shrink-0"
+              />
+            </label>
+          )}
         </div>
 
         {/* Footer */}

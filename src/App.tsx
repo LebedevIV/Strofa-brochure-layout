@@ -31,6 +31,7 @@ import { PdfExportModal, type ExportModalTab } from './components/PdfExportModal
 import { BulkImportModal } from './components/BulkImportModal';
 import { NewProjectModal, type NewProjectPayload } from './components/NewProjectModal';
 import { HelpView } from './components/HelpView';
+import { StartScreen } from './components/StartScreen';
 import {
   createEmptyChapbookProject,
   createSeedChapbookProject,
@@ -75,6 +76,17 @@ import {
   mergeCloudPagesWithLocal,
   type PageEditConflict,
 } from './utils/collabMerge';
+import {
+  isDemoChapbookProject,
+  isValidChapbookProject,
+  LEGACY_DRAFT_STORAGE_KEY,
+  loadStartupPrefs,
+  migrateLegacyDraftIntoRecent,
+  removeRecentProject,
+  saveStartupPrefs,
+  upsertRecentProject,
+  type RecentProjectEntry,
+} from './utils/recentProjects';
 import { registerOfflineBrowserFonts } from './utils/vectorPdfFonts';
 import { extractProjectFromPdfBytes } from './utils/pdfProjectArchive';
 import { exportChapbookToPdf, triggerBlobDownload } from './utils/pdfExporter';
@@ -91,38 +103,87 @@ import {
 } from './agent/strofaAgentCore';
 import { mountAllStrofaAgentAdapters } from './agent/adapters';
 
-const LOCAL_STORAGE_KEY = 'strofa_chapbook_project_v1';
+const LOCAL_STORAGE_KEY = LEGACY_DRAFT_STORAGE_KEY;
 const THEME_STORAGE_KEY = 'strofa_theme_v1';
 
-function loadInitialProject(): ChapbookProject {
+interface InitialSessionState {
+  project: ChapbookProject;
+  isDemo: boolean;
+  hasActiveProject: boolean;
+  showStartScreen: boolean;
+  initialTab: WorkspaceTab;
+  recentProjects: RecentProjectEntry[];
+  autoOpenLastProject: boolean;
+}
+
+function resolveInitialSession(): InitialSessionState {
+  const startupPrefs = loadStartupPrefs();
+  const recentProjects = migrateLegacyDraftIntoRecent(LOCAL_STORAGE_KEY);
   const embedded =
     typeof window !== 'undefined' ? window.__STROFA_EMBEDDED_STATE__?.project : undefined;
+  const hasInvite =
+    typeof window !== 'undefined' &&
+    Boolean(new URLSearchParams(window.location.search).get('project'));
 
-  try {
-    const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as ChapbookProject;
-      if (parsed && parsed.settings && Array.isArray(parsed.pages) && parsed.pages.length >= 4) {
-        if (
-          embedded &&
-          embedded.settings &&
-          Array.isArray(embedded.pages) &&
-          embedded.pages.length >= 4 &&
-          (embedded.id !== parsed.id || (embedded.updatedAtMs || 0) > (parsed.updatedAtMs || 0))
-        ) {
-          return { ...embedded, isCloud: false };
-        }
-        return { ...parsed, isCloud: false };
-      }
-    }
-  } catch {
-    // Fallback cleanly when localStorage is unavailable
+  // 1. Standalone HTML copy with embedded project always opens that exact book immediately
+  if (embedded && isValidChapbookProject(embedded)) {
+    const localDraft = recentProjects.find((item) => item.id === embedded.id)?.project;
+    const chosen =
+      localDraft && (localDraft.updatedAtMs || 0) > (embedded.updatedAtMs || 0)
+        ? { ...localDraft, isCloud: false }
+        : { ...embedded, isCloud: false };
+    return {
+      project: chosen,
+      isDemo: isDemoChapbookProject(chosen),
+      hasActiveProject: true,
+      showStartScreen: false,
+      initialTab: 'editor',
+      recentProjects,
+      autoOpenLastProject: startupPrefs.autoOpenLastProject,
+    };
   }
 
-  if (embedded && embedded.settings && Array.isArray(embedded.pages) && embedded.pages.length >= 4) {
-    return { ...embedded, isCloud: false };
+  // 2. Shared cloud invite link goes straight to Projects panel
+  if (hasInvite) {
+    const latest = recentProjects[0];
+    return {
+      project: latest ? { ...latest.project, isCloud: false } : createSeedChapbookProject(),
+      isDemo: latest ? Boolean(latest.isDemo) : true,
+      hasActiveProject: Boolean(latest),
+      showStartScreen: false,
+      initialTab: 'projects',
+      recentProjects,
+      autoOpenLastProject: startupPrefs.autoOpenLastProject,
+    };
   }
-  return createSeedChapbookProject();
+
+  // 3. Auto-open last project when explicitly enabled and a recent project exists
+  if (startupPrefs.autoOpenLastProject && recentProjects.length > 0) {
+    const latest = recentProjects[0];
+    return {
+      project: { ...latest.project, isCloud: false },
+      isDemo: Boolean(latest.isDemo),
+      hasActiveProject: true,
+      showStartScreen: false,
+      initialTab: 'editor',
+      recentProjects,
+      autoOpenLastProject: true,
+    };
+  }
+
+  // 4. Default: clean Start Screen with recent projects list (demo is NOT auto-loaded)
+  const fallbackLatest = recentProjects[0];
+  return {
+    project: fallbackLatest
+      ? { ...fallbackLatest.project, isCloud: false }
+      : createSeedChapbookProject(),
+    isDemo: fallbackLatest ? Boolean(fallbackLatest.isDemo) : true,
+    hasActiveProject: false,
+    showStartScreen: true,
+    initialTab: 'editor',
+    recentProjects,
+    autoOpenLastProject: startupPrefs.autoOpenLastProject,
+  };
 }
 
 function loadInitialDarkTheme(): boolean {
@@ -140,10 +201,20 @@ function loadInitialDarkTheme(): boolean {
 }
 
 function StudioApp() {
+  const [initialSession] = useState<InitialSessionState>(resolveInitialSession);
   const [isDark, setIsDark] = useState<boolean>(loadInitialDarkTheme);
-  const [activeTab, setActiveTab] = useState<WorkspaceTab>('editor');
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>(initialSession.initialTab);
+  const [showStartScreen, setShowStartScreen] = useState<boolean>(initialSession.showStartScreen);
+  const [hasActiveProject, setHasActiveProject] = useState<boolean>(initialSession.hasActiveProject);
+  const [currentProjectIsDemo, setCurrentProjectIsDemo] = useState<boolean>(initialSession.isDemo);
+  const [recentProjects, setRecentProjects] = useState<RecentProjectEntry[]>(
+    initialSession.recentProjects
+  );
+  const [autoOpenLastProject, setAutoOpenLastProject] = useState<boolean>(
+    initialSession.autoOpenLastProject
+  );
   const [history, setHistory] = useState<HistoryState<ChapbookProject>>(() =>
-    createHistoryState(loadInitialProject())
+    createHistoryState(initialSession.project)
   );
   const project = history.present;
   const canUndo = history.past.length > 0;
@@ -261,17 +332,98 @@ function StudioApp() {
     }
   }, [isDark]);
 
-  // Local draft auto-save (debounced 500ms)
+  // Local draft auto-save + recent projects index (debounced 500ms, only when a real project is open)
   useEffect(() => {
+    if (!hasActiveProject) return;
     const timer = window.setTimeout(() => {
       try {
         localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(project));
       } catch {
         // Ignore quota errors
       }
+      setRecentProjects(
+        upsertRecentProject(project, {
+          isDemo: currentProjectIsDemo,
+          updatedAtMs: project.updatedAtMs || Date.now(),
+        })
+      );
     }, 500);
     return () => window.clearTimeout(timer);
-  }, [project]);
+  }, [project, hasActiveProject, currentProjectIsDemo]);
+
+  const handleToggleAutoOpenLastProject = useCallback((enabled: boolean) => {
+    const saved = saveStartupPrefs({ autoOpenLastProject: enabled });
+    setAutoOpenLastProject(saved.autoOpenLastProject);
+  }, []);
+
+  const activateProject = useCallback(
+    (
+      nextProj: ChapbookProject,
+      options: { isDemo: boolean; pageNumber: number; resetStack?: boolean; tab?: WorkspaceTab }
+    ) => {
+      const normalized: ChapbookProject = {
+        ...nextProj,
+        updatedAtMs: nextProj.updatedAtMs || Date.now(),
+      };
+      setHasActiveProject(true);
+      setShowStartScreen(false);
+      setCurrentProjectIsDemo(options.isDemo);
+      if (options.resetStack) {
+        updateProjectWithHistory(() => normalized, { resetStack: true });
+      } else {
+        updateProjectWithHistory(() => normalized);
+      }
+      setRecentProjects(
+        upsertRecentProject(normalized, {
+          isDemo: options.isDemo,
+          updatedAtMs: normalized.updatedAtMs,
+        })
+      );
+      try {
+        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(normalized));
+      } catch {
+        // Ignore quota errors
+      }
+      setActivePageNumber(options.pageNumber);
+      setActiveTab(options.tab || 'editor');
+    },
+    [updateProjectWithHistory]
+  );
+
+  const handleOpenDemoProject = useCallback(() => {
+    const demo = createSeedChapbookProject(
+      user?.uid || 'local',
+      user?.displayName || 'А. Соколов'
+    );
+    setActiveCloudId(null);
+    setPageConflicts([]);
+    activateProject(demo, { isDemo: true, pageNumber: 5, resetStack: true, tab: 'editor' });
+    showToast('Открыт демо-пример «Шёпот бумаги».');
+  }, [user, activateProject, showToast]);
+
+  const handleOpenRecentProject = useCallback(
+    (entry: RecentProjectEntry) => {
+      setActiveCloudId(null);
+      setPageConflicts([]);
+      const reopened: ChapbookProject = {
+        ...entry.project,
+        isCloud: false,
+        updatedAtMs: Date.now(),
+      };
+      activateProject(reopened, {
+        isDemo: Boolean(entry.isDemo),
+        pageNumber: Math.min(entry.project.pages.length >= 5 ? 5 : 1, entry.project.pages.length),
+        resetStack: true,
+        tab: 'editor',
+      });
+      showToast(`Открыт проект «${reopened.title || 'Без названия'}».`);
+    },
+    [activateProject, showToast]
+  );
+
+  const handleRemoveRecentProject = useCallback((projectId: string) => {
+    setRecentProjects(removeRecentProject(projectId));
+  }, []);
 
   // Firebase Auth listener
   const refreshCloudList = useCallback(async (uid: string) => {
@@ -633,6 +785,8 @@ function StudioApp() {
   const handleApplyBulkImport = useCallback(
     (nextProject: ChapbookProject, summaryText: string) => {
       const prevCount = project.pages.length;
+      setHasActiveProject(true);
+      setShowStartScreen(false);
       updateProjectWithHistory(() => nextProject);
       if (activeCloudId && user) {
         scheduleCloudMetaSave(nextProject);
@@ -654,7 +808,7 @@ function StudioApp() {
 
   const handleConfirmNewProject = useCallback(
     (payload: NewProjectPayload) => {
-      if (payload.saveSnapshotFirst) {
+      if (payload.saveSnapshotFirst && hasActiveProject) {
         const ts = new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
         setSnapshots(saveLocalSnapshot(project, `Перед новым: ${project.title || 'Макет'} (${ts})`));
       }
@@ -667,9 +821,7 @@ function StudioApp() {
           user?.uid || 'local',
           user?.displayName || 'А. Соколов'
         );
-        updateProjectWithHistory(() => demo, { resetStack: true });
-        setActivePageNumber(5);
-        setActiveTab('editor');
+        activateProject(demo, { isDemo: true, pageNumber: 5, resetStack: true, tab: 'editor' });
         showToast('Открыт демо-пример «Шёпот бумаги».');
         return;
       }
@@ -683,9 +835,12 @@ function StudioApp() {
         payload.formatId,
         payload.customSheetSize
       );
-      updateProjectWithHistory(() => fresh, { resetStack: true });
-      setActivePageNumber(payload.mode === 'import' ? 5 : 1);
-      setActiveTab('editor');
+      activateProject(fresh, {
+        isDemo: false,
+        pageNumber: payload.mode === 'import' ? 5 : 1,
+        resetStack: true,
+        tab: 'editor',
+      });
 
       if (payload.mode === 'import') {
         setBulkImportOpen(true);
@@ -694,7 +849,7 @@ function StudioApp() {
         showToast(`Создан новый сборник «${fresh.title}».`);
       }
     },
-    [project, user, updateProjectWithHistory, showToast]
+    [hasActiveProject, project, user, activateProject, showToast]
   );
 
   const handleOpenProjectFile = useCallback(
@@ -710,9 +865,15 @@ function StudioApp() {
           const extracted = await extractProjectFromPdfBytes(bytes);
           setActiveCloudId(null);
           setPageConflicts([]);
-          updateProjectWithHistory(() => extracted.project, { resetStack: true });
-          setActivePageNumber(1);
-          setActiveTab('editor');
+          activateProject(
+            { ...extracted.project, isCloud: false, updatedAtMs: Date.now() },
+            {
+              isDemo: isDemoChapbookProject(extracted.project),
+              pageNumber: 1,
+              resetStack: true,
+              tab: 'editor',
+            }
+          );
           if (extracted.warnings.length > 0) {
             showToast(`Открыт из PDF. Внимание: PDF был изменён вне «Строфы».`);
           } else {
@@ -727,19 +888,26 @@ function StudioApp() {
         }
         setActiveCloudId(null);
         setPageConflicts([]);
-        updateProjectWithHistory(() => ({ ...parsed, isCloud: false, updatedAtMs: Date.now() }), {
+        const opened: ChapbookProject = {
+          ...parsed,
+          id: parsed.id || `proj_${Date.now().toString(36)}`,
+          isCloud: false,
+          updatedAtMs: Date.now(),
+        };
+        activateProject(opened, {
+          isDemo: isDemoChapbookProject(opened),
+          pageNumber: 1,
           resetStack: true,
+          tab: 'editor',
         });
-        setActivePageNumber(1);
-        setActiveTab('editor');
-        showToast(`Проект «${parsed.title || 'Без названия'}» открыт.`);
+        showToast(`Проект «${opened.title || 'Без названия'}» открыт.`);
       } catch (err) {
         showToast(
           err instanceof Error ? err.message : 'Не удалось открыть файл проекта (.pdf / .json).'
         );
       }
     },
-    [updateProjectWithHistory, showToast]
+    [activateProject, showToast]
   );
 
   const handleRestoreSnapshot = useCallback(
@@ -750,6 +918,8 @@ function StudioApp() {
         isCloud: Boolean(activeCloudId),
         updatedAtMs: Date.now(),
       };
+      setHasActiveProject(true);
+      setShowStartScreen(false);
       updateProjectWithHistory(() => restored);
       if (activeCloudId && user) {
         scheduleCloudMetaSave(restored);
@@ -785,6 +955,8 @@ function StudioApp() {
   const handleJoinSharedProject = async (projectId: string, inviteCode: string) => {
     if (!user) return;
     await joinSharedCloudProject(projectId, inviteCode, user);
+    setHasActiveProject(true);
+    setShowStartScreen(false);
     setActiveCloudId(projectId);
     setPageConflicts([]);
     await refreshCloudList(user.uid);
@@ -792,6 +964,8 @@ function StudioApp() {
   };
 
   const handleOpenCloudProject = (projectId: string) => {
+    setHasActiveProject(true);
+    setShowStartScreen(false);
     setActiveCloudId(projectId);
     setPageConflicts([]);
     setActivePageNumber(1);
@@ -868,12 +1042,31 @@ function StudioApp() {
           isStandalone: isRunningStandaloneHtml(),
         };
       },
-      updateProjectMeta: (patch) => agentHostDepsRef.current!.handleUpdateProjectMeta(patch),
-      updateSettings: (patch) => agentHostDepsRef.current!.handleUpdateSettings(patch),
-      changeSheetCount: (sheetCount) => agentHostDepsRef.current!.handleChangeSheetCount(sheetCount),
-      updatePage: (pageNumber, patch) =>
-        agentHostDepsRef.current!.handleUpdatePage(pageNumber, patch),
-      resetPageStyle: (pageNumber) => agentHostDepsRef.current!.handleResetPageStyle(pageNumber),
+      updateProjectMeta: (patch) => {
+        setHasActiveProject(true);
+        setShowStartScreen(false);
+        agentHostDepsRef.current!.handleUpdateProjectMeta(patch);
+      },
+      updateSettings: (patch) => {
+        setHasActiveProject(true);
+        setShowStartScreen(false);
+        agentHostDepsRef.current!.handleUpdateSettings(patch);
+      },
+      changeSheetCount: (sheetCount) => {
+        setHasActiveProject(true);
+        setShowStartScreen(false);
+        agentHostDepsRef.current!.handleChangeSheetCount(sheetCount);
+      },
+      updatePage: (pageNumber, patch) => {
+        setHasActiveProject(true);
+        setShowStartScreen(false);
+        agentHostDepsRef.current!.handleUpdatePage(pageNumber, patch);
+      },
+      resetPageStyle: (pageNumber) => {
+        setHasActiveProject(true);
+        setShowStartScreen(false);
+        agentHostDepsRef.current!.handleResetPageStyle(pageNumber);
+      },
       applyBulkImport: (nextProject, summaryText) =>
         agentHostDepsRef.current!.handleApplyBulkImport(nextProject, summaryText),
       createProject: (params) => {
@@ -890,6 +1083,7 @@ function StudioApp() {
       undo: () => agentHostDepsRef.current!.handleUndo(),
       redo: () => agentHostDepsRef.current!.handleRedo(),
       navigate: (params) => {
+        setShowStartScreen(false);
         if (params.tab) setActiveTab(params.tab);
         if (typeof params.pageNumber === 'number') {
           const maxPages = agentHostDepsRef.current!.project.pages.length;
@@ -1001,6 +1195,75 @@ function StudioApp() {
     { id: 'help', label: 'Справка', mobileLabel: 'Справка', icon: HelpCircle },
   ];
 
+  const openWorkspaceTab = useCallback(
+    (tab: WorkspaceTab) => {
+      if (!hasActiveProject && (tab === 'editor' || tab === 'imposition' || tab === 'preview3d')) {
+        setShowStartScreen(true);
+        setActiveTab(tab);
+        return;
+      }
+      setShowStartScreen(false);
+      setActiveTab(tab);
+    },
+    [hasActiveProject]
+  );
+
+  const fileInputElement = (
+    <input
+      ref={openFileInputRef}
+      type="file"
+      accept=".pdf,.json,application/pdf,application/json"
+      onChange={(e) => void handleOpenProjectFile(e)}
+      className="hidden"
+    />
+  );
+
+  if (showStartScreen) {
+    return (
+      <>
+        {fileInputElement}
+        <StartScreen
+          recentProjects={recentProjects}
+          autoOpenLastProject={autoOpenLastProject}
+          isDark={isDark}
+          onToggleTheme={() => setIsDark((d) => !d)}
+          onToggleAutoOpenLastProject={handleToggleAutoOpenLastProject}
+          onNewProject={() => setNewProjectModalOpen(true)}
+          onOpenProjectFile={() => openFileInputRef.current?.click()}
+          onOpenDemoProject={handleOpenDemoProject}
+          onOpenRecentProject={handleOpenRecentProject}
+          onRemoveRecentProject={handleRemoveRecentProject}
+          onOpenCloudProjects={() => {
+            setShowStartScreen(false);
+            setActiveTab('projects');
+          }}
+          onOpenHelp={() => {
+            setShowStartScreen(false);
+            setActiveTab('help');
+          }}
+        />
+        {toastNotice && (
+          <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 px-4 py-2 rounded-lg bg-[#171717] dark:bg-[#23232C] text-white text-xs shadow-lg border border-white/10">
+            {toastNotice}
+          </div>
+        )}
+        <NewProjectModal
+          isOpen={newProjectModalOpen}
+          currentProjectTitle={hasActiveProject ? project.title : ''}
+          onClose={() => setNewProjectModalOpen(false)}
+          onConfirm={handleConfirmNewProject}
+          onRequestOpenFile={() => openFileInputRef.current?.click()}
+        />
+        <BulkImportModal
+          project={project}
+          isOpen={bulkImportOpen}
+          onClose={() => setBulkImportOpen(false)}
+          onApplyImport={handleApplyBulkImport}
+        />
+      </>
+    );
+  }
+
   return (
     <div className="h-dvh w-screen flex flex-col overflow-hidden bg-[#F6F5F1] dark:bg-[#0B0B0D] text-[#171717] dark:text-[#EDEDEA]">
       {/* Top Bar — Strict 3-Zone Contract: [Brand] — [5 single-line nav links] — [1 primary CTA] */}
@@ -1008,7 +1271,7 @@ function StudioApp() {
         {/* Zone 1: Brand wordmark only */}
         <button
           type="button"
-          onClick={() => setActiveTab('editor')}
+          onClick={() => openWorkspaceTab('editor')}
           className="font-editorial text-2xl font-semibold tracking-tight text-[#171717] dark:text-[#F5F5F2] whitespace-nowrap shrink-0 cursor-pointer"
         >
           Строфа
@@ -1022,7 +1285,7 @@ function StudioApp() {
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setActiveTab(item.id)}
+                onClick={() => openWorkspaceTab(item.id)}
                 className={`relative py-4 text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   active
                     ? 'text-[#171717] dark:text-white'
@@ -1038,41 +1301,60 @@ function StudioApp() {
           })}
         </nav>
 
-        {/* Zone 3: 1 Primary CTA (PDF & Standalone HTML Export) */}
-        <button
-          type="button"
-          onClick={() => openExportModal('pdf')}
-          className="inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-medium rounded-lg bg-[#C85A32] text-white hover:bg-[#B24B26] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          <FileDown className="w-4 h-4" />
-          <span>Экспорт</span>
-        </button>
+        {/* Zone 3: 1 Primary CTA */}
+        {hasActiveProject ? (
+          <button
+            type="button"
+            onClick={() => openExportModal('pdf')}
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-medium rounded-lg bg-[#C85A32] text-white hover:bg-[#B24B26] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <FileDown className="w-4 h-4" />
+            <span>Экспорт</span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setNewProjectModalOpen(true)}
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-medium rounded-lg bg-[#C85A32] text-white hover:bg-[#B24B26] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <FilePlus2 className="w-4 h-4" />
+            <span>Новый проект</span>
+          </button>
+        )}
       </header>
 
       {/* Workspace Sub-Bar: Clean Unboxed Metadata + Undo/Redo + Bulk Import + HTML + Theme */}
       <div className="h-10 shrink-0 px-2.5 sm:px-6 border-b border-[#E5E2D8] dark:border-[#1E1E24] bg-[#F3F1EB] dark:bg-[#121217] flex items-center justify-center sm:justify-between gap-2 sm:gap-3 text-xs">
         <div className="hidden sm:flex items-center gap-2 min-w-0 text-[#5C5952] dark:text-[#9A9AA6]">
-          <span className="font-medium text-[#171717] dark:text-[#E8E8EE] truncate">
-            {project.title}
-          </span>
-          <span aria-hidden="true" className="hidden sm:inline">·</span>
-          <span className="hidden sm:inline font-mono-tabular whitespace-nowrap">
-            {formatShort}
-          </span>
-          <span aria-hidden="true" className="hidden sm:inline">·</span>
-          <span className="hidden sm:inline font-mono-tabular whitespace-nowrap">
-            {project.settings.sheetCount} лист. ({project.pages.length} стр.)
-          </span>
-          {project.isCloud && (
+          {hasActiveProject ? (
             <>
-              <span aria-hidden="true" className="hidden md:inline">·</span>
-              <span className="hidden md:inline-flex items-center gap-1 text-[#2E7D6B] dark:text-[#66C7AF] whitespace-nowrap">
-                <Cloud className="w-3.5 h-3.5" />
-                {collaborators.length > 1
-                  ? `В облаке (${collaborators.length} уч.)`
-                  : syncStatus}
+              <span className="font-medium text-[#171717] dark:text-[#E8E8EE] truncate">
+                {project.title}
               </span>
+              <span aria-hidden="true" className="hidden sm:inline">·</span>
+              <span className="hidden sm:inline font-mono-tabular whitespace-nowrap">
+                {formatShort}
+              </span>
+              <span aria-hidden="true" className="hidden sm:inline">·</span>
+              <span className="hidden sm:inline font-mono-tabular whitespace-nowrap">
+                {project.settings.sheetCount} лист. ({project.pages.length} стр.)
+              </span>
+              {project.isCloud && (
+                <>
+                  <span aria-hidden="true" className="hidden md:inline">·</span>
+                  <span className="hidden md:inline-flex items-center gap-1 text-[#2E7D6B] dark:text-[#66C7AF] whitespace-nowrap">
+                    <Cloud className="w-3.5 h-3.5" />
+                    {collaborators.length > 1
+                      ? `В облаке (${collaborators.length} уч.)`
+                      : syncStatus}
+                  </span>
+                </>
+              )}
             </>
+          ) : (
+            <span className="text-[#6B6760] dark:text-[#9A9AA6]">
+              Проект не открыт
+            </span>
           )}
         </div>
 
@@ -1123,13 +1405,7 @@ function StudioApp() {
             <FolderOpen className="w-3.5 h-3.5 text-[#C85A32]" />
             <span className="hidden lg:inline">Открыть</span>
           </button>
-          <input
-            ref={openFileInputRef}
-            type="file"
-            accept=".pdf,.json,application/pdf,application/json"
-            onChange={(e) => void handleOpenProjectFile(e)}
-            className="hidden"
-          />
+          {fileInputElement}
 
           <button
             type="button"
@@ -1343,21 +1619,9 @@ function StudioApp() {
               );
               setActiveCloudId(null);
               setPageConflicts([]);
-              updateProjectWithHistory(() => fresh, { resetStack: true });
-              setActivePageNumber(1);
-              setActiveTab('editor');
+              activateProject(fresh, { isDemo: false, pageNumber: 1, resetStack: true, tab: 'editor' });
             }}
-            onLoadDemoProject={() => {
-              const demo = createSeedChapbookProject(
-                user?.uid || 'local',
-                user?.displayName || 'А. Соколов'
-              );
-              setActiveCloudId(null);
-              setPageConflicts([]);
-              updateProjectWithHistory(() => demo, { resetStack: true });
-              setActivePageNumber(5);
-              setActiveTab('editor');
-            }}
+            onLoadDemoProject={handleOpenDemoProject}
             onOpenCloudProject={handleOpenCloudProject}
             onDeleteCloudProject={handleDeleteCloudProject}
             onToggleSharing={handleToggleSharing}
@@ -1367,13 +1631,19 @@ function StudioApp() {
             onImportJsonProject={(imported) => {
               setActiveCloudId(null);
               setPageConflicts([]);
-              updateProjectWithHistory(() => imported, { resetStack: true });
-              setActivePageNumber(1);
-              setActiveTab('editor');
+              activateProject(imported, {
+                isDemo: isDemoChapbookProject(imported),
+                pageNumber: 1,
+                resetStack: true,
+                tab: 'editor',
+              });
             }}
             onCreateSnapshot={handleCreateSnapshot}
             onRestoreSnapshot={handleRestoreSnapshot}
             onDeleteSnapshot={handleDeleteSnapshot}
+            autoOpenLastProject={autoOpenLastProject}
+            onToggleAutoOpenLastProject={handleToggleAutoOpenLastProject}
+            onOpenStartScreen={() => setShowStartScreen(true)}
           />
         )}
 
@@ -1399,7 +1669,7 @@ function StudioApp() {
             <button
               key={item.id}
               type="button"
-              onClick={() => setActiveTab(item.id)}
+              onClick={() => openWorkspaceTab(item.id)}
               aria-current={active ? 'page' : undefined}
               className={`relative flex flex-col items-center justify-center gap-0.5 min-h-[54px] py-1.5 text-[10px] font-medium transition-colors cursor-pointer ${
                 active
@@ -1436,7 +1706,7 @@ function StudioApp() {
       {/* New Project Wizard Modal */}
       <NewProjectModal
         isOpen={newProjectModalOpen}
-        currentProjectTitle={project.title}
+        currentProjectTitle={hasActiveProject ? project.title : ''}
         onClose={() => setNewProjectModalOpen(false)}
         onConfirm={handleConfirmNewProject}
         onRequestOpenFile={() => openFileInputRef.current?.click()}
