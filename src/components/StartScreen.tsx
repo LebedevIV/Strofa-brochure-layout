@@ -30,22 +30,42 @@ interface StartScreenProps {
   onOpenHelp: () => void;
 }
 
-function formatUpdatedAt(timestampMs: number): string {
-  if (!timestampMs) return 'недавно';
-  const now = Date.now();
-  const diffMin = Math.round((now - timestampMs) / 60000);
-  if (diffMin < 1) return 'только что';
-  if (diffMin < 60) return `${diffMin} мин назад`;
-  const diffHours = Math.round(diffMin / 60);
-  if (diffHours < 24) return `${diffHours} ч назад`;
+function formatUpdatedAt(timestampMs: number): { label: string; full: string } {
+  if (!timestampMs) return { label: 'дата неизвестна', full: '' };
   try {
-    return new Date(timestampMs).toLocaleDateString('ru-RU', {
+    const date = new Date(timestampMs);
+    const now = new Date();
+    const timeStr = date.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+    const full = date.toLocaleString('ru-RU', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+
+    const isSameDay =
+      date.getFullYear() === now.getFullYear() &&
+      date.getMonth() === now.getMonth() &&
+      date.getDate() === now.getDate();
+    if (isSameDay) return { label: `сегодня, ${timeStr}`, full };
+
+    const yesterday = new Date(now);
+    yesterday.setDate(now.getDate() - 1);
+    const isYesterday =
+      date.getFullYear() === yesterday.getFullYear() &&
+      date.getMonth() === yesterday.getMonth() &&
+      date.getDate() === yesterday.getDate();
+    if (isYesterday) return { label: `вчера, ${timeStr}`, full };
+
+    const dateStr = date.toLocaleDateString('ru-RU', {
       day: 'numeric',
       month: 'short',
-      year: new Date(timestampMs).getFullYear() !== new Date(now).getFullYear() ? 'numeric' : undefined,
+      year: date.getFullYear() !== now.getFullYear() ? 'numeric' : undefined,
     });
+    return { label: `${dateStr}, ${timeStr}`, full };
   } catch {
-    return 'недавно';
+    return { label: 'недавно', full: '' };
   }
 }
 
@@ -204,6 +224,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                 {recentProjects.map((entry) => {
                   const formatShort =
                     PAPER_FORMATS.find((f) => f.id === entry.formatId)?.shortLabel || 'Свой';
+                  const modified = formatUpdatedAt(entry.updatedAtMs);
                   return (
                     <div
                       key={entry.id}
@@ -233,8 +254,11 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                             {entry.sheetCount} лист. ({entry.pageCount} стр.)
                           </span>
                           <span aria-hidden="true">·</span>
-                          <span className="whitespace-nowrap">
-                            {formatUpdatedAt(entry.updatedAtMs)}
+                          <span
+                            title={modified.full ? `Последнее изменение: ${modified.full}` : undefined}
+                            className="font-mono-tabular whitespace-nowrap"
+                          >
+                            {modified.label}
                           </span>
                         </div>
                       </button>

@@ -156,3 +156,65 @@ test('upsertRecentProject gracefully trims older items on localStorage quota err
   assert.ok(stored.length >= 1 && stored.length < 8);
   assert.equal(stored[0].id, 'quota_8');
 });
+
+test('multiple demo copies with different random IDs collapse to one newest entry on upsert and read', () => {
+  const storage = createMemoryStorage();
+  const oldDemo = createSeedChapbookProject();
+  oldDemo.id = 'demo_old_17dec';
+  oldDemo.updatedAtMs = 1000;
+
+  const newDemo = createSeedChapbookProject();
+  newDemo.id = 'demo_new_today';
+  newDemo.updatedAtMs = 5000;
+
+  // Simulate legacy localStorage already containing two demo duplicates
+  storage.setItem(
+    'strofa_recent_projects_v1',
+    JSON.stringify([
+      {
+        id: oldDemo.id,
+        title: oldDemo.title,
+        author: oldDemo.author,
+        formatId: oldDemo.settings.formatId,
+        sheetCount: oldDemo.settings.sheetCount,
+        pageCount: oldDemo.pages.length,
+        updatedAtMs: 1000,
+        isDemo: true,
+        project: oldDemo,
+      },
+      {
+        id: newDemo.id,
+        title: newDemo.title,
+        author: newDemo.author,
+        formatId: newDemo.settings.formatId,
+        sheetCount: newDemo.settings.sheetCount,
+        pageCount: newDemo.pages.length,
+        updatedAtMs: 5000,
+        isDemo: true,
+        project: newDemo,
+      },
+    ])
+  );
+
+  // Reading auto-deduplicates and heals storage keeping the newest copy
+  const healed = listRecentProjects(storage);
+  assert.equal(healed.length, 1);
+  assert.equal(healed[0].id, 'demo_new_today');
+  assert.equal(healed[0].updatedAtMs, 5000);
+
+  // Re-opening a fresh demo copy replaces the existing demo entry rather than duplicating
+  const thirdDemo = createSeedChapbookProject();
+  thirdDemo.id = 'demo_third';
+  upsertRecentProject(thirdDemo, { isDemo: true, updatedAtMs: 9000 }, storage);
+  const afterThird = listRecentProjects(storage);
+  assert.equal(afterThird.length, 1);
+  assert.equal(afterThird[0].id, 'demo_third');
+
+  // If the user renames their copy, it becomes an independent user project
+  const renamed = { ...thirdDemo, id: 'user_renamed', title: 'Мой зимний сборник' };
+  upsertRecentProject(renamed, { isDemo: true, updatedAtMs: 10000 }, storage);
+  const afterRename = listRecentProjects(storage);
+  assert.equal(afterRename.length, 2);
+  assert.equal(afterRename[0].title, 'Мой зимний сборник');
+  assert.equal(afterRename[0].isDemo, undefined);
+});

@@ -26,6 +26,7 @@ export const RECENT_PROJECTS_STORAGE_KEY = 'strofa_recent_projects_v1';
 export const STARTUP_PREFS_STORAGE_KEY = 'strofa_startup_prefs_v1';
 export const LEGACY_DRAFT_STORAGE_KEY = 'strofa_chapbook_project_v1';
 export const MAX_RECENT_PROJECTS = 10;
+const DEMO_DEDUP_KEY = '__strofa_demo_whisper_of_paper__';
 
 function getDefaultStorage(): StorageLike | null {
   if (typeof window === 'undefined') return null;
@@ -51,10 +52,35 @@ export function isValidChapbookProject(value: unknown): value is ChapbookProject
 
 export function isDemoChapbookProject(project: ChapbookProject): boolean {
   return (
-    project.title === 'Шёпот бумаги' &&
-    project.author === 'А. Соколов' &&
-    project.subtitle === 'Стихотворения в карманном переплёте'
+    project.title?.trim() === 'Шёпот бумаги' &&
+    project.author?.trim() === 'А. Соколов' &&
+    project.subtitle?.trim() === 'Стихотворения в карманном переплёте'
   );
+}
+
+/**
+ * Computes a canonical deduplication key so identical built-in demo copies
+ * (which receive random project IDs to prevent cloud document collisions)
+ * collapse into a single history entry, while distinct user projects remain separate.
+ */
+export function getRecentProjectDedupKey(entry: Pick<RecentProjectEntry, 'id' | 'project'>): string {
+  if (isDemoChapbookProject(entry.project)) {
+    return DEMO_DEDUP_KEY;
+  }
+  return entry.id;
+}
+
+export function deduplicateRecentEntries(entries: RecentProjectEntry[]): RecentProjectEntry[] {
+  const sorted = [...entries].sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
+  const seen = new Set<string>();
+  const unique: RecentProjectEntry[] = [];
+  for (const item of sorted) {
+    const key = getRecentProjectDedupKey(item);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(item);
+  }
+  return unique;
 }
 
 export function loadStartupPrefs(storage: StorageLike | null = getDefaultStorage()): StartupPreferences {
@@ -96,17 +122,25 @@ export function listRecentProjects(
     if (!raw) return [];
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter(
-        (item): item is RecentProjectEntry =>
-          Boolean(
-            item &&
-              typeof item === 'object' &&
-              typeof (item as RecentProjectEntry).id === 'string' &&
-              isValidChapbookProject((item as RecentProjectEntry).project)
-          )
-      )
-      .sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
+    const valid = parsed.filter(
+      (item): item is RecentProjectEntry =>
+        Boolean(
+          item &&
+            typeof item === 'object' &&
+            typeof (item as RecentProjectEntry).id === 'string' &&
+            isValidChapbookProject((item as RecentProjectEntry).project)
+        )
+    );
+    const deduped = deduplicateRecentEntries(valid).slice(0, MAX_RECENT_PROJECTS);
+    // Auto-heal localStorage if legacy duplicates were pruned
+    if (deduped.length !== valid.length) {
+      try {
+        storage.setItem(RECENT_PROJECTS_STORAGE_KEY, JSON.stringify(deduped));
+      } catch {
+        // Ignore quota errors while pruning
+      }
+    }
+    return deduped;
   } catch {
     return [];
   }
@@ -121,14 +155,9 @@ export function upsertRecentProject(
     return listRecentProjects(storage);
   }
   const existing = listRecentProjects(storage);
-  const previous = existing.find((item) => item.id === project.id);
   const updatedAtMs = options?.updatedAtMs ?? project.updatedAtMs ?? Date.now();
-  const isDemo =
-    options?.isDemo !== undefined
-      ? options.isDemo
-      : previous?.isDemo !== undefined
-        ? previous.isDemo
-        : isDemoChapbookProject(project);
+  const matchesDemo = isDemoChapbookProject(project);
+  const isDemo = options?.isDemo !== undefined ? options.isDemo && matchesDemo : matchesDemo;
 
   const sanitizedProject: ChapbookProject = {
     ...project,
@@ -148,9 +177,13 @@ export function upsertRecentProject(
     project: sanitizedProject,
   };
 
-  const next = [entry, ...existing.filter((item) => item.id !== entry.id)]
-    .sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0))
-    .slice(0, MAX_RECENT_PROJECTS);
+  const entryKey = getRecentProjectDedupKey(entry);
+  const next = deduplicateRecentEntries([
+    entry,
+    ...existing.filter(
+      (item) => item.id !== entry.id && getRecentProjectDedupKey(item) !== entryKey
+    ),
+  ]).slice(0, MAX_RECENT_PROJECTS);
 
   if (!storage) return next;
 
