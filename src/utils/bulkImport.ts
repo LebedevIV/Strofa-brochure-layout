@@ -310,3 +310,259 @@ export function applyImportedPoemsToProject(
     newSheetCount: targetSheetCount,
   };
 }
+
+export interface ManuscriptBlock {
+  index: number;
+  start: number;
+  end: number;
+  poem: ImportedPoem;
+  raw: string;
+}
+
+const EXPLICIT_SEPARATOR_LINE_RE = /^[ \t]*(?:-{3,}|\*{3,}|={3,}|\f)[ \t]*$/;
+
+/**
+ * Inserts an explicit page-break separator (`\n\n---\n\n`) at the current cursor/selection
+ * while keeping surrounding blank lines tidy.
+ */
+export function insertPageBreakAtCursor(
+  rawText: string,
+  selectionStart: number,
+  selectionEnd: number = selectionStart
+): { nextText: string; nextCursor: number } {
+  const safeStart = Math.max(0, Math.min(rawText.length, selectionStart));
+  const safeEnd = Math.max(safeStart, Math.min(rawText.length, selectionEnd));
+
+  const before = rawText.slice(0, safeStart).replace(/[ \t\n]+$/, '');
+  const after = rawText.slice(safeEnd).replace(/^[ \t\n]+/, '');
+
+  const prefix = before.length > 0 ? `${before}\n\n---\n\n` : '---\n\n';
+  const nextText = `${prefix}${after}`;
+  return {
+    nextText,
+    nextCursor: prefix.length,
+  };
+}
+
+/**
+ * Removes an explicit page-break separator (`---`, `***`, `===`, `\f`) located on the
+ * current line or immediately adjacent (within one blank line) to the cursor, joining
+ * the neighboring poems back into a single page.
+ */
+export function removePageBreakNearCursor(
+  rawText: string,
+  cursorPos: number
+): { nextText: string; nextCursor: number; removed: boolean } {
+  if (!rawText) return { nextText: rawText, nextCursor: 0, removed: false };
+  const safeCursor = Math.max(0, Math.min(rawText.length, cursorPos));
+
+  const lines: Array<{ start: number; end: number; text: string }> = [];
+  let pos = 0;
+  while (pos <= rawText.length) {
+    const nl = rawText.indexOf('\n', pos);
+    if (nl === -1) {
+      lines.push({ start: pos, end: rawText.length, text: rawText.slice(pos) });
+      break;
+    }
+    lines.push({ start: pos, end: nl, text: rawText.slice(pos, nl) });
+    pos = nl + 1;
+  }
+
+  let currentLineIdx = lines.findIndex((l) => safeCursor >= l.start && safeCursor <= l.end);
+  if (currentLineIdx < 0) currentLineIdx = lines.length - 1;
+
+  const isSep = (idx: number) =>
+    idx >= 0 && idx < lines.length && EXPLICIT_SEPARATOR_LINE_RE.test(lines[idx].text);
+
+  let targetIdx = -1;
+  if (isSep(currentLineIdx)) {
+    targetIdx = currentLineIdx;
+  } else {
+    // Check nearest separator separated only by empty lines above or below
+    for (let dir of [-1, 1]) {
+      let idx = currentLineIdx + dir;
+      while (idx >= 0 && idx < lines.length && lines[idx].text.trim() === '') {
+        idx += dir;
+      }
+      if (isSep(idx)) {
+        targetIdx = idx;
+        break;
+      }
+    }
+  }
+
+  if (targetIdx < 0) {
+    return { nextText: rawText, nextCursor: safeCursor, removed: false };
+  }
+
+  const sepLine = lines[targetIdx];
+  const before = rawText.slice(0, sepLine.start).replace(/[ \t\n]+$/, '');
+  const after = rawText.slice(sepLine.end).replace(/^[ \t\n]+/, '');
+  const joiner = before.length > 0 && after.length > 0 ? '\n\n' : '';
+  const nextText = `${before}${joiner}${after}`;
+  const nextCursor = before.length + (joiner ? 1 : 0);
+
+  return { nextText, nextCursor, removed: true };
+}
+
+/**
+ * Splits a manuscript into explicit `---`-delimited blocks with exact character ranges.
+ * When the raw text has no explicit `---` separators yet, computes blocks using the same
+ * fallback rules as `parseBulkPoemsFromText` (headings or triple newlines) so preview cards
+ * always match final page layout.
+ */
+export function parseManuscriptBlocksWithRanges(rawText: string): ManuscriptBlock[] {
+  if (!rawText.trim()) return [];
+  const normalized = rawText.replace(/\r\n?/g, '\n');
+
+  const sepRegex = /(?:^|\n)[ \t]*(?:-{3,}|\*{3,}|={3,}|\f)[ \t]*(?=\n|$)/g;
+  const headingRegex = /(?:^|\n)(?=#{1,3}\s+)/g;
+  const tripleNlRegex = /\n{3,}/g;
+
+  const findSplitRanges = (re: RegExp, input: string): Array<{ start: number; end: number }> => {
+    const ranges: Array<{ start: number; end: number }> = [];
+    let lastEnd = 0;
+    let match: RegExpExecArray | null = re.exec(input);
+    while (match !== null) {
+      const segStart = lastEnd;
+      const segEnd = match.index;
+      if (segEnd > segStart && input.slice(segStart, segEnd).trim()) {
+        ranges.push({ start: segStart, end: segEnd });
+      }
+      lastEnd = match.index + match[0].length;
+      if (match[0].length === 0) re.lastIndex += 1;
+      match = re.exec(input);
+    }
+    if (lastEnd < input.length && input.slice(lastEnd).trim()) {
+      ranges.push({ start: lastEnd, end: input.length });
+    }
+    return ranges;
+  };
+
+  let rawRanges: Array<{ start: number; end: number }>;
+  const hasExplicit = /(?:^|\n)[ \t]*(?:-{3,}|\*{3,}|={3,}|\f)[ \t]*(?:\n|$)/.test(normalized);
+  if (hasExplicit) {
+    const outerRanges = findSplitRanges(sepRegex, normalized);
+    rawRanges = [];
+    for (const outer of outerRanges) {
+      const chunk = normalized.slice(outer.start, outer.end);
+      if (chunk.includes('\n#')) {
+        const sub = findSplitRanges(new RegExp(headingRegex.source, 'g'), chunk);
+        if (sub.length > 0) {
+          for (const s of sub) {
+            rawRanges.push({ start: outer.start + s.start, end: outer.start + s.end });
+          }
+          continue;
+        }
+      }
+      rawRanges.push(outer);
+    }
+  } else if (/^#{1,3}\s+/m.test(normalized)) {
+    rawRanges = findSplitRanges(headingRegex, normalized);
+  } else {
+    rawRanges = findSplitRanges(tripleNlRegex, normalized);
+  }
+
+  const blocks: ManuscriptBlock[] = [];
+  for (const range of rawRanges) {
+    const slice = normalized.slice(range.start, range.end);
+    const parsed = parseSinglePoemBlock(slice);
+    if (!parsed) continue;
+    blocks.push({
+      index: blocks.length,
+      start: range.start,
+      end: range.end,
+      poem: parsed,
+      raw: slice.trim(),
+    });
+  }
+  return blocks;
+}
+
+export function findActiveManuscriptBlockIndex(
+  blocks: ManuscriptBlock[],
+  cursorPos: number
+): number {
+  if (blocks.length === 0) return -1;
+  for (const b of blocks) {
+    if (cursorPos >= b.start && cursorPos <= b.end) return b.index;
+  }
+  // If cursor is on a separator between two blocks, highlight the nearest preceding block
+  for (let i = blocks.length - 1; i >= 0; i -= 1) {
+    if (cursorPos >= blocks[i].end) return blocks[i].index;
+  }
+  return 0;
+}
+
+/**
+ * Normalizes a manuscript to explicit `---` separators so clicking "Объединить" or
+ * "Разделить" between preview cards edits cleanly and deterministically.
+ */
+export function normalizeManuscriptSeparators(rawText: string): string {
+  const blocks = parseManuscriptBlocksWithRanges(rawText);
+  if (blocks.length === 0) return '';
+  return blocks.map((b) => b.raw).join('\n\n---\n\n');
+}
+
+/**
+ * Merges block at `blockIndex` with the previous block (index - 1) using explicit `---` separators.
+ */
+export function mergeManuscriptBlockWithPrevious(
+  rawText: string,
+  blockIndex: number
+): { nextText: string; merged: boolean } {
+  const blocks = parseManuscriptBlocksWithRanges(rawText);
+  if (blockIndex <= 0 || blockIndex >= blocks.length) {
+    return { nextText: rawText, merged: false };
+  }
+  const raws = blocks.map((b) => b.raw);
+  // Demote leading Markdown headings (# / ## / ###) in the absorbed block so auto-heading splitting
+  // inside explicit `---` chunks does not immediately split the two merged poems back apart.
+  const absorbed = raws[blockIndex].replace(/^(#{1,3})\s+/gm, '');
+  const mergedChunk = `${raws[blockIndex - 1]}\n\n${absorbed}`;
+  const nextRaws = [
+    ...raws.slice(0, blockIndex - 1),
+    mergedChunk,
+    ...raws.slice(blockIndex + 1),
+  ];
+  return {
+    nextText: nextRaws.join('\n\n---\n\n'),
+    merged: true,
+  };
+}
+
+/**
+ * Serializes existing interior poem pages (pp. 5 .. N-2) back into a continuous editable
+ * manuscript separated by `---`, preserving `# Title`, `> Epigraph`, body, and footer note.
+ */
+export function serializeProjectPoemsToManuscript(project: ChapbookProject): string {
+  const interior = project.pages.slice(4, Math.max(4, project.pages.length - 2));
+  const chunks: string[] = [];
+
+  for (const p of interior) {
+    const hasContent =
+      p.title.trim().length > 0 ||
+      p.epigraph.trim().length > 0 ||
+      p.body.trim().length > 0 ||
+      p.footerNote.trim().length > 0;
+    if (!hasContent) continue;
+
+    const parts: string[] = [];
+    if (p.title.trim()) parts.push(`# ${p.title.trim()}`);
+    if (p.epigraph.trim()) {
+      parts.push(
+        p.epigraph
+          .trim()
+          .split('\n')
+          .map((l) => `> ${l}`)
+          .join('\n')
+      );
+    }
+    if (p.body.trim()) parts.push(p.body.trimEnd());
+    if (p.footerNote.trim()) parts.push(`*${p.footerNote.trim()}*`);
+    chunks.push(parts.join('\n\n'));
+  }
+
+  return chunks.join('\n\n---\n\n');
+}
+

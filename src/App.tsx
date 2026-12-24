@@ -9,6 +9,7 @@ import {
   Code2,
   FileDown,
   FilePlus2,
+  FileText,
   FolderKanban,
   FolderOpen,
   HelpCircle,
@@ -31,6 +32,7 @@ import { NewProjectModal, type NewProjectPayload } from './components/NewProject
 import { HelpView } from './components/HelpView';
 import { StartScreen } from './components/StartScreen';
 import { ThemeCycleButton } from './components/ThemeCycleButton';
+import { ManuscriptView } from './components/ManuscriptView';
 import {
   createEmptyChapbookProject,
   createSeedChapbookProject,
@@ -227,6 +229,10 @@ function StudioApp() {
   const canRedo = history.future.length > 0;
 
   const [snapshots, setSnapshots] = useState<ProjectBackupSnapshot[]>(() => listLocalSnapshots());
+  const [manuscriptDraft, setManuscriptDraft] = useState<{
+    text: string;
+    filename: string | null;
+  } | null>(null);
   const [activePageNumber, setActivePageNumber] = useState<number>(5);
   const [editorViewMode, setEditorViewMode] = useState<'spread' | 'single'>(() =>
     typeof window !== 'undefined' && window.innerWidth < 768 ? 'single' : 'spread'
@@ -815,6 +821,21 @@ function StudioApp() {
     [project.pages.length, activeCloudId, user, scheduleCloudMetaSave, updateProjectWithHistory, showToast]
   );
 
+  const handleApplyManuscript = useCallback(
+    (nextProject: ChapbookProject, summaryText: string) => {
+      const prevCount = project.pages.length;
+      setHasActiveProject(true);
+      setShowStartScreen(false);
+      updateProjectWithHistory(() => nextProject);
+      if (activeCloudId && user) {
+        scheduleCloudMetaSave(nextProject);
+        void syncCloudPageResize(activeCloudId, nextProject.pages, prevCount, user.uid);
+      }
+      showToast(summaryText);
+    },
+    [project.pages.length, activeCloudId, user, scheduleCloudMetaSave, updateProjectWithHistory, showToast]
+  );
+
   const handleCreateSnapshot = useCallback(
     (label: string) => {
       setSnapshots(saveLocalSnapshot(project, label));
@@ -855,13 +876,14 @@ function StudioApp() {
         isDemo: false,
         pageNumber: payload.mode === 'import' ? 5 : 1,
         resetStack: true,
-        tab: 'editor',
+        tab: payload.mode === 'import' ? 'manuscript' : 'editor',
       });
 
       if (payload.mode === 'import') {
-        setBulkImportOpen(true);
-        showToast(`Создан «${fresh.title}» — выберите файл рукописи.`);
+        setManuscriptDraft({ text: '', filename: null });
+        showToast(`Создан «${fresh.title}» — загрузите файл или вставьте текст во вкладке «Рукопись».`);
       } else {
+        setManuscriptDraft(null);
         showToast(`Создан новый сборник «${fresh.title}».`);
       }
     },
@@ -1205,6 +1227,7 @@ function StudioApp() {
     icon: React.ComponentType<{ className?: string }>;
   }> = [
     { id: 'editor', label: 'Редактор', mobileLabel: 'Редактор', icon: BookOpen },
+    { id: 'manuscript', label: 'Рукопись', mobileLabel: 'Текст', icon: FileText },
     { id: 'imposition', label: 'Спуск полос', mobileLabel: 'Спуск', icon: Layers },
     { id: 'preview3d', label: '3D-буклет', mobileLabel: '3D', icon: Box },
     { id: 'projects', label: 'Проекты', mobileLabel: 'Проекты', icon: FolderKanban },
@@ -1213,7 +1236,10 @@ function StudioApp() {
 
   const openWorkspaceTab = useCallback(
     (tab: WorkspaceTab) => {
-      if (!hasActiveProject && (tab === 'editor' || tab === 'imposition' || tab === 'preview3d')) {
+      if (
+        !hasActiveProject &&
+        (tab === 'editor' || tab === 'manuscript' || tab === 'imposition' || tab === 'preview3d')
+      ) {
         setShowStartScreen(true);
         setActiveTab(tab);
         return;
@@ -1582,6 +1608,20 @@ function StudioApp() {
           </>
         )}
 
+        {activeTab === 'manuscript' && (
+          <ManuscriptView
+            project={project}
+            initialText={manuscriptDraft?.text ?? null}
+            sourceFilename={manuscriptDraft?.filename ?? null}
+            onApplyManuscript={handleApplyManuscript}
+            onDraftChange={(text, filename) => setManuscriptDraft({ text, filename })}
+            onJumpToPage={(pageNum) => {
+              setActivePageNumber(pageNum);
+              setActiveTab('editor');
+            }}
+          />
+        )}
+
         {activeTab === 'imposition' && (
           <ImpositionView
             pages={project.pages}
@@ -1677,7 +1717,7 @@ function StudioApp() {
       {/* Mobile Compact Bottom Navigation with Icons & Safe-Area Inset */}
       <nav
         aria-label="Мобильная навигация"
-        className="md:hidden shrink-0 border-t border-[#DDD9CE] dark:border-[#222228] bg-[#FAF9F6] dark:bg-[#101014] grid grid-cols-5 pb-[env(safe-area-inset-bottom,0px)]"
+        className="md:hidden shrink-0 border-t border-[#DDD9CE] dark:border-[#222228] bg-[#FAF9F6] dark:bg-[#101014] grid grid-cols-6 pb-[env(safe-area-inset-bottom,0px)]"
       >
         {navItems.map((item) => {
           const active = activeTab === item.id;
@@ -1736,6 +1776,12 @@ function StudioApp() {
         isOpen={bulkImportOpen}
         onClose={() => setBulkImportOpen(false)}
         onApplyImport={handleApplyBulkImport}
+        onOpenInManuscript={(rawText, filename) => {
+          setHasActiveProject(true);
+          setShowStartScreen(false);
+          setManuscriptDraft({ text: rawText, filename });
+          setActiveTab('manuscript');
+        }}
       />
     </div>
   );

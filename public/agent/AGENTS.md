@@ -43,7 +43,7 @@ The live page exposes 19 validated tools from a single source of truth (`src/age
 
 ## Key Project Map
 - `src/App.tsx` — App shell, Start Screen routing, history stack, cloud sync, agent host binding.
-- `src/components/` — `StartScreen`, `ThemeCycleButton`, `WysiwygPageCanvas`, `InspectorPanel`, `ImpositionView`, `Booklet3DViewer`, `PdfExportModal`, `BulkImportModal`, `NewProjectModal`, `ProjectsPanel`, `HelpView`, `AgentApiHelpSection`, `ErrorBoundary`.
+- `src/components/` — `StartScreen`, `ThemeCycleButton`, `WysiwygPageCanvas`, `ManuscriptView`, `InspectorPanel`, `ImpositionView`, `Booklet3DViewer`, `PdfExportModal`, `BulkImportModal`, `NewProjectModal`, `ProjectsPanel`, `HelpView`, `AgentApiHelpSection`, `ErrorBoundary`.
 - `src/agent/` — `toolDefinitions.ts` (schemas + validators), `strofaAgentCore.ts` (controller), `adapters.ts` (WebMCP / `window.strofa` / `postMessage`), `agentDocsBundle.ts` (`?raw` Help downloads), `agentApi.test.ts`.
 - `src/services/firebase.ts` — Google Auth, Firestore CRUD, real-time sync, best-effort subcollection cleanup on delete.
 - `src/utils/` — Pure logic (`imposition`, `recentProjects`, `themePreference`, `historyStack`, `collabMerge`, `preflight`, `bulkImport`, `docxExporter`, `pdfExporter`, `pdfProjectArchive`, `directPrint`, `vectorPdfRenderer`, `pageRenderer`, `helpExporter`, `standaloneHtml`) + `*.test.ts`.
@@ -62,14 +62,14 @@ npx eslint firestore.rules
 # All unit tests (pure logic, recents, theme, security sanitizers, PDF/DOCX/standalone, agent API)
 npx tsx --test src/utils/*.test.ts src/agent/*.test.ts
 
-# Full production build (regenerates public/agent-tools.json, public/agent/*, public/strofa-standalone.html, and dist/)
+# Full production build (regenerates public/agent-tools.json, public/agent/*, public/strofa-standalone.html, docs/* for GitHub Pages, and dist/)
 npm run build
 ```
 
 ## Editing Guidelines
 - Keep pure logic decoupled in `src/utils/` and `src/agent/` so it stays testable under `node:test`.
 - When adding or modifying a tool in `src/agent/toolDefinitions.ts`, always update `src/agent/strofaAgentCore.ts`, `src/agent/agentApi.test.ts`, and run `npm run build` so `public/agent-tools.json` stays synced.
-- When editing `AGENTS.md` or `.agents/skills/*/SKILL.md`, run `npm run build` so `public/agent/*` and `public/strofa-standalone.html` stay synced.
+- When editing `AGENTS.md` or `.agents/skills/*/SKILL.md`, run `npm run build` so `public/agent/*`, `public/strofa-standalone.html`, and `docs/*` stay synced.
 - Keep user-facing UI strings in Russian.
 - Keep `public/llms.txt` aligned with `buildLlmsTxtContent()` in `src/agent/agentDocsBundle.ts` (note: `agentDocsBundle.ts` uses Vite `?raw` imports so it cannot be imported directly from plain `tsx` build scripts).
 - Cloudflare Pages uses `.node-version` (`22`) and `public/_headers` (`noindex, nofollow`, no `X-Frame-Options` so same-origin PDF direct-print iframes and previews work).

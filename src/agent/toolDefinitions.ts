@@ -487,7 +487,7 @@ export const AGENT_TOOL_DEFINITIONS: readonly AgentToolDefinition[] = [
     title: 'Переключить раздел или страницу',
     category: 'navigate',
     description:
-      'Switches the active studio view (editor, imposition, preview3d, projects, help), active page, theme, or opens the export dialog.',
+      'Switches the active studio view (editor, manuscript, imposition, preview3d, projects, help), active page, theme, or opens the export dialog.',
     readOnly: false,
     usesUndoHistory: false,
     inputSchema: {
@@ -496,7 +496,7 @@ export const AGENT_TOOL_DEFINITIONS: readonly AgentToolDefinition[] = [
         tab: {
           type: 'string',
           description: 'Workspace tab to open.',
-          enum: ['editor', 'imposition', 'preview3d', 'projects', 'help'],
+          enum: ['editor', 'manuscript', 'imposition', 'preview3d', 'projects', 'help'],
         },
         pageNumber: {
           type: 'integer',

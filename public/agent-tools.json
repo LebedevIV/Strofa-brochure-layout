@@ -666,7 +666,7 @@
       "name": "navigate",
       "title": "Переключить раздел или страницу",
       "category": "navigate",
-      "description": "Switches the active studio view (editor, imposition, preview3d, projects, help), active page, theme, or opens the export dialog.",
+      "description": "Switches the active studio view (editor, manuscript, imposition, preview3d, projects, help), active page, theme, or opens the export dialog.",
       "readOnly": false,
       "usesUndoHistory": false,
       "inputSchema": {
@@ -677,6 +677,7 @@
             "description": "Workspace tab to open.",
             "enum": [
               "editor",
+              "manuscript",
               "imposition",
               "preview3d",
               "projects",

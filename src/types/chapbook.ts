@@ -303,4 +303,4 @@ export interface CloudProjectSummary {
   updatedAtMs: number;
 }
 
-export type WorkspaceTab = 'editor' | 'imposition' | 'preview3d' | 'projects' | 'help';
+export type WorkspaceTab = 'editor' | 'manuscript' | 'imposition' | 'preview3d' | 'projects' | 'help';

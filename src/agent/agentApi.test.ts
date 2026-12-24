@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import type { WorkspaceTab } from '../types/chapbook';
 import { createSeedChapbookProject } from '../data/defaultChapbook';
 import { resizePagesForSheetCount } from '../utils/imposition';
 import {
@@ -23,7 +24,7 @@ import {
 
 function createMockHost() {
   let project = createSeedChapbookProject('u1', 'Test Author');
-  let activeTab: 'editor' | 'imposition' | 'preview3d' | 'projects' | 'help' = 'editor';
+  let activeTab: WorkspaceTab = 'editor';
   let activePageNumber = 5;
   let isDark = true;
   const past: typeof project[] = [];

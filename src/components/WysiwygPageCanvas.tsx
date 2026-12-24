@@ -100,6 +100,11 @@ function renderOrnamentNode(ornament: string, accentColor: string, fontSizePx: n
   return null;
 }
 
+function formatGuideMm(value: number): string {
+  const rounded = Math.round(value * 10) / 10;
+  return Number.isInteger(rounded) ? `${rounded}` : rounded.toFixed(1);
+}
+
 const EditablePaperSheet: React.FC<EditablePaperSheetProps> = ({
   page,
   settings,
@@ -224,7 +229,18 @@ const EditablePaperSheet: React.FC<EditablePaperSheetProps> = ({
             left: side === 'left' ? `-${bleedPx}px` : '0px',
             right: side === 'right' ? `-${bleedPx}px` : '0px',
           }}
-        />
+        >
+          {widthPx >= 150 && (
+            <span
+              aria-hidden="true"
+              className={`absolute -top-3.5 text-[9px] leading-none font-mono-tabular px-1 py-0.5 rounded-xs bg-[#F6F5F1]/90 dark:bg-[#14141A]/90 text-[#C85A32] dark:text-[#F08860] whitespace-nowrap select-none ${
+                side === 'left' ? 'left-0' : 'right-0'
+              }`}
+            >
+              Вылет {formatGuideMm(settings.bleedMm)} мм
+            </span>
+          )}
+        </div>
       )}
 
       {/* Collaborator presence indicator cleanly above page */}
@@ -283,17 +299,51 @@ const EditablePaperSheet: React.FC<EditablePaperSheetProps> = ({
           />
         )}
 
-        {/* Safe margin guide overlay */}
+        {/* Safe margin guide overlay with live mm dimension labels */}
         {showGuides && (
           <div
-            className="pointer-events-none absolute border border-dashed border-[#3B82F6]/45 z-20"
+            data-testid={`margin-guide-${page.pageNumber}`}
+            className="pointer-events-none absolute border border-dashed border-[#3B82F6]/50 z-20"
             style={{
               top: `${padTop}px`,
               bottom: `${padBottom}px`,
               left: `${padLeft}px`,
               right: `${padRight}px`,
             }}
-          />
+          >
+            {widthPx >= 150 && heightPx >= 170 && (
+              <>
+                <span
+                  aria-hidden="true"
+                  className="absolute left-1/2 bottom-full mb-0.5 -translate-x-1/2 text-[9px] leading-none font-mono-tabular px-1 py-0.5 rounded-xs bg-white/88 text-[#1D4ED8] whitespace-nowrap select-none"
+                  title={`Верхнее поле: ${formatGuideMm(settings.marginTopMm)} мм`}
+                >
+                  {formatGuideMm(settings.marginTopMm)} мм
+                </span>
+                <span
+                  aria-hidden="true"
+                  className="absolute left-1/2 top-full mt-0.5 -translate-x-1/2 text-[9px] leading-none font-mono-tabular px-1 py-0.5 rounded-xs bg-white/88 text-[#1D4ED8] whitespace-nowrap select-none"
+                  title={`Нижнее поле: ${formatGuideMm(settings.marginBottomMm)} мм`}
+                >
+                  {formatGuideMm(settings.marginBottomMm)} мм
+                </span>
+                <span
+                  aria-hidden="true"
+                  className="absolute top-1/2 right-full mr-0.5 -translate-y-1/2 text-[9px] leading-none font-mono-tabular px-1 py-0.5 rounded-xs bg-white/88 text-[#1D4ED8] whitespace-nowrap select-none"
+                  title={`${side === 'left' ? 'Внешнее поле' : 'Внутреннее (корешок)'}: ${formatGuideMm(marginLeftMm)} мм`}
+                >
+                  {formatGuideMm(marginLeftMm)}
+                </span>
+                <span
+                  aria-hidden="true"
+                  className="absolute top-1/2 left-full ml-0.5 -translate-y-1/2 text-[9px] leading-none font-mono-tabular px-1 py-0.5 rounded-xs bg-white/88 text-[#1D4ED8] whitespace-nowrap select-none"
+                  title={`${side === 'right' ? 'Внешнее поле' : 'Внутреннее (корешок)'}: ${formatGuideMm(marginRightMm)} мм`}
+                >
+                  {formatGuideMm(marginRightMm)}
+                </span>
+              </>
+            )}
+          </div>
         )}
 
         {/* Running Header (колонтитул) */}
@@ -842,6 +892,17 @@ export const WysiwygPageCanvas: React.FC<WysiwygPageCanvasProps> = ({
           <span>
             Лист {geom.sheetWidthMm}×{geom.sheetHeightMm} мм
           </span>
+          {showGuides && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="text-[#2563EB] dark:text-[#60A5FA]">
+                Поля: верх {formatGuideMm(settings.marginTopMm)} · низ{' '}
+                {formatGuideMm(settings.marginBottomMm)} · корешок{' '}
+                {formatGuideMm(settings.marginInnerMm)} · внеш.{' '}
+                {formatGuideMm(settings.marginOuterMm)} мм
+              </span>
+            </>
+          )}
           <span aria-hidden="true">·</span>
           <span>Вылет {settings.bleedMm} мм</span>
           <span aria-hidden="true">·</span>

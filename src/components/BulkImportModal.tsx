@@ -14,6 +14,7 @@ interface BulkImportModalProps {
   isOpen: boolean;
   onClose: () => void;
   onApplyImport: (nextProject: ChapbookProject, summaryText: string) => void;
+  onOpenInManuscript?: (rawText: string, filename: string | null) => void;
 }
 
 const SAMPLE_MANUSCRIPT = `# Осенний трамвай
@@ -38,6 +39,7 @@ export const BulkImportModal: React.FC<BulkImportModalProps> = ({
   isOpen,
   onClose,
   onApplyImport,
+  onOpenInManuscript,
 }) => {
   const [rawText, setRawText] = useState('');
   const [sourceFilename, setSourceFilename] = useState<string | null>(null);
@@ -276,23 +278,39 @@ export const BulkImportModal: React.FC<BulkImportModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-end gap-2.5 px-5 py-3.5 border-t border-[#E6E3DA] dark:border-[#222228] bg-[#F4F2EC] dark:bg-[#101014]">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-4 py-2 text-xs font-medium rounded-lg border border-[#DDD9CE] dark:border-[#2B2B34] hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
-          >
-            Отмена
-          </button>
-          <button
-            type="button"
-            disabled={parsedPoems.length === 0}
-            onClick={handleApply}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg bg-[#C85A32] text-white hover:bg-[#B24B26] disabled:opacity-45 transition-colors cursor-pointer"
-          >
-            <BookPlus className="w-3.5 h-3.5" />
-            <span>Разместить на полосах ({parsedPoems.length})</span>
-          </button>
+        <div className="flex flex-wrap items-center justify-between gap-2.5 px-5 py-3.5 border-t border-[#E6E3DA] dark:border-[#222228] bg-[#F4F2EC] dark:bg-[#101014]">
+          <div>
+            {onOpenInManuscript && rawText.trim().length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenInManuscript(rawText, sourceFilename);
+                  onClose();
+                }}
+                className="px-3 py-2 text-xs font-medium rounded-lg border border-[#C85A32]/50 text-[#A63F1E] dark:text-[#F49A74] hover:bg-[#C85A32]/10 transition-colors cursor-pointer"
+              >
+                Открыть в «Рукописи» (делить курсором)
+              </button>
+            )}
+          </div>
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 text-xs font-medium rounded-lg border border-[#DDD9CE] dark:border-[#2B2B34] hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+            >
+              Отмена
+            </button>
+            <button
+              type="button"
+              disabled={parsedPoems.length === 0}
+              onClick={handleApply}
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg bg-[#C85A32] text-white hover:bg-[#B24B26] disabled:opacity-45 transition-colors cursor-pointer"
+            >
+              <BookPlus className="w-3.5 h-3.5" />
+              <span>Разместить на полосах ({parsedPoems.length})</span>
+            </button>
+          </div>
         </div>
       </div>
     </div>

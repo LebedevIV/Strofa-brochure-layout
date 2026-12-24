@@ -100,8 +100,32 @@ async function buildStandaloneHtml() {
   const publicTarget = path.resolve(publicDir, 'strofa-standalone.html');
   fs.writeFileSync(publicTarget, standaloneHtml, 'utf8');
 
+  // Also publish directly into docs/ for public GitHub Pages hosting (no download needed)
+  const docsDir = path.resolve(rootDir, 'docs');
+  const docsAgentDir = path.resolve(docsDir, 'agent');
+  fs.mkdirSync(docsAgentDir, { recursive: true });
+  fs.writeFileSync(path.resolve(docsDir, 'index.html'), standaloneHtml, 'utf8');
+  fs.writeFileSync(path.resolve(docsDir, '.nojekyll'), '', 'utf8');
+
+  const docsCopyPairs = [
+    ['agent-tools.json', 'agent-tools.json'],
+    ['llms.txt', 'llms.txt'],
+    ['agent/AGENTS.md', 'agent/AGENTS.md'],
+    ['agent/strofa-typesetting-SKILL.md', 'agent/strofa-typesetting-SKILL.md'],
+    ['agent/strofa-print-prep-SKILL.md', 'agent/strofa-print-prep-SKILL.md'],
+  ];
+  for (const [pubRel, docRel] of docsCopyPairs) {
+    const src = path.resolve(publicDir, pubRel);
+    const dst = path.resolve(docsDir, docRel);
+    if (fs.existsSync(src)) {
+      fs.copyFileSync(src, dst);
+    }
+  }
+
   const sizeMb = (Buffer.byteLength(standaloneHtml, 'utf8') / (1024 * 1024)).toFixed(2);
-  console.log(`[strofa] Standalone HTML bundle generated: public/strofa-standalone.html (${sizeMb} MB)`);
+  console.log(
+    `[strofa] Standalone HTML bundle generated: public/strofa-standalone.html & docs/index.html (${sizeMb} MB)`
+  );
 }
 
 buildStandaloneHtml().catch((err) => {
