@@ -41,6 +41,7 @@ import {
   auth,
   createCloudProject,
   deleteCloudProjectById,
+  fetchCloudProjectSnapshot,
   joinSharedCloudProject,
   listUserCloudProjects,
   saveCloudPage,
@@ -63,12 +64,13 @@ import {
 import { resizePagesForSheetCount, sanitizeImportedChapbookProject } from './utils/imposition';
 import {
   createHistoryState,
-  deleteLocalSnapshot,
+  createSnapshotEntry,
   listLocalSnapshots,
+  loadSnapshotsFromIdb,
+  persistSnapshotsToIdb,
   pushHistory,
   redoHistory,
   resetHistory,
-  saveLocalSnapshot,
   undoHistory,
   type HistoryState,
   type ProjectBackupSnapshot,
@@ -78,14 +80,25 @@ import {
   type PageEditConflict,
 } from './utils/collabMerge';
 import {
+  addDirtyPagesToSyncMeta,
+  clearSyncedFromMeta,
+  planMirrorSync,
+} from './utils/mirrorSync';
+import { requestPersistentStorage } from './utils/localDb';
+import {
+  computeUpsertedRecentProjects,
+  deduplicateRecentEntries,
   isDemoChapbookProject,
   isValidChapbookProject,
   LEGACY_DRAFT_STORAGE_KEY,
+  loadRecentProjectsFromIdb,
   loadStartupPrefs,
+  MAX_RECENT_PROJECTS,
   migrateLegacyDraftIntoRecent,
-  removeRecentProject,
+  persistActiveDraftToIdb,
+  persistRecentProjectsToIdb,
   saveStartupPrefs,
-  upsertRecentProject,
+  type MirrorSyncMeta,
   type RecentProjectEntry,
 } from './utils/recentProjects';
 import {
@@ -218,6 +231,8 @@ function StudioApp() {
   const [recentProjects, setRecentProjects] = useState<RecentProjectEntry[]>(
     initialSession.recentProjects
   );
+  const recentProjectsRef = useRef<RecentProjectEntry[]>(recentProjects);
+  recentProjectsRef.current = recentProjects;
   const [autoOpenLastProject, setAutoOpenLastProject] = useState<boolean>(
     initialSession.autoOpenLastProject
   );
@@ -225,10 +240,14 @@ function StudioApp() {
     createHistoryState(initialSession.project)
   );
   const project = history.present;
+  const currentProjectRef = useRef<ChapbookProject>(project);
+  currentProjectRef.current = project;
   const canUndo = history.past.length > 0;
   const canRedo = history.future.length > 0;
 
   const [snapshots, setSnapshots] = useState<ProjectBackupSnapshot[]>(() => listLocalSnapshots());
+  const snapshotsRef = useRef<ProjectBackupSnapshot[]>(snapshots);
+  snapshotsRef.current = snapshots;
   const [manuscriptDraft, setManuscriptDraft] = useState<{
     text: string;
     filename: string | null;
@@ -354,21 +373,79 @@ function StudioApp() {
     saveThemeMode(themeMode);
   }, [isDark, themeMode]);
 
-  // Local draft auto-save + recent projects index (debounced 500ms, only when a real project is open)
+  // Track latest active flag & user recent mutations for race-safe IndexedDB hydration
+  const hasActiveProjectRef = useRef<boolean>(hasActiveProject);
+  hasActiveProjectRef.current = hasActiveProject;
+  const userMutatedRecentRef = useRef<boolean>(false);
+  const autoOpenPrefRef = useRef<boolean>(autoOpenLastProject);
+  autoOpenPrefRef.current = autoOpenLastProject;
+  const activateProjectRef = useRef<
+    | ((
+        nextProj: ChapbookProject,
+        options: { isDemo: boolean; pageNumber: number; resetStack?: boolean; tab?: WorkspaceTab }
+      ) => void)
+    | null
+  >(null);
+
+  // Hydrate full recent history & backup snapshots from IndexedDB (migrating legacy localStorage once)
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const [idbRecent, idbSnapshots] = await Promise.all([
+        loadRecentProjectsFromIdb(),
+        loadSnapshotsFromIdb(),
+      ]);
+      if (cancelled) return;
+
+      if (!userMutatedRecentRef.current && idbRecent.length > 0) {
+        setRecentProjects((prev) =>
+          deduplicateRecentEntries([...prev, ...idbRecent]).slice(0, MAX_RECENT_PROJECTS)
+        );
+        // If auto-open is enabled and localStorage was trimmed/empty, open the latest book from IndexedDB
+        if (
+          autoOpenPrefRef.current &&
+          !hasActiveProjectRef.current &&
+          !window.__STROFA_EMBEDDED_STATE__?.project &&
+          !new URLSearchParams(window.location.search).get('project')
+        ) {
+          const latest = idbRecent[0];
+          activateProjectRef.current?.(latest.project, {
+            isDemo: Boolean(latest.isDemo),
+            pageNumber: Math.min(latest.project.pages.length >= 5 ? 5 : 1, latest.project.pages.length),
+            resetStack: true,
+            tab: 'editor',
+          });
+        }
+      }
+
+      if (idbSnapshots.length > 0) {
+        setSnapshots((prev) => {
+          const seen = new Set(prev.map((s) => s.id));
+          const merged = [...prev, ...idbSnapshots.filter((s) => !seen.has(s.id))];
+          merged.sort((a, b) => b.createdAtMs - a.createdAtMs);
+          return merged.slice(0, 8);
+        });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Local draft auto-save + recent projects index (IndexedDB primary, localStorage fallback)
   useEffect(() => {
     if (!hasActiveProject) return;
     const timer = window.setTimeout(() => {
-      try {
-        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(project));
-      } catch {
-        // Ignore quota errors
-      }
-      setRecentProjects(
-        upsertRecentProject(project, {
-          isDemo: currentProjectIsDemo,
-          updatedAtMs: project.updatedAtMs || Date.now(),
-        })
-      );
+      userMutatedRecentRef.current = true;
+      void requestPersistentStorage();
+      void persistActiveDraftToIdb(project);
+      const next = computeUpsertedRecentProjects(recentProjectsRef.current, project, {
+        isDemo: currentProjectIsDemo,
+        updatedAtMs: project.updatedAtMs || Date.now(),
+      });
+      recentProjectsRef.current = next;
+      setRecentProjects(next);
+      void persistRecentProjectsToIdb(next);
     }, 500);
     return () => window.clearTimeout(timer);
   }, [project, hasActiveProject, currentProjectIsDemo]);
@@ -395,22 +472,22 @@ function StudioApp() {
       } else {
         updateProjectWithHistory(() => normalized);
       }
-      setRecentProjects(
-        upsertRecentProject(normalized, {
-          isDemo: options.isDemo,
-          updatedAtMs: normalized.updatedAtMs,
-        })
-      );
-      try {
-        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(normalized));
-      } catch {
-        // Ignore quota errors
-      }
+      userMutatedRecentRef.current = true;
+      void requestPersistentStorage();
+      const next = computeUpsertedRecentProjects(recentProjectsRef.current, normalized, {
+        isDemo: options.isDemo,
+        updatedAtMs: normalized.updatedAtMs,
+      });
+      recentProjectsRef.current = next;
+      setRecentProjects(next);
+      void persistRecentProjectsToIdb(next);
+      void persistActiveDraftToIdb(normalized);
       setActivePageNumber(options.pageNumber);
       setActiveTab(options.tab || 'editor');
     },
     [updateProjectWithHistory]
   );
+  activateProjectRef.current = activateProject;
 
   const handleOpenDemoProject = useCallback(() => {
     const demo = createSeedChapbookProject(
@@ -430,7 +507,7 @@ function StudioApp() {
       const reopened: ChapbookProject = {
         ...entry.project,
         isCloud: false,
-        updatedAtMs: Date.now(),
+        updatedAtMs: entry.project.updatedAtMs || Date.now(),
       };
       activateProject(reopened, {
         isDemo: Boolean(entry.isDemo),
@@ -438,13 +515,31 @@ function StudioApp() {
         resetStack: true,
         tab: 'editor',
       });
-      showToast(`Открыт проект «${reopened.title || 'Без названия'}».`);
+      if (
+        entry.cloudProjectId &&
+        currentUidRef.current &&
+        (!entry.ownerUid || entry.ownerUid === currentUidRef.current)
+      ) {
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          setSyncStatus('Офлайн — локальное зеркало');
+          showToast(`Открыта локальная копия «${reopened.title || 'Без названия'}».`);
+        } else {
+          showToast(`Открыт проект «${reopened.title || 'Без названия'}» — сверяем с облаком…`);
+          void reconcileCloudMirrorRef.current?.(entry, currentUidRef.current);
+        }
+      } else {
+        showToast(`Открыт проект «${reopened.title || 'Без названия'}».`);
+      }
     },
     [activateProject, showToast]
   );
 
   const handleRemoveRecentProject = useCallback((projectId: string) => {
-    setRecentProjects(removeRecentProject(projectId));
+    userMutatedRecentRef.current = true;
+    const next = recentProjectsRef.current.filter((item) => item.id !== projectId);
+    recentProjectsRef.current = next;
+    setRecentProjects(next);
+    void persistRecentProjectsToIdb(next);
   }, []);
 
   // Firebase Auth listener
@@ -478,11 +573,280 @@ function StudioApp() {
     return unsub;
   }, [refreshCloudList]);
 
-  // Live Firestore real-time subscription with per-page conflict-safe merge
+  // Live Firestore real-time subscription & bidirectional IndexedDB mirror helpers
   const pendingPageTimersRef = useRef<Map<number, number>>(new Map());
   const pendingMetaTimerRef = useRef<number | null>(null);
   const currentUidRef = useRef<string | null>(null);
   currentUidRef.current = user?.uid ?? null;
+  const reconcilingIdRef = useRef<string | null>(null);
+  const reconcileCloudMirrorRef = useRef<
+    ((entry: RecentProjectEntry, activeUid: string) => Promise<void>) | null
+  >(null);
+
+  const setRecentMirrorMeta = useCallback(
+    (
+      projectId: string,
+      syncMeta: MirrorSyncMeta | null,
+      options?: { persist?: boolean; projectSnapshot?: ChapbookProject }
+    ) => {
+      const targetProj =
+        options?.projectSnapshot ||
+        (currentProjectRef.current.id === projectId
+          ? currentProjectRef.current
+          : recentProjectsRef.current.find((r) => r.id === projectId)?.project);
+      if (!targetProj) return;
+      const next = computeUpsertedRecentProjects(recentProjectsRef.current, targetProj, {
+        isDemo:
+          currentProjectRef.current.id === projectId
+            ? currentProjectIsDemo
+            : recentProjectsRef.current.find((r) => r.id === projectId)?.isDemo,
+        updatedAtMs: targetProj.updatedAtMs || Date.now(),
+        cloudSync: syncMeta,
+      });
+      recentProjectsRef.current = next;
+      setRecentProjects(next);
+      if (options?.persist !== false) {
+        void persistRecentProjectsToIdb(next);
+      }
+    },
+    [currentProjectIsDemo]
+  );
+
+  const unlinkCloudIdFromLocalMirrors = useCallback((cloudId: string) => {
+    const affected = recentProjectsRef.current.filter(
+      (r) => r.cloudProjectId === cloudId || r.id === cloudId
+    );
+    if (affected.length === 0) return;
+    let next = recentProjectsRef.current;
+    for (const item of affected) {
+      next = computeUpsertedRecentProjects(next, item.project, {
+        isDemo: item.isDemo,
+        updatedAtMs: item.updatedAtMs,
+        cloudSync: null,
+      });
+    }
+    recentProjectsRef.current = next;
+    setRecentProjects(next);
+    void persistRecentProjectsToIdb(next);
+  }, []);
+
+  const markMirrorDirty = useCallback(
+    (projectId: string, pageNumbers: number[], markMetaDirty = false) => {
+      const entry = recentProjectsRef.current.find((r) => r.id === projectId);
+      if (!entry?.cloudProjectId) return;
+      // Owner isolation: never mark another user's mirror dirty when signed in as someone else
+      if (entry.ownerUid && currentUidRef.current && entry.ownerUid !== currentUidRef.current) {
+        return;
+      }
+      const nextMeta = addDirtyPagesToSyncMeta(entry, pageNumbers, markMetaDirty);
+      const next = recentProjectsRef.current.map((item) =>
+        item.id === projectId
+          ? {
+              ...item,
+              dirtyPages: nextMeta.dirtyPages,
+              metaDirty: nextMeta.metaDirty,
+            }
+          : item
+      );
+      recentProjectsRef.current = next;
+    },
+    []
+  );
+
+  const clearMirrorDirty = useCallback(
+    (projectId: string, syncedPages: number[], syncedMeta: boolean) => {
+      const entry = recentProjectsRef.current.find((r) => r.id === projectId);
+      if (!entry?.cloudProjectId) return;
+      const nextMeta = clearSyncedFromMeta(entry, {
+        syncedPages,
+        syncedMeta,
+        syncedAtMs: Date.now(),
+      });
+      setRecentMirrorMeta(projectId, nextMeta, { persist: true });
+    },
+    [setRecentMirrorMeta]
+  );
+
+  const reconcileCloudMirror = useCallback(
+    async (entry: RecentProjectEntry, activeUid: string) => {
+      const cloudId = entry.cloudProjectId;
+      if (!cloudId) return;
+      if (entry.ownerUid && entry.ownerUid !== activeUid) return;
+      if (reconcilingIdRef.current === cloudId) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        setSyncStatus('Офлайн — локальное зеркало');
+        return;
+      }
+
+      reconcilingIdRef.current = cloudId;
+      setSyncStatus('Сверка с облаком…');
+      try {
+        const snap = await fetchCloudProjectSnapshot(cloudId);
+        if (currentProjectRef.current.id !== entry.id || currentUidRef.current !== activeUid) {
+          return;
+        }
+
+        if (snap.status === 'missing') {
+          unlinkCloudIdFromLocalMirrors(cloudId);
+          setActiveCloudId(null);
+          updateProjectWithHistory((prev) => ({ ...prev, isCloud: false }), { skipHistory: true });
+          setSyncStatus('Локальная копия (удалено в облаке)');
+          showToast('Проект удалён в облаке — сохранена локальная копия.');
+          return;
+        }
+
+        if (snap.status === 'error') {
+          setSyncStatus('Офлайн — изменения сохранены локально');
+          return;
+        }
+
+        const latestLocalEntry: RecentProjectEntry = {
+          ...(recentProjectsRef.current.find((r) => r.id === entry.id) || entry),
+          project: currentProjectRef.current,
+        };
+        const plan = planMirrorSync({
+          localEntry: latestLocalEntry,
+          remoteProject: snap.project,
+          currentUid: activeUid,
+        });
+
+        if (plan.action === 'skip') return;
+
+        if (plan.createSafetySnapshot) {
+          const safetySnap = createSnapshotEntry(
+            latestLocalEntry.project,
+            `Автоснимок перед сверкой (${new Date().toLocaleTimeString('ru-RU', {
+              hour: '2-digit',
+              minute: '2-digit',
+            })})`
+          );
+          const nextSnaps = [safetySnap, ...snapshotsRef.current].slice(0, 8);
+          snapshotsRef.current = nextSnaps;
+          setSnapshots(nextSnaps);
+          void persistSnapshotsToIdb(nextSnaps);
+        }
+
+        if (plan.action === 'pull' || plan.action === 'merge') {
+          updateProjectWithHistory(() => plan.mergedProject, { skipHistory: true });
+          void persistActiveDraftToIdb(plan.mergedProject);
+        }
+
+        let pushSucceeded = true;
+        if (plan.action === 'push' || plan.action === 'merge') {
+          try {
+            if (plan.resizeRemote) {
+              await syncCloudPageResize(
+                cloudId,
+                plan.pagesToPush,
+                snap.project.pages.length,
+                activeUid
+              );
+            } else {
+              for (const page of plan.pagesToPush) {
+                await saveCloudPage(cloudId, page, activeUid);
+              }
+            }
+            if (plan.pushMeta) {
+              await updateCloudProjectFields(
+                cloudId,
+                {
+                  title: plan.mergedProject.title,
+                  subtitle: plan.mergedProject.subtitle,
+                  author: plan.mergedProject.author,
+                  settings: plan.mergedProject.settings,
+                },
+                activeUid
+              );
+            }
+          } catch (err) {
+            console.error('Mirror push failed:', err);
+            pushSucceeded = false;
+            setSyncStatus('Офлайн — изменения сохранены локально');
+          }
+        }
+
+        if (pushSucceeded) {
+          setRecentMirrorMeta(entry.id, plan.nextSyncMeta, {
+            persist: true,
+            projectSnapshot: plan.mergedProject,
+          });
+        } else {
+          // Keep dirty flags intact so the next online trigger retries cleanly
+          setRecentMirrorMeta(
+            entry.id,
+            {
+              cloudProjectId: cloudId,
+              ownerUid: latestLocalEntry.ownerUid || activeUid,
+              lastSyncedAtMs: latestLocalEntry.lastSyncedAtMs,
+              dirtyPages: latestLocalEntry.dirtyPages || [],
+              metaDirty: Boolean(latestLocalEntry.metaDirty),
+            },
+            { persist: true, projectSnapshot: plan.mergedProject }
+          );
+        }
+
+        if (plan.conflicts.length > 0) {
+          setPageConflicts((prev) => {
+            const byPage = new Map(prev.map((c) => [c.pageNumber, c]));
+            for (const c of plan.conflicts) {
+              byPage.set(c.pageNumber, c);
+            }
+            return Array.from(byPage.values());
+          });
+        }
+
+        setActiveCloudId(cloudId);
+
+        if (!pushSucceeded) {
+          showToast('Не удалось отправить правки — локальная копия сохранена.');
+        } else if (plan.resizeConflict) {
+          showToast('Число страниц изменено на обоих устройствах — сохранён автоснимок.');
+          setSyncStatus('Требуется проверка конфликта');
+        } else if (plan.conflicts.length > 0 || plan.metaConflict) {
+          showToast('Обнаружены конфликты — сохранён автоснимок локальной версии.');
+          setSyncStatus('Требуется проверка конфликта');
+        } else if (plan.action === 'pull') {
+          showToast('Загружены свежие изменения из облака.');
+          setSyncStatus('Синхронизировано с облаком');
+        } else if (plan.action === 'push') {
+          showToast('Локальные правки отправлены в облако.');
+          setSyncStatus('Сохранено в облаке');
+        } else if (plan.action === 'merge') {
+          showToast('Локальная и облачная копии объединены.');
+          setSyncStatus('Синхронизировано с облаком');
+        } else {
+          setSyncStatus('Синхронизация в реальном времени');
+        }
+      } finally {
+        reconcilingIdRef.current = null;
+      }
+    },
+    [setRecentMirrorMeta, unlinkCloudIdFromLocalMirrors, updateProjectWithHistory, showToast]
+  );
+  reconcileCloudMirrorRef.current = reconcileCloudMirror;
+
+  // Auto-reconcile linked local mirror after Firebase Auth sign-in
+  useEffect(() => {
+    if (!authReady || !user || !hasActiveProject || activeCloudId) return;
+    const entry = recentProjectsRef.current.find((r) => r.id === project.id);
+    if (!entry?.cloudProjectId) return;
+    if (entry.ownerUid && entry.ownerUid !== user.uid) return;
+    void reconcileCloudMirror(entry, user.uid);
+  }, [authReady, user, hasActiveProject, activeCloudId, project.id, reconcileCloudMirror]);
+
+  // Auto-reconcile when connectivity returns
+  useEffect(() => {
+    const onOnline = () => {
+      const uid = currentUidRef.current;
+      if (!uid || !hasActiveProjectRef.current) return;
+      const entry = recentProjectsRef.current.find((r) => r.id === currentProjectRef.current.id);
+      if (!entry?.cloudProjectId) return;
+      if (entry.ownerUid && entry.ownerUid !== uid) return;
+      void reconcileCloudMirrorRef.current?.(entry, uid);
+    };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, []);
 
   useEffect(() => {
     if (!authReady || !user || !activeCloudId) return;
@@ -490,10 +854,14 @@ function StudioApp() {
     setSyncStatus('Синхронизация в реальном времени');
     const unsubscribe = subscribeToLiveCloudProject(activeCloudId, {
       onProjectUpdate: (meta, updatedBy) => {
+        const entry = recentProjectsRef.current.find((r) => r.id === meta.id);
+        const keepLocalMeta =
+          Boolean(entry?.metaDirty) ||
+          (pendingMetaTimerRef.current !== null && updatedBy === currentUidRef.current);
         updateProjectWithHistory(
           (prev) => {
-            if (pendingMetaTimerRef.current !== null && updatedBy === currentUidRef.current) {
-              return prev;
+            if (keepLocalMeta && prev.id === meta.id) {
+              return { ...prev, isCloud: true };
             }
             return {
               ...prev,
@@ -503,9 +871,28 @@ function StudioApp() {
           },
           { skipHistory: true }
         );
+        if (currentUidRef.current && (!entry || entry.cloudProjectId !== activeCloudId)) {
+          setRecentMirrorMeta(
+            meta.id,
+            {
+              cloudProjectId: activeCloudId,
+              ownerUid: entry?.ownerUid || currentUidRef.current,
+              lastSyncedAtMs: Date.now(),
+              dirtyPages: entry?.dirtyPages || [],
+              metaDirty: Boolean(entry?.metaDirty),
+            },
+            { persist: false }
+          );
+        }
       },
       onPagesUpdate: (remotePages) => {
-        const pendingSet = new Set(pendingPageTimersRef.current.keys());
+        const entry = recentProjectsRef.current.find(
+          (r) => r.cloudProjectId === activeCloudId || r.id === currentProjectRef.current.id
+        );
+        const pendingSet = new Set<number>([
+          ...pendingPageTimersRef.current.keys(),
+          ...(entry?.dirtyPages || []),
+        ]);
         let detectedConflicts: PageEditConflict[] = [];
         updateProjectWithHistory(
           (prev) => {
@@ -533,6 +920,14 @@ function StudioApp() {
       onMembersUpdate: (members) => {
         setCollaborators(members);
       },
+      onProjectDeleted: () => {
+        unlinkCloudIdFromLocalMirrors(activeCloudId);
+        setActiveCloudId(null);
+        setPageConflicts([]);
+        updateProjectWithHistory((prev) => ({ ...prev, isCloud: false }), { skipHistory: true });
+        setSyncStatus('Локальная копия (удалено в облаке)');
+        showToast('Проект удалён в облаке — сохранена локальная копия.');
+      },
       onError: (err) => {
         console.error('Live sync error:', err);
         setSyncStatus('Ошибка доступа к облаку');
@@ -540,7 +935,34 @@ function StudioApp() {
     });
 
     return unsubscribe;
-  }, [authReady, user, activeCloudId, updateProjectWithHistory]);
+  }, [
+    authReady,
+    user,
+    activeCloudId,
+    updateProjectWithHistory,
+    setRecentMirrorMeta,
+    unlinkCloudIdFromLocalMirrors,
+    showToast,
+  ]);
+
+  // Bind IndexedDB mirror metadata once a freshly opened/joined cloud project is loaded into state
+  useEffect(() => {
+    if (!authReady || !user || !activeCloudId) return;
+    if (project.id !== activeCloudId) return;
+    const entry = recentProjectsRef.current.find((r) => r.id === project.id);
+    if (entry?.cloudProjectId === activeCloudId && entry?.ownerUid) return;
+    setRecentMirrorMeta(
+      project.id,
+      {
+        cloudProjectId: activeCloudId,
+        ownerUid: entry?.ownerUid || user.uid,
+        lastSyncedAtMs: Date.now(),
+        dirtyPages: entry?.dirtyPages || [],
+        metaDirty: Boolean(entry?.metaDirty),
+      },
+      { persist: true, projectSnapshot: project }
+    );
+  }, [authReady, user, activeCloudId, project, setRecentMirrorMeta]);
 
   // Update active page presence in Firestore when collaborating (throttled)
   useEffect(() => {
@@ -556,9 +978,41 @@ function StudioApp() {
     return () => window.clearTimeout(timer);
   }, [user, activeCloudId, activePageNumber]);
 
+  const runCloudPageResize = useCallback(
+    (
+      cloudId: string,
+      localProjectId: string,
+      pages: ChapbookPage[],
+      oldCount: number,
+      uid: string
+    ) => {
+      markMirrorDirty(
+        localProjectId,
+        pages.map((p) => p.pageNumber),
+        true
+      );
+      void syncCloudPageResize(cloudId, pages, oldCount, uid)
+        .then(() => {
+          clearMirrorDirty(
+            localProjectId,
+            pages.map((p) => p.pageNumber),
+            false
+          );
+          setSyncStatus('Сохранено в облаке');
+        })
+        .catch((err) => {
+          console.error('Cloud resize sync error:', err);
+          setSyncStatus('Офлайн — изменения сохранены локально');
+        });
+    },
+    [markMirrorDirty, clearMirrorDirty]
+  );
+
   // Schedule debounced Firestore writes (Quota Efficiency: >= 1.2s debounce, granular per-page)
   const scheduleCloudPageSave = useCallback(
     (updatedPage: ChapbookPage) => {
+      const localProjectId = currentProjectRef.current.id;
+      markMirrorDirty(localProjectId, [updatedPage.pageNumber], false);
       if (!activeCloudId || !user) return;
       const existingTimer = pendingPageTimersRef.current.get(updatedPage.pageNumber);
       if (existingTimer) window.clearTimeout(existingTimer);
@@ -568,20 +1022,22 @@ function StudioApp() {
         pendingPageTimersRef.current.delete(updatedPage.pageNumber);
         try {
           await saveCloudPage(activeCloudId, updatedPage, user.uid);
+          clearMirrorDirty(localProjectId, [updatedPage.pageNumber], false);
           setSyncStatus('Сохранено в облаке');
         } catch (err) {
           console.error('Cloud page save error:', err);
-          setSyncStatus('Ошибка сохранения');
+          setSyncStatus('Офлайн — изменения сохранены локально');
         }
       }, 1200);
 
       pendingPageTimersRef.current.set(updatedPage.pageNumber, timerId);
     },
-    [activeCloudId, user]
+    [activeCloudId, user, markMirrorDirty, clearMirrorDirty]
   );
 
   const scheduleCloudMetaSave = useCallback(
     (nextProj: ChapbookProject) => {
+      markMirrorDirty(nextProj.id, [], true);
       if (!activeCloudId || !user) return;
       if (pendingMetaTimerRef.current) window.clearTimeout(pendingMetaTimerRef.current);
       setSyncStatus('Сохранение настроек…');
@@ -599,28 +1055,35 @@ function StudioApp() {
             },
             user.uid
           );
+          clearMirrorDirty(nextProj.id, [], true);
           setSyncStatus('Сохранено в облаке');
         } catch (err) {
           console.error('Cloud metadata save error:', err);
-          setSyncStatus('Ошибка сохранения');
+          setSyncStatus('Офлайн — изменения сохранены локально');
         }
       }, 1200);
     },
-    [activeCloudId, user]
+    [activeCloudId, user, markMirrorDirty, clearMirrorDirty]
   );
 
   const syncProjectDiffToCloud = useCallback(
     (prevProj: ChapbookProject, nextProj: ChapbookProject) => {
-      if (!activeCloudId || !user) return;
-      if (
+      const metaChanged =
         prevProj.title !== nextProj.title ||
         prevProj.author !== nextProj.author ||
-        JSON.stringify(prevProj.settings) !== JSON.stringify(nextProj.settings)
-      ) {
+        JSON.stringify(prevProj.settings) !== JSON.stringify(nextProj.settings);
+      if (metaChanged) {
         scheduleCloudMetaSave(nextProj);
       }
       if (prevProj.pages.length !== nextProj.pages.length) {
-        void syncCloudPageResize(activeCloudId, nextProj.pages, prevProj.pages.length, user.uid);
+        markMirrorDirty(
+          nextProj.id,
+          nextProj.pages.map((p) => p.pageNumber),
+          true
+        );
+        if (activeCloudId && user) {
+          runCloudPageResize(activeCloudId, nextProj.id, nextProj.pages, prevProj.pages.length, user.uid);
+        }
         return;
       }
       for (let i = 0; i < nextProj.pages.length; i += 1) {
@@ -629,7 +1092,14 @@ function StudioApp() {
         }
       }
     },
-    [activeCloudId, user, scheduleCloudMetaSave, scheduleCloudPageSave]
+    [
+      activeCloudId,
+      user,
+      markMirrorDirty,
+      runCloudPageResize,
+      scheduleCloudMetaSave,
+      scheduleCloudPageSave,
+    ]
   );
 
   // Undo / Redo Actions + Keyboard Shortcuts (Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y)
@@ -706,10 +1176,15 @@ function StudioApp() {
         ),
         updatedAtMs: Date.now(),
       }));
+      clearMirrorDirty(currentProjectRef.current.id, [conflict.pageNumber], false);
       setPageConflicts((prev) => prev.filter((c) => c.pageNumber !== conflict.pageNumber));
-      showToast(`Стр. ${conflict.pageNumber}: принята версия соавтора.`);
+      showToast(
+        conflict.remoteUpdatedBy === 'Другое устройство'
+          ? `Стр. ${conflict.pageNumber}: принята облачная версия.`
+          : `Стр. ${conflict.pageNumber}: принята версия соавтора.`
+      );
     },
-    [updateProjectWithHistory, showToast]
+    [updateProjectWithHistory, clearMirrorDirty, showToast]
   );
 
   // Handlers
@@ -795,13 +1270,19 @@ function StudioApp() {
         };
         scheduleCloudMetaSave(next);
         if (activeCloudId && user) {
-          void syncCloudPageResize(activeCloudId, resizedPages, oldCount, user.uid);
+          runCloudPageResize(activeCloudId, next.id, resizedPages, oldCount, user.uid);
+        } else {
+          markMirrorDirty(
+            next.id,
+            resizedPages.map((p) => p.pageNumber),
+            true
+          );
         }
         return next;
       });
       setActivePageNumber((curr) => Math.min(curr, clamped * 4));
     },
-    [activeCloudId, user, scheduleCloudMetaSave, updateProjectWithHistory]
+    [activeCloudId, user, scheduleCloudMetaSave, markMirrorDirty, runCloudPageResize, updateProjectWithHistory]
   );
 
   const handleApplyBulkImport = useCallback(
@@ -810,15 +1291,30 @@ function StudioApp() {
       setHasActiveProject(true);
       setShowStartScreen(false);
       updateProjectWithHistory(() => nextProject);
+      scheduleCloudMetaSave(nextProject);
       if (activeCloudId && user) {
-        scheduleCloudMetaSave(nextProject);
-        void syncCloudPageResize(activeCloudId, nextProject.pages, prevCount, user.uid);
+        runCloudPageResize(activeCloudId, nextProject.id, nextProject.pages, prevCount, user.uid);
+      } else {
+        markMirrorDirty(
+          nextProject.id,
+          nextProject.pages.map((p) => p.pageNumber),
+          true
+        );
       }
       setActivePageNumber(5);
       setActiveTab('editor');
       showToast(summaryText);
     },
-    [project.pages.length, activeCloudId, user, scheduleCloudMetaSave, updateProjectWithHistory, showToast]
+    [
+      project.pages.length,
+      activeCloudId,
+      user,
+      scheduleCloudMetaSave,
+      markMirrorDirty,
+      runCloudPageResize,
+      updateProjectWithHistory,
+      showToast,
+    ]
   );
 
   const handleApplyManuscript = useCallback(
@@ -827,18 +1323,38 @@ function StudioApp() {
       setHasActiveProject(true);
       setShowStartScreen(false);
       updateProjectWithHistory(() => nextProject);
+      scheduleCloudMetaSave(nextProject);
       if (activeCloudId && user) {
-        scheduleCloudMetaSave(nextProject);
-        void syncCloudPageResize(activeCloudId, nextProject.pages, prevCount, user.uid);
+        runCloudPageResize(activeCloudId, nextProject.id, nextProject.pages, prevCount, user.uid);
+      } else {
+        markMirrorDirty(
+          nextProject.id,
+          nextProject.pages.map((p) => p.pageNumber),
+          true
+        );
       }
       showToast(summaryText);
     },
-    [project.pages.length, activeCloudId, user, scheduleCloudMetaSave, updateProjectWithHistory, showToast]
+    [
+      project.pages.length,
+      activeCloudId,
+      user,
+      scheduleCloudMetaSave,
+      markMirrorDirty,
+      runCloudPageResize,
+      updateProjectWithHistory,
+      showToast,
+    ]
   );
 
   const handleCreateSnapshot = useCallback(
     (label: string) => {
-      setSnapshots(saveLocalSnapshot(project, label));
+      const entry = createSnapshotEntry(project, label);
+      void requestPersistentStorage();
+      const next = [entry, ...snapshotsRef.current].slice(0, 8);
+      snapshotsRef.current = next;
+      setSnapshots(next);
+      void persistSnapshotsToIdb(next);
     },
     [project]
   );
@@ -847,7 +1363,11 @@ function StudioApp() {
     (payload: NewProjectPayload) => {
       if (payload.saveSnapshotFirst && hasActiveProject) {
         const ts = new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
-        setSnapshots(saveLocalSnapshot(project, `Перед новым: ${project.title || 'Макет'} (${ts})`));
+        const entry = createSnapshotEntry(project, `Перед новым: ${project.title || 'Макет'} (${ts})`);
+        const next = [entry, ...snapshotsRef.current].slice(0, 8);
+        snapshotsRef.current = next;
+        setSnapshots(next);
+        void persistSnapshotsToIdb(next);
       }
       setActiveCloudId(null);
       setPageConflicts([]);
@@ -959,25 +1479,54 @@ function StudioApp() {
       setHasActiveProject(true);
       setShowStartScreen(false);
       updateProjectWithHistory(() => restored);
+      scheduleCloudMetaSave(restored);
       if (activeCloudId && user) {
-        scheduleCloudMetaSave(restored);
-        void syncCloudPageResize(activeCloudId, restored.pages, prevCount, user.uid);
+        runCloudPageResize(activeCloudId, restored.id, restored.pages, prevCount, user.uid);
+      } else {
+        markMirrorDirty(
+          restored.id,
+          restored.pages.map((p) => p.pageNumber),
+          true
+        );
       }
       setActivePageNumber((curr) => Math.min(curr, restored.pages.length));
       setActiveTab('editor');
       showToast(`Восстановлен снимок «${snap.label}».`);
     },
-    [project.pages.length, activeCloudId, user, scheduleCloudMetaSave, updateProjectWithHistory, showToast]
+    [
+      project.pages.length,
+      activeCloudId,
+      user,
+      scheduleCloudMetaSave,
+      markMirrorDirty,
+      runCloudPageResize,
+      updateProjectWithHistory,
+      showToast,
+    ]
   );
 
   const handleDeleteSnapshot = useCallback((snapshotId: string) => {
-    setSnapshots(deleteLocalSnapshot(snapshotId));
+    const next = snapshotsRef.current.filter((s) => s.id !== snapshotId);
+    snapshotsRef.current = next;
+    setSnapshots(next);
+    void persistSnapshotsToIdb(next);
   }, []);
 
   const handleSaveCurrentToCloud = async () => {
     if (!user) return;
     const saved = await createCloudProject(project, user);
     updateProjectWithHistory(() => saved, { skipHistory: true });
+    setRecentMirrorMeta(
+      saved.id,
+      {
+        cloudProjectId: saved.id,
+        ownerUid: user.uid,
+        lastSyncedAtMs: Date.now(),
+        dirtyPages: [],
+        metaDirty: false,
+      },
+      { persist: true, projectSnapshot: saved }
+    );
     setActiveCloudId(saved.id);
     setSyncStatus('Сохранено в облаке');
     await refreshCloudList(user.uid);
@@ -1002,6 +1551,13 @@ function StudioApp() {
   };
 
   const handleOpenCloudProject = (projectId: string) => {
+    const mirror = recentProjectsRef.current.find(
+      (r) => r.cloudProjectId === projectId && (!r.ownerUid || r.ownerUid === user?.uid)
+    );
+    if (mirror && user && ((mirror.dirtyPages?.length || 0) > 0 || mirror.metaDirty)) {
+      handleOpenRecentProject(mirror);
+      return;
+    }
     setHasActiveProject(true);
     setShowStartScreen(false);
     setActiveCloudId(projectId);
@@ -1013,6 +1569,7 @@ function StudioApp() {
   const handleDeleteCloudProject = async (projectId: string) => {
     if (!user) return;
     await deleteCloudProjectById(projectId);
+    unlinkCloudIdFromLocalMirrors(projectId);
     if (activeCloudId === projectId) {
       setActiveCloudId(null);
       setPageConflicts([]);
@@ -1502,7 +2059,9 @@ function StudioApp() {
           <div className="flex items-center gap-2 text-[#7A3015] dark:text-[#F4B494]">
             <AlertTriangle className="w-4 h-4 shrink-0" />
             <span>
-              Соавтор одновременно изменил стр. {pageConflicts[0].pageNumber}. Ваша правка сохранена на экране — выберите вариант:
+              {pageConflicts[0].remoteUpdatedBy === 'Другое устройство'
+                ? `На другом устройстве одновременно изменена стр. ${pageConflicts[0].pageNumber}. Ваша правка сохранена на экране — выберите вариант:`
+                : `Соавтор одновременно изменил стр. ${pageConflicts[0].pageNumber}. Ваша правка сохранена на экране — выберите вариант:`}
             </span>
           </div>
           <div className="flex items-center gap-2">
@@ -1518,7 +2077,9 @@ function StudioApp() {
               onClick={() => handleAcceptRemoteConflict(pageConflicts[0])}
               className="px-2.5 py-1 rounded-md border border-[#B4532A]/45 text-[#7A3015] dark:text-[#F4B494] hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
             >
-              Принять версию соавтора
+              {pageConflicts[0].remoteUpdatedBy === 'Другое устройство'
+                ? 'Принять облачную версию'
+                : 'Принять версию соавтора'}
             </button>
           </div>
         </div>

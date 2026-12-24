@@ -1,4 +1,9 @@
 import type { ChapbookProject, PaperFormatId } from '../types/chapbook';
+import {
+  defaultAsyncStore,
+  IDB_KEYS,
+  type AsyncKeyValueStore,
+} from './localDb';
 
 export interface StorageLike {
   getItem: (key: string) => string | null;
@@ -10,7 +15,15 @@ export interface StartupPreferences {
   autoOpenLastProject: boolean;
 }
 
-export interface RecentProjectEntry {
+export interface MirrorSyncMeta {
+  cloudProjectId?: string;
+  ownerUid?: string;
+  lastSyncedAtMs?: number;
+  dirtyPages?: number[];
+  metaDirty?: boolean;
+}
+
+export interface RecentProjectEntry extends MirrorSyncMeta {
   id: string;
   title: string;
   author: string;
@@ -146,18 +159,49 @@ export function listRecentProjects(
   }
 }
 
-export function upsertRecentProject(
+export function computeUpsertedRecentProjects(
+  existing: RecentProjectEntry[],
   project: ChapbookProject,
-  options?: { isDemo?: boolean; updatedAtMs?: number },
-  storage: StorageLike | null = getDefaultStorage()
+  options?: {
+    isDemo?: boolean;
+    updatedAtMs?: number;
+    cloudSync?: MirrorSyncMeta | null;
+  }
 ): RecentProjectEntry[] {
   if (!isValidChapbookProject(project)) {
-    return listRecentProjects(storage);
+    return existing;
   }
-  const existing = listRecentProjects(storage);
   const updatedAtMs = options?.updatedAtMs ?? project.updatedAtMs ?? Date.now();
   const matchesDemo = isDemoChapbookProject(project);
   const isDemo = options?.isDemo !== undefined ? options.isDemo && matchesDemo : matchesDemo;
+  const previous = existing.find((item) => item.id === project.id);
+
+  // Preserve mirror link across routine local auto-saves unless caller explicitly clears (`null`)
+  const mergedSync: MirrorSyncMeta =
+    options?.cloudSync === null
+      ? {}
+      : {
+          cloudProjectId:
+            options?.cloudSync?.cloudProjectId !== undefined
+              ? options.cloudSync.cloudProjectId
+              : previous?.cloudProjectId,
+          ownerUid:
+            options?.cloudSync?.ownerUid !== undefined
+              ? options.cloudSync.ownerUid
+              : previous?.ownerUid,
+          lastSyncedAtMs:
+            options?.cloudSync?.lastSyncedAtMs !== undefined
+              ? options.cloudSync.lastSyncedAtMs
+              : previous?.lastSyncedAtMs,
+          dirtyPages:
+            options?.cloudSync?.dirtyPages !== undefined
+              ? options.cloudSync.dirtyPages
+              : previous?.dirtyPages,
+          metaDirty:
+            options?.cloudSync?.metaDirty !== undefined
+              ? options.cloudSync.metaDirty
+              : previous?.metaDirty,
+        };
 
   const sanitizedProject: ChapbookProject = {
     ...project,
@@ -174,16 +218,37 @@ export function upsertRecentProject(
     pageCount: sanitizedProject.pages.length,
     updatedAtMs,
     ...(isDemo ? { isDemo: true } : {}),
+    ...(mergedSync.cloudProjectId ? { cloudProjectId: mergedSync.cloudProjectId } : {}),
+    ...(mergedSync.ownerUid ? { ownerUid: mergedSync.ownerUid } : {}),
+    ...(typeof mergedSync.lastSyncedAtMs === 'number'
+      ? { lastSyncedAtMs: mergedSync.lastSyncedAtMs }
+      : {}),
+    ...(mergedSync.dirtyPages && mergedSync.dirtyPages.length > 0
+      ? { dirtyPages: Array.from(new Set(mergedSync.dirtyPages)).sort((a, b) => a - b) }
+      : {}),
+    ...(mergedSync.metaDirty ? { metaDirty: true } : {}),
     project: sanitizedProject,
   };
 
   const entryKey = getRecentProjectDedupKey(entry);
-  const next = deduplicateRecentEntries([
+  return deduplicateRecentEntries([
     entry,
     ...existing.filter(
       (item) => item.id !== entry.id && getRecentProjectDedupKey(item) !== entryKey
     ),
   ]).slice(0, MAX_RECENT_PROJECTS);
+}
+
+export function upsertRecentProject(
+  project: ChapbookProject,
+  options?: { isDemo?: boolean; updatedAtMs?: number },
+  storage: StorageLike | null = getDefaultStorage()
+): RecentProjectEntry[] {
+  if (!isValidChapbookProject(project)) {
+    return listRecentProjects(storage);
+  }
+  const existing = listRecentProjects(storage);
+  const next = computeUpsertedRecentProjects(existing, project, options);
 
   if (!storage) return next;
 
@@ -243,3 +308,114 @@ export function migrateLegacyDraftIntoRecent(
     return current;
   }
 }
+
+function sanitizeRecentEntriesArray(raw: unknown): RecentProjectEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const valid = raw.filter(
+    (item): item is RecentProjectEntry =>
+      Boolean(
+        item &&
+          typeof item === 'object' &&
+          typeof (item as RecentProjectEntry).id === 'string' &&
+          isValidChapbookProject((item as RecentProjectEntry).project)
+      )
+  );
+  return deduplicateRecentEntries(valid).slice(0, MAX_RECENT_PROJECTS);
+}
+
+/**
+ * Persists recent projects to IndexedDB (primary large-capacity store) and keeps
+ * a best-effort mirror in localStorage so small books boot instantly.
+ * Never drops entries from the returned array when localStorage hits its ~5 MB cap.
+ */
+export async function persistRecentProjectsToIdb(
+  entries: RecentProjectEntry[],
+  asyncStore: AsyncKeyValueStore = defaultAsyncStore,
+  storage: StorageLike | null = getDefaultStorage()
+): Promise<boolean> {
+  const normalized = deduplicateRecentEntries(entries).slice(0, MAX_RECENT_PROJECTS);
+  const idbOk = await asyncStore.set(IDB_KEYS.RECENT_PROJECTS, normalized);
+
+  if (storage) {
+    const capAttempts = [normalized.length, 5, 3, 1];
+    for (const limit of capAttempts) {
+      if (limit > normalized.length) continue;
+      try {
+        storage.setItem(RECENT_PROJECTS_STORAGE_KEY, JSON.stringify(normalized.slice(0, limit)));
+        break;
+      } catch {
+        // localStorage is tight — IndexedDB still holds the full list
+      }
+    }
+    if (normalized.length === 0) {
+      try {
+        storage.setItem(RECENT_PROJECTS_STORAGE_KEY, '[]');
+      } catch {
+        // Ignore
+      }
+    }
+  }
+  return idbOk;
+}
+
+/**
+ * Hydrates recent projects from IndexedDB, seamlessly migrating any legacy entries
+ * from localStorage on first run without resurrecting projects deleted from IndexedDB.
+ */
+export async function loadRecentProjectsFromIdb(
+  asyncStore: AsyncKeyValueStore = defaultAsyncStore,
+  storage: StorageLike | null = getDefaultStorage(),
+  legacyKey: string = LEGACY_DRAFT_STORAGE_KEY
+): Promise<RecentProjectEntry[]> {
+  const rawIdb = await asyncStore.get<unknown>(IDB_KEYS.RECENT_PROJECTS);
+  const hasIdbKey = rawIdb !== undefined;
+  const idbEntries = sanitizeRecentEntriesArray(rawIdb);
+
+  if (hasIdbKey) {
+    // IndexedDB is already initialized; keep it authoritative so deletions stick.
+    if (Array.isArray(rawIdb) && idbEntries.length !== rawIdb.length) {
+      await asyncStore.set(IDB_KEYS.RECENT_PROJECTS, idbEntries);
+    }
+    return idbEntries;
+  }
+
+  // First-time migration from localStorage into IndexedDB
+  const lsEntries = listRecentProjects(storage);
+  const migrated =
+    lsEntries.length > 0 ? lsEntries : migrateLegacyDraftIntoRecent(legacyKey, storage);
+  if (migrated.length > 0) {
+    await asyncStore.set(IDB_KEYS.RECENT_PROJECTS, migrated);
+  }
+  return migrated;
+}
+
+export async function loadActiveDraftFromIdb(
+  asyncStore: AsyncKeyValueStore = defaultAsyncStore
+): Promise<ChapbookProject | null> {
+  const raw = await asyncStore.get<unknown>(IDB_KEYS.ACTIVE_DRAFT);
+  if (!isValidChapbookProject(raw)) return null;
+  return { ...raw, isCloud: false };
+}
+
+export async function persistActiveDraftToIdb(
+  project: ChapbookProject,
+  asyncStore: AsyncKeyValueStore = defaultAsyncStore,
+  storage: StorageLike | null = getDefaultStorage(),
+  legacyKey: string = LEGACY_DRAFT_STORAGE_KEY
+): Promise<boolean> {
+  const normalized: ChapbookProject = {
+    ...project,
+    isCloud: false,
+    updatedAtMs: project.updatedAtMs || Date.now(),
+  };
+  const idbOk = await asyncStore.set(IDB_KEYS.ACTIVE_DRAFT, normalized);
+  if (storage) {
+    try {
+      storage.setItem(legacyKey, JSON.stringify(normalized));
+    } catch {
+      // IndexedDB holds the full draft even when localStorage is full
+    }
+  }
+  return idbOk;
+}
+

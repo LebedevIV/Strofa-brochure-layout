@@ -5,6 +5,7 @@ import {
   Check,
   FileText,
   Merge,
+  MoreHorizontal,
   Redo2,
   RefreshCw,
   Scissors,
@@ -63,16 +64,36 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
   );
   const [cursorPos, setCursorPos] = useState<number>(0);
   const [mobilePane, setMobilePane] = useState<'text' | 'pages'>('text');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [readingFile, setReadingFile] = useState<boolean>(false);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const mobileMenuRef = useRef<HTMLDivElement | null>(null);
   const lastTypeTimeRef = useRef<number>(0);
   const prevProjectIdRef = useRef<string>(project.id);
   const prevInitialTextRef = useRef<string | null | undefined>(initialText);
   const pendingSelectionRef = useRef<{ pos: number; scrollTop: number | null; focus: boolean } | null>(null);
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (mobileMenuRef.current && !mobileMenuRef.current.contains(e.target as Node)) {
+        setMobileMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [mobileMenuOpen]);
 
   const rawText = history.present;
   const canUndo = history.past.length > 0;
@@ -386,9 +407,169 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
 
   return (
     <div className="flex-1 min-h-0 flex flex-col bg-[#F6F5F1] dark:bg-[#0B0B0D] text-[#171717] dark:text-[#EDEDEA]">
-      {/* Toolbar */}
-      <div className="shrink-0 px-3.5 sm:px-6 py-2.5 border-b border-[#DDD9CE] dark:border-[#222228] bg-[#FAF9F6] dark:bg-[#101014] flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+      {/* Shared hidden file input */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".txt,.md,.markdown,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        onChange={(e) => void handleFilePick(e)}
+        className="hidden"
+      />
+
+      {/* Mobile Compact Single-Row Toolbar (< md) */}
+      <div className="md:hidden shrink-0 px-3 py-2 border-b border-[#DDD9CE] dark:border-[#222228] bg-[#FAF9F6] dark:bg-[#101014] flex items-center justify-between gap-1.5 relative">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <button
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={handleInsertBreak}
+            title="Вставить разрыв страницы в позиции курсора"
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-[#C85A32]/50 bg-[#C85A32]/10 text-[#A63F1E] dark:text-[#F49A74] active:bg-[#C85A32]/20 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Scissors className="w-3.5 h-3.5 shrink-0" />
+            <span>Разрыв</span>
+          </button>
+
+          <div className="flex items-center rounded-lg border border-[#DDD9CE] dark:border-[#2A2A33] overflow-hidden shrink-0">
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={handleUndo}
+              disabled={!canUndo}
+              title="Отменить правку рукописи"
+              aria-label="Отменить правку рукописи"
+              className="p-1.5 disabled:opacity-35 cursor-pointer"
+            >
+              <Undo2 className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={handleRedo}
+              disabled={!canRedo}
+              title="Повторить правку рукописи"
+              aria-label="Повторить правку рукописи"
+              className="p-1.5 border-l border-[#DDD9CE] dark:border-[#2A2A33] disabled:opacity-35 cursor-pointer"
+            >
+              <Redo2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div ref={mobileMenuRef} className="relative shrink-0">
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => setMobileMenuOpen((v) => !v)}
+              aria-expanded={mobileMenuOpen}
+              aria-haspopup="menu"
+              aria-label="Дополнительные действия с рукописью"
+              className={`inline-flex items-center gap-1 px-2 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap cursor-pointer ${
+                mobileMenuOpen
+                  ? 'border-[#C85A32] bg-[#C85A32]/10 text-[#C85A32] dark:text-[#F49A74]'
+                  : 'border-[#DDD9CE] dark:border-[#2A2A33] text-[#4A4741] dark:text-[#C5C5CE]'
+              }`}
+            >
+              <MoreHorizontal className="w-3.5 h-3.5" />
+              <span>Ещё</span>
+            </button>
+
+            {mobileMenuOpen && (
+              <div
+                role="menu"
+                aria-label="Инструменты рукописи"
+                className="fixed left-3 right-3 mt-2 z-50 rounded-xl border border-[#DDD9CE] dark:border-[#2E2E3A] bg-[#FAF9F6] dark:bg-[#14141B] shadow-2xl p-2 space-y-1"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={readingFile}
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    fileInputRef.current?.click();
+                  }}
+                  className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-medium rounded-lg hover:bg-black/5 dark:hover:bg-white/5 text-left cursor-pointer disabled:opacity-50"
+                >
+                  <Upload className="w-4 h-4 text-[#C85A32] shrink-0" />
+                  <span>{readingFile ? 'Чтение файла…' : 'Загрузить файл (.docx, .md, .txt)'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    handleLoadFromPages();
+                  }}
+                  className="w-full flex items-center gap-2.5 px-3 py-2 text-xs rounded-lg hover:bg-black/5 dark:hover:bg-white/5 text-left cursor-pointer"
+                >
+                  <RefreshCw className="w-4 h-4 text-[#6B6760] dark:text-[#9A9AA6] shrink-0" />
+                  <span>Собрать текст из страниц сборника</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    handleRemoveBreak();
+                  }}
+                  className="w-full flex items-center gap-2.5 px-3 py-2 text-xs rounded-lg hover:bg-black/5 dark:hover:bg-white/5 text-left cursor-pointer"
+                >
+                  <Merge className="w-4 h-4 text-[#6B6760] dark:text-[#9A9AA6] shrink-0" />
+                  <span>Убрать разрыв у курсора</span>
+                </button>
+
+                <div className="my-1 border-t border-[#E5E2D8] dark:border-[#24242E]" />
+
+                <div className="px-3 py-1.5 space-y-1.5">
+                  <label className="block text-[11px] text-[#6B6760] dark:text-[#9A9AA6]">
+                    Режим переноса в макет
+                  </label>
+                  <select
+                    aria-label="Режим переноса рукописи"
+                    value={mode}
+                    onChange={(e) => setMode(e.target.value as 'replace-poems' | 'append')}
+                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-[#DDD9CE] dark:border-[#2A2A33] bg-white dark:bg-[#191922] text-[#171717] dark:text-[#EDEDEA] focus:outline-none focus:border-[#C85A32]"
+                  >
+                    <option value="replace-poems">Заменить стихи (со стр. 5)</option>
+                    <option value="append">Добавить в конец</option>
+                  </select>
+                </div>
+
+                <label className="flex items-center justify-between gap-2 px-3 py-2 text-xs text-[#4A4741] dark:text-[#C5C5CE] rounded-lg hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer select-none">
+                  <span>Автоприменение</span>
+                  <span className="relative inline-flex items-center">
+                    <input
+                      type="checkbox"
+                      role="switch"
+                      checked={autoApply}
+                      onChange={(e) => setAutoApply(e.target.checked)}
+                      className="sr-only peer"
+                    />
+                    <span className="w-8 h-4.5 rounded-full bg-[#D8D4C9] dark:bg-[#2A2A34] peer-checked:bg-[#C85A32] transition-colors" />
+                    <span className="absolute left-0.5 top-0.5 w-3.5 h-3.5 rounded-full bg-white shadow-sm transition-transform peer-checked:translate-x-3.5" />
+                  </span>
+                </label>
+              </div>
+            )}
+          </div>
+        </div>
+
+        <button
+          type="button"
+          disabled={blocks.length === 0}
+          onClick={() => applyToBooklet(false)}
+          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg bg-[#C85A32] text-white active:bg-[#B24B26] disabled:opacity-45 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          {isDirty ? <ArrowUpToLine className="w-3.5 h-3.5 shrink-0" /> : <Check className="w-3.5 h-3.5 shrink-0" />}
+          <span>В макет ({blocks.length})</span>
+        </button>
+      </div>
+
+      {/* Desktop Toolbar (>= md) */}
+      <div className="hidden md:flex shrink-0 px-6 py-2.5 border-b border-[#DDD9CE] dark:border-[#222228] bg-[#FAF9F6] dark:bg-[#101014] flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             disabled={readingFile}
@@ -398,13 +579,6 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
             <Upload className="w-3.5 h-3.5 text-[#C85A32]" />
             <span>{readingFile ? 'Чтение…' : 'Загрузить файл'}</span>
           </button>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".txt,.md,.markdown,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-            onChange={(e) => void handleFilePick(e)}
-            className="hidden"
-          />
 
           <button
             type="button"
@@ -413,10 +587,10 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded-lg border border-[#DDD9CE] dark:border-[#2A2A33] text-[#4A4741] dark:text-[#C5C5CE] hover:border-[#C85A32] transition-colors cursor-pointer"
           >
             <RefreshCw className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Из страниц</span>
+            <span>Из страниц</span>
           </button>
 
-          <span aria-hidden="true" className="hidden sm:inline h-4 w-px bg-[#DDD9CE] dark:bg-[#2A2A33] mx-0.5" />
+          <span aria-hidden="true" className="h-4 w-px bg-[#DDD9CE] dark:bg-[#2A2A33] mx-0.5" />
 
           <button
             type="button"
@@ -438,12 +612,13 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded-lg border border-[#DDD9CE] dark:border-[#2A2A33] text-[#4A4741] dark:text-[#C5C5CE] hover:border-[#C85A32] transition-colors cursor-pointer"
           >
             <Merge className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Убрать разрыв</span>
+            <span>Убрать разрыв</span>
           </button>
 
           <div className="flex items-center rounded-lg border border-[#DDD9CE] dark:border-[#2A2A33] overflow-hidden">
             <button
               type="button"
+              onMouseDown={(e) => e.preventDefault()}
               onClick={handleUndo}
               disabled={!canUndo}
               title="Отменить правку рукописи (Ctrl+Z)"
@@ -454,6 +629,7 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
             </button>
             <button
               type="button"
+              onMouseDown={(e) => e.preventDefault()}
               onClick={handleRedo}
               disabled={!canRedo}
               title="Повторить правку рукописи (Ctrl+Shift+Z)"

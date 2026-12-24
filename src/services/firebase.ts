@@ -14,8 +14,11 @@ import {
   getDocFromServer,
   getDocs,
   getFirestore,
+  initializeFirestore,
   limit,
   onSnapshot,
+  persistentLocalCache,
+  persistentMultipleTabManager,
   query,
   serverTimestamp,
   setDoc,
@@ -23,6 +26,7 @@ import {
   updateDoc,
   where,
   writeBatch,
+  type Firestore,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 import type {
@@ -35,7 +39,22 @@ import type {
 import { clampNumber, isValidHexColor, sanitizePageIllustration, sanitizePageStyle } from '../utils/imposition';
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+function initResilientFirestore(): Firestore {
+  try {
+    return initializeFirestore(
+      app,
+      {
+        localCache: persistentLocalCache({
+          tabManager: persistentMultipleTabManager(),
+        }),
+      },
+      firebaseConfig.firestoreDatabaseId
+    );
+  } catch {
+    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
+}
+export const db = initResilientFirestore();
 export const auth = getAuth(app);
 const googleProvider = new GoogleAuthProvider();
 
@@ -477,6 +496,67 @@ export async function deleteCloudProjectById(projectId: string): Promise<void> {
   }
 }
 
+export type CloudSnapshotResult =
+  | { status: 'missing' }
+  | { status: 'error'; error: Error }
+  | { status: 'ok'; project: ChapbookProject };
+
+/**
+ * Fetches the authoritative server snapshot of a cloud project (parent + pages)
+ * for bidirectional local-mirror reconciliation. Uses getDocFromServer when possible
+ * so deleted cloud projects are never falsely resurrected from SDK cache.
+ */
+export async function fetchCloudProjectSnapshot(
+  projectId: string
+): Promise<CloudSnapshotResult> {
+  const projectPath = `projects/${projectId}`;
+  const pagesPath = `${projectPath}/pages`;
+  try {
+    const projSnap = await getDocFromServer(doc(db, projectPath));
+    if (!projSnap.exists()) {
+      return { status: 'missing' };
+    }
+    const d = projSnap.data();
+    const pagesSnap = await getDocs(query(collection(db, pagesPath), limit(100)));
+    const pages: ChapbookPage[] = [];
+    pagesSnap.forEach((docSnap) => {
+      const pd = docSnap.data();
+      pages.push({
+        pageNumber: Number(pd.pageNumber || 1),
+        kind: pd.kind || 'poem',
+        title: String(pd.title || ''),
+        epigraph: String(pd.epigraph || ''),
+        body: String(pd.body || ''),
+        footerNote: String(pd.footerNote || ''),
+        style: pd.style || {},
+        illustration: pd.illustration ? sanitizePageIllustration(pd.illustration, 220000) : null,
+        updatedAtMs: toMillis(pd.updatedAt),
+        updatedBy: String(pd.updatedBy || ''),
+      });
+    });
+    pages.sort((a, b) => a.pageNumber - b.pageNumber);
+    return {
+      status: 'ok',
+      project: {
+        id: projSnap.id,
+        title: String(d.title || 'Без названия'),
+        subtitle: String(d.subtitle || ''),
+        author: String(d.author || ''),
+        ownerId: String(d.ownerId || ''),
+        ownerName: String(d.ownerName || ''),
+        shareCode: String(d.shareCode || ''),
+        isShared: Boolean(d.isShared),
+        settings: d.settings as BookletSettings,
+        pages,
+        isCloud: true,
+        updatedAtMs: toMillis(d.updatedAt),
+      },
+    };
+  } catch (err) {
+    return { status: 'error', error: err instanceof Error ? err : new Error(String(err)) };
+  }
+}
+
 export interface ProjectLiveCallbacks {
   onProjectUpdate: (
     meta: Omit<ChapbookProject, 'pages'>,
@@ -484,6 +564,7 @@ export interface ProjectLiveCallbacks {
   ) => void;
   onPagesUpdate: (pages: ChapbookPage[], lastUpdatedBy: string | null) => void;
   onMembersUpdate: (members: CollaboratorPresence[]) => void;
+  onProjectDeleted?: () => void;
   onError: (err: Error) => void;
 }
 
@@ -498,7 +579,12 @@ export function subscribeToLiveCloudProject(
   const unsubProject = onSnapshot(
     doc(db, projectPath),
     (snap) => {
-      if (!snap.exists()) return;
+      if (!snap.exists()) {
+        if (!snap.metadata.fromCache) {
+          callbacks.onProjectDeleted?.();
+        }
+        return;
+      }
       const d = snap.data();
       callbacks.onProjectUpdate(
         {

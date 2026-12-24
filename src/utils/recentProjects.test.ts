@@ -1,17 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  computeUpsertedRecentProjects,
   isDemoChapbookProject,
   LEGACY_DRAFT_STORAGE_KEY,
   listRecentProjects,
+  loadActiveDraftFromIdb,
+  loadRecentProjectsFromIdb,
   loadStartupPrefs,
   MAX_RECENT_PROJECTS,
   migrateLegacyDraftIntoRecent,
+  persistActiveDraftToIdb,
+  persistRecentProjectsToIdb,
   removeRecentProject,
   saveStartupPrefs,
   upsertRecentProject,
   type StorageLike,
 } from './recentProjects';
+import type { AsyncKeyValueStore } from './localDb';
 import {
   createEmptyChapbookProject,
   createSeedChapbookProject,
@@ -218,3 +224,69 @@ test('multiple demo copies with different random IDs collapse to one newest entr
   assert.equal(afterRename[0].title, 'Мой зимний сборник');
   assert.equal(afterRename[0].isDemo, undefined);
 });
+
+function createMemoryAsyncStore(): AsyncKeyValueStore {
+  const map = new Map<string, unknown>();
+  return {
+    get: async <T>(key: string) => (map.has(key) ? (structuredClone(map.get(key)) as T) : undefined),
+    set: async <T>(key: string, value: T) => {
+      map.set(key, structuredClone(value));
+      return true;
+    },
+    delete: async (key: string) => {
+      map.delete(key);
+      return true;
+    },
+  };
+}
+
+test('loadRecentProjectsFromIdb migrates legacy localStorage once and preserves deletions', async () => {
+  const legacy = createEmptyChapbookProject('Мигрированный', 'Автор', 2);
+  legacy.id = 'mig_1';
+  legacy.updatedAtMs = 7777;
+  const storage = createMemoryStorage();
+  upsertRecentProject(legacy, { updatedAtMs: 7777 }, storage);
+
+  const idb = createMemoryAsyncStore();
+  const migrated = await loadRecentProjectsFromIdb(idb, storage);
+  assert.equal(migrated.length, 1);
+  assert.equal(migrated[0].id, 'mig_1');
+
+  // Now simulate deleting all entries in IndexedDB while old localStorage still exists
+  await persistRecentProjectsToIdb([], idb, null);
+  const afterDelete = await loadRecentProjectsFromIdb(idb, storage);
+  assert.equal(afterDelete.length, 0);
+});
+
+test('persistRecentProjectsToIdb keeps all entries in IndexedDB even when localStorage throws QuotaExceededError', async () => {
+  const fullStorage: StorageLike = {
+    getItem: () => null,
+    setItem: () => {
+      throw new Error('QuotaExceededError');
+    },
+    removeItem: () => undefined,
+  };
+  const idb = createMemoryAsyncStore();
+
+  let entries = [] as ReturnType<typeof computeUpsertedRecentProjects>;
+  for (let i = 1; i <= MAX_RECENT_PROJECTS; i += 1) {
+    const p = createEmptyChapbookProject(`Том ${i}`, 'Поэт', 2);
+    p.id = `big_${i}`;
+    entries = computeUpsertedRecentProjects(entries, p, { updatedAtMs: i * 1000 });
+  }
+
+  const ok = await persistRecentProjectsToIdb(entries, idb, fullStorage);
+  assert.equal(ok, true);
+
+  const loaded = await loadRecentProjectsFromIdb(idb, fullStorage);
+  assert.equal(loaded.length, MAX_RECENT_PROJECTS);
+  assert.equal(loaded[0].id, `big_${MAX_RECENT_PROJECTS}`);
+
+  const draft = createEmptyChapbookProject('Черновик IDB', 'Поэт', 2);
+  draft.id = 'draft_idb';
+  const draftOk = await persistActiveDraftToIdb(draft, idb, fullStorage);
+  assert.equal(draftOk, true);
+  const loadedDraft = await loadActiveDraftFromIdb(idb);
+  assert.equal(loadedDraft?.id, 'draft_idb');
+});
+

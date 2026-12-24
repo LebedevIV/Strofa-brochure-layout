@@ -1,4 +1,9 @@
 import type { ChapbookProject } from '../types/chapbook';
+import {
+  defaultAsyncStore,
+  IDB_KEYS,
+  type AsyncKeyValueStore,
+} from './localDb';
 
 export interface HistoryState<T> {
   past: T[];
@@ -138,3 +143,65 @@ export function deleteLocalSnapshot(snapshotId: string): ProjectBackupSnapshot[]
   }
   return next;
 }
+
+export function createSnapshotEntry(
+  project: ChapbookProject,
+  label: string
+): ProjectBackupSnapshot {
+  const randBytes = new Uint8Array(4);
+  globalThis.crypto.getRandomValues(randBytes);
+  const randHex = Array.from(randBytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return {
+    id: `snap_${Date.now().toString(36)}_${randHex}`,
+    label: label.trim() || project.title || 'Снимок',
+    createdAtMs: Date.now(),
+    pageCount: project.pages.length,
+    project: { ...project, isCloud: false },
+  };
+}
+
+export async function loadSnapshotsFromIdb(
+  asyncStore: AsyncKeyValueStore = defaultAsyncStore
+): Promise<ProjectBackupSnapshot[]> {
+  const rawIdb = await asyncStore.get<unknown>(IDB_KEYS.PROJECT_SNAPSHOTS);
+  if (Array.isArray(rawIdb)) {
+    return rawIdb as ProjectBackupSnapshot[];
+  }
+  const legacy = listLocalSnapshots();
+  if (legacy.length > 0) {
+    await asyncStore.set(IDB_KEYS.PROJECT_SNAPSHOTS, legacy);
+  }
+  return legacy;
+}
+
+export async function persistSnapshotsToIdb(
+  snapshots: ProjectBackupSnapshot[],
+  asyncStore: AsyncKeyValueStore = defaultAsyncStore
+): Promise<boolean> {
+  const trimmed = snapshots.slice(0, MAX_LOCAL_SNAPSHOTS);
+  const idbOk = await asyncStore.set(IDB_KEYS.PROJECT_SNAPSHOTS, trimmed);
+  if (typeof window !== 'undefined') {
+    const capAttempts = [trimmed.length, 3, 1];
+    for (const limit of capAttempts) {
+      if (limit > trimmed.length) continue;
+      try {
+        window.localStorage.setItem(
+          SNAPSHOTS_STORAGE_KEY,
+          JSON.stringify(trimmed.slice(0, limit))
+        );
+        break;
+      } catch {
+        // IndexedDB holds the full snapshot list
+      }
+    }
+    if (trimmed.length === 0) {
+      try {
+        window.localStorage.setItem(SNAPSHOTS_STORAGE_KEY, '[]');
+      } catch {
+        // Ignore
+      }
+    }
+  }
+  return idbOk;
+}
+
