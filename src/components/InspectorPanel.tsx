@@ -6,13 +6,11 @@ import {
   ImagePlus,
   RotateCcw,
   SlidersHorizontal,
-  Sparkles,
   Trash2,
   Type,
 } from 'lucide-react';
 import {
   CHAPBOOK_FONTS,
-  PAPER_FORMATS,
   PAPER_TINTS,
   type BookletSettings,
   type ChapbookPage,
@@ -21,18 +19,15 @@ import {
   type PageKind,
   type PageOrnament,
   type PageStyleOverrides,
-  type PaperFormatId,
   type TextAlign,
   type VerticalAlign,
 } from '../types/chapbook';
-import {
-  calculateSheetCountFromPages,
-  calculateTotalPages,
-  computePrintGeometry,
-  getRecommendedSettingsForFormat,
-  resolvePageStyle,
-} from '../utils/imposition';
+import { resolvePageStyle } from '../utils/imposition';
 import { computeIllustrationDpi } from '../utils/preflight';
+import {
+  FormatAndVolumeControls,
+  MarginsBleedControls,
+} from './PrintLayoutFields';
 
 interface InspectorPanelProps {
   projectTitle: string;
@@ -176,8 +171,6 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   const illustrationInputRef = useRef<HTMLInputElement | null>(null);
 
   const resolved = resolvePageStyle(activePage, settings);
-  const geom = computePrintGeometry(settings, { includeBleed: true });
-  const totalPages = calculateTotalPages(settings.sheetCount);
   const illustrationDpi = activePage.illustration
     ? computeIllustrationDpi(activePage.illustration, settings)
     : null;
@@ -214,37 +207,6 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
     } finally {
       setImgBusy(false);
     }
-  };
-
-  const handleFormatChange = (formatId: PaperFormatId) => {
-    const preset = PAPER_FORMATS.find((f) => f.id === formatId);
-    if (!preset) return;
-    if (formatId === 'custom') {
-      onUpdateSettings({ formatId: 'custom' });
-      return;
-    }
-    const newPageW = preset.sheetWidthMm / 2;
-    const currentMarginsTooWide =
-      settings.marginInnerMm + settings.marginOuterMm > newPageW * 0.45;
-    // Auto-adapt margins & font size when switching to micro-formats (A7, A8, A9) or when margins would crush text
-    if (
-      formatId === 'a6-half' ||
-      formatId === 'a7-half' ||
-      formatId === 'a8-half' ||
-      currentMarginsTooWide
-    ) {
-      onUpdateSettings(getRecommendedSettingsForFormat(formatId));
-    } else {
-      onUpdateSettings({
-        formatId,
-        sheetWidthMm: preset.sheetWidthMm,
-        sheetHeightMm: preset.sheetHeightMm,
-      });
-    }
-  };
-
-  const handleApplyRecommendedPreset = () => {
-    onUpdateSettings(getRecommendedSettingsForFormat(settings.formatId));
   };
 
   return (
@@ -845,141 +807,13 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               <h2 className="text-xs font-semibold text-[#3C3A35] dark:text-[#D4D4DC]">
                 Формат листа и объём
               </h2>
-
-              <div className="space-y-1">
-                <label
-                  htmlFor="paper-format-select"
-                  className="block text-xs text-[#6B6760] dark:text-[#9A9AA6]"
-                >
-                  Формат готовой страницы
-                </label>
-                <select
-                  id="paper-format-select"
-                  value={settings.formatId}
-                  onChange={(e) => handleFormatChange(e.target.value as PaperFormatId)}
-                  className="w-full px-3 py-2 text-xs rounded-lg border border-[#DDD9CE] dark:border-[#2B2B34] bg-white dark:bg-[#1A1A20] focus:outline-none focus:border-[#C85A32]"
-                >
-                  {PAPER_FORMATS.map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {f.label}
-                    </option>
-                  ))}
-                </select>
-                {settings.formatId !== 'custom' && (
-                  <button
-                    type="button"
-                    onClick={handleApplyRecommendedPreset}
-                    className="w-full mt-1.5 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium rounded-md border border-[#DDD9CE] dark:border-[#2B2B34] text-[#4A4741] dark:text-[#C5C5CE] hover:border-[#C85A32] hover:text-[#C85A32] transition-colors cursor-pointer"
-                  >
-                    <Sparkles className="w-3 h-3" />
-                    <span>Подобрать поля и кегль под формат</span>
-                  </button>
-                )}
-              </div>
-
-              {settings.formatId === 'custom' && (
-                <div className="grid grid-cols-2 gap-2.5">
-                  <div>
-                    <label
-                      htmlFor="custom-sheet-w"
-                      className="block text-[11px] text-[#6B6760] dark:text-[#9A9AA6] mb-1"
-                    >
-                      Ширина листа (мм)
-                    </label>
-                    <input
-                      id="custom-sheet-w"
-                      type="number"
-                      min={45}
-                      max={600}
-                      value={settings.sheetWidthMm}
-                      onChange={(e) =>
-                        onUpdateSettings({ sheetWidthMm: Number(e.target.value) || 210 })
-                      }
-                      className="w-full px-2.5 py-1.5 text-xs font-mono-tabular rounded-lg border border-[#DDD9CE] dark:border-[#2B2B34] bg-white dark:bg-[#1A1A20]"
-                    />
-                  </div>
-                  <div>
-                    <label
-                      htmlFor="custom-sheet-h"
-                      className="block text-[11px] text-[#6B6760] dark:text-[#9A9AA6] mb-1"
-                    >
-                      Высота листа (мм)
-                    </label>
-                    <input
-                      id="custom-sheet-h"
-                      type="number"
-                      min={45}
-                      max={600}
-                      value={settings.sheetHeightMm}
-                      onChange={(e) =>
-                        onUpdateSettings({ sheetHeightMm: Number(e.target.value) || 148 })
-                      }
-                      className="w-full px-2.5 py-1.5 text-xs font-mono-tabular rounded-lg border border-[#DDD9CE] dark:border-[#2B2B34] bg-white dark:bg-[#1A1A20]"
-                    />
-                  </div>
-                </div>
-              )}
-
-              {/* Synchronized Sheet Count & Page Count */}
-              <div className="space-y-2 p-3 rounded-lg bg-[#F1EFE8] dark:bg-[#18181E] border border-[#E2DFD5] dark:border-[#26262F]">
-                <div className="flex items-center justify-between text-xs">
-                  <label htmlFor="sheet-count-range" className="font-medium">
-                    Согнутых листов
-                  </label>
-                  <span className="font-mono-tabular font-semibold text-[#C85A32] dark:text-[#F08860]">
-                    {settings.sheetCount} лист. · {totalPages} стр.
-                  </span>
-                </div>
-                <input
-                  id="sheet-count-range"
-                  type="range"
-                  min={1}
-                  max={25}
-                  step={1}
-                  value={settings.sheetCount}
-                  onChange={(e) => onChangeSheetCount(Number(e.target.value))}
-                  className="w-full accent-[#C85A32]"
-                />
-                <div className="grid grid-cols-2 gap-2 pt-1">
-                  <div>
-                    <label
-                      htmlFor="sheet-count-input"
-                      className="block text-[11px] text-[#6B6760] dark:text-[#9A9AA6] mb-0.5"
-                    >
-                      Листов (1–25)
-                    </label>
-                    <input
-                      id="sheet-count-input"
-                      type="number"
-                      min={1}
-                      max={25}
-                      value={settings.sheetCount}
-                      onChange={(e) => onChangeSheetCount(Number(e.target.value) || 1)}
-                      className="w-full px-2.5 py-1 text-xs font-mono-tabular rounded-md border border-[#DDD9CE] dark:border-[#2B2B34] bg-white dark:bg-[#121216]"
-                    />
-                  </div>
-                  <div>
-                    <label
-                      htmlFor="page-count-input"
-                      className="block text-[11px] text-[#6B6760] dark:text-[#9A9AA6] mb-0.5"
-                    >
-                      Страниц (×4)
-                    </label>
-                    <input
-                      id="page-count-input"
-                      type="number"
-                      min={4}
-                      max={100}
-                      step={4}
-                      value={totalPages}
-                      onChange={(e) =>
-                        onChangeSheetCount(calculateSheetCountFromPages(Number(e.target.value) || 4))
-                      }
-                      className="w-full px-2.5 py-1 text-xs font-mono-tabular rounded-md border border-[#DDD9CE] dark:border-[#2B2B34] bg-white dark:bg-[#121216]"
-                    />
-                  </div>
-                </div>
-              </div>
+              <FormatAndVolumeControls
+                settings={settings}
+                onUpdateSettings={onUpdateSettings}
+                onChangeSheetCount={onChangeSheetCount}
+                idPrefix="inspector"
+                layout="sidebar"
+              />
             </section>
 
             {/* Margins & Prepress (Creep & Bleed) */}
@@ -987,91 +821,12 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               <h2 className="text-xs font-semibold text-[#3C3A35] dark:text-[#D4D4DC]">
                 Поля, сгиб и вылет под обрез (мм)
               </h2>
-
-              <div className="grid grid-cols-2 gap-2.5">
-                {(
-                  [
-                    { key: 'marginTopMm', label: 'Верхнее поле' },
-                    { key: 'marginBottomMm', label: 'Нижнее поле' },
-                    { key: 'marginInnerMm', label: 'У корешка (внутр.)' },
-                    { key: 'marginOuterMm', label: 'Внешнее поле' },
-                  ] as const
-                ).map((m) => (
-                  <div key={m.key}>
-                    <label
-                      htmlFor={`margin-${m.key}`}
-                      className="block text-[11px] text-[#6B6760] dark:text-[#9A9AA6] mb-1"
-                    >
-                      {m.label}
-                    </label>
-                    <input
-                      id={`margin-${m.key}`}
-                      type="number"
-                      min={0}
-                      max={45}
-                      step={0.5}
-                      value={settings[m.key]}
-                      onChange={(e) =>
-                        onUpdateSettings({ [m.key]: Math.max(0, Number(e.target.value) || 0) })
-                      }
-                      className="w-full px-2.5 py-1.5 text-xs font-mono-tabular rounded-lg border border-[#DDD9CE] dark:border-[#2B2B34] bg-white dark:bg-[#1A1A20]"
-                    />
-                  </div>
-                ))}
-              </div>
-
-              <div className="grid grid-cols-2 gap-2.5 pt-1">
-                <div>
-                  <label
-                    htmlFor="creep-input"
-                    className="block text-[11px] text-[#6B6760] dark:text-[#9A9AA6] mb-1"
-                  >
-                    Припуск на сгиб / лист
-                  </label>
-                  <input
-                    id="creep-input"
-                    type="number"
-                    min={0}
-                    max={2}
-                    step={0.05}
-                    value={settings.creepPerSheetMm}
-                    onChange={(e) =>
-                      onUpdateSettings({
-                        creepPerSheetMm: Math.max(0, Math.min(2, Number(e.target.value) || 0)),
-                      })
-                    }
-                    className="w-full px-2.5 py-1.5 text-xs font-mono-tabular rounded-lg border border-[#DDD9CE] dark:border-[#2B2B34] bg-white dark:bg-[#1A1A20]"
-                  />
-                </div>
-                <div>
-                  <label
-                    htmlFor="bleed-input"
-                    className="block text-[11px] text-[#6B6760] dark:text-[#9A9AA6] mb-1"
-                  >
-                    Вылет под обрез
-                  </label>
-                  <input
-                    id="bleed-input"
-                    type="number"
-                    min={0}
-                    max={10}
-                    step={0.5}
-                    value={settings.bleedMm}
-                    onChange={(e) =>
-                      onUpdateSettings({
-                        bleedMm: Math.max(0, Math.min(10, Number(e.target.value) || 0)),
-                      })
-                    }
-                    className="w-full px-2.5 py-1.5 text-xs font-mono-tabular rounded-lg border border-[#DDD9CE] dark:border-[#2B2B34] bg-white dark:bg-[#1A1A20]"
-                  />
-                </div>
-              </div>
-
-              <p className="text-[11px] text-[#6B6760] dark:text-[#8E8E98] leading-relaxed font-mono-tabular">
-                Сдвиг на центральном развороте: +{geom.totalCreepMm} мм · Формат до обреза:{' '}
-                {(geom.sheetWidthMm + settings.bleedMm * 2).toFixed(1)}×
-                {(geom.sheetHeightMm + settings.bleedMm * 2).toFixed(1)} мм
-              </p>
+              <MarginsBleedControls
+                settings={settings}
+                onUpdateSettings={onUpdateSettings}
+                idPrefix="inspector"
+                showCreepInput
+              />
             </section>
 
             {/* Global Running Headers & Typography Defaults */}

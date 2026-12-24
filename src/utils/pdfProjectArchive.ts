@@ -12,8 +12,17 @@ import {
   type PDFPage,
 } from 'pdf-lib';
 import { unzlibSync } from 'fflate';
-import type { ChapbookProject, PdfExportOptions } from '../types/chapbook';
-import { sanitizeImportedChapbookProject } from './imposition';
+import type {
+  ChapbookProject,
+  CutLineStyle,
+  PdfExportOptions,
+} from '../types/chapbook';
+import {
+  calculateSaddleStitchImposition,
+  computeSheetTrimDimensions,
+  getEffectiveA4CutSettings,
+  sanitizeImportedChapbookProject,
+} from './imposition';
 
 export const EMBEDDED_PROJECT_FILENAME = 'strofa_project.json';
 export const MM_TO_PT = 72 / 25.4;
@@ -157,6 +166,428 @@ export function computeNupGrid(
   });
 
   return candidates[0];
+}
+
+export interface A4SheetCellInput {
+  sheetIndex: number; // 1-indexed physical sheet (1 = outermost cover)
+  widthMm: number; // spread cell width including bleed (if any)
+  heightMm: number; // spread cell height including bleed (if any)
+  trimWidthMm: number;
+  trimHeightMm: number;
+  creepOffsetMm: number;
+}
+
+export interface A4PlacedSlot {
+  sheetIndex: number;
+  sheetArrayIndex: number; // 0-indexed into embeddedPages pairs
+  xMm: number; // front-side left edge (origin top-left for UI / math)
+  yMm: number; // front-side top edge (origin top-left for UI / math)
+  placedWidthMm: number; // width on A4 after optional rotation
+  placedHeightMm: number; // height on A4 after optional rotation
+  srcWidthMm: number;
+  srcHeightMm: number;
+  trimWidthMm: number;
+  trimHeightMm: number;
+  creepOffsetMm: number;
+  rotated90: boolean;
+}
+
+export interface A4ComposedSheet {
+  a4Index: number; // 1-indexed A4 sheet
+  slots: A4PlacedSlot[];
+  groupWidthMm: number;
+  groupHeightMm: number;
+  usedAreaMm2: number;
+  hasStepEdge: boolean; // true if placed cells on this A4 have unequal widths/heights along a shared outer cut
+  stepDeltaMm: number;
+}
+
+export interface A4ComposedPlan {
+  sheetWidthMm: number;
+  sheetHeightMm: number;
+  marginMm: number;
+  gapMm: number;
+  stripMode: boolean;
+  rotated90: boolean;
+  cols: number;
+  rows: number;
+  perSheetMax: number;
+  a4Sheets: A4ComposedSheet[];
+  fillPercent: number; // total spread area / printable area (safe box) on sheet 1
+  totalFillPercent: number; // average across all A4 sheets (sheet area = 297×210)
+  unusedHorizontalMm: number; // leftover width inside safe box on widest A4 sheet
+  unusedVerticalMm: number; // leftover height inside safe box on widest A4 sheet
+  fitsInsideMargin: boolean;
+  hasAnyStepEdge: boolean;
+}
+
+/**
+ * Pure deterministic layout engine for placing equal-width OR variable-width (Model 2 trim-width)
+ * spreads onto landscape A4 (297×210 mm).
+ * - In strip mode (`stripMode: true`), spreads sit adjacent in one horizontal row (`rows = 1`) so
+ *   all top/bottom horizontal cuts and interior vertical cuts stay completely straight (no staircase).
+ * - Exact front/back slot positions mirror around the A4 sheet center so even unequal-width spreads
+ *   align face-to-back to sub-millimeter precision.
+ */
+export function computeA4SheetsLayout(
+  inputs: A4SheetCellInput[],
+  options?: {
+    marginMm?: number;
+    gapMm?: number;
+    stripMode?: boolean;
+    allowRotation?: boolean;
+  }
+): A4ComposedPlan {
+  const sheetW = A4_LANDSCAPE_MM.width;
+  const sheetH = A4_LANDSCAPE_MM.height;
+  const marginMm = Math.max(0, Math.min(25, options?.marginMm ?? 8));
+  const gapMm = Math.max(0, Math.min(12, options?.gapMm ?? 0));
+  const stripMode = Boolean(options?.stripMode);
+  const allowRotation = options?.allowRotation !== false;
+  const availW = Math.max(1, sheetW - marginMm * 2);
+  const availH = Math.max(1, sheetH - marginMm * 2);
+
+  if (inputs.length === 0) {
+    return {
+      sheetWidthMm: sheetW,
+      sheetHeightMm: sheetH,
+      marginMm,
+      gapMm,
+      stripMode,
+      rotated90: false,
+      cols: 1,
+      rows: 1,
+      perSheetMax: 1,
+      a4Sheets: [],
+      fillPercent: 0,
+      totalFillPercent: 0,
+      unusedHorizontalMm: availW,
+      unusedVerticalMm: availH,
+      fitsInsideMargin: true,
+      hasAnyStepEdge: false,
+    };
+  }
+
+  const maxW = Math.max(...inputs.map((i) => i.widthMm));
+  const maxH = Math.max(...inputs.map((i) => i.heightMm));
+
+  // If stripMode is requested, prefer unrotated 1-row horizontal packing (zero staircase when heights match).
+  if (stripMode) {
+    const canFitUnrotatedSingle = maxW <= availW + 0.05 && maxH <= availH + 0.05;
+    const canFitRotatedSingle = allowRotation && maxH <= availW + 0.05 && maxW <= availH + 0.05;
+
+    // Count how many unrotated sheets fit on sheet 1 vs rotated
+    const countFirstRow = (rot: boolean): number => {
+      let used = 0;
+      let count = 0;
+      for (let i = 0; i < inputs.length; i += 1) {
+        const w = rot ? inputs[i].heightMm : inputs[i].widthMm;
+        const h = rot ? inputs[i].widthMm : inputs[i].heightMm;
+        if (h > availH + 0.05 || w > availW + 0.05) {
+          if (count === 0) return 0;
+          break;
+        }
+        const nextUsed = count === 0 ? w : used + gapMm + w;
+        if (nextUsed <= availW + 0.05) {
+          used = nextUsed;
+          count += 1;
+        } else {
+          break;
+        }
+      }
+      return count;
+    };
+
+    const unrotCount = countFirstRow(false);
+    const rotCount = allowRotation ? countFirstRow(true) : 0;
+
+    // Prefer unrotated whenever it fits >= 2 spreads OR when rotated doesn't strictly fit more.
+    // Unrotated gives zero staircase on ALL 4 sides because height is constant across Model 2 sheets!
+    const rotated90 =
+      unrotCount === 0 && rotCount > 0
+        ? true
+        : allowRotation && unrotCount === 1 && rotCount >= 2
+          ? true
+          : allowRotation && !canFitUnrotatedSingle && canFitRotatedSingle
+            ? true
+            : false;
+
+    const a4Sheets: A4ComposedSheet[] = [];
+    let cursor = 0;
+    while (cursor < inputs.length) {
+      const batch: Array<{ item: A4SheetCellInput; arrIdx: number; pw: number; ph: number }> = [];
+      let rowW = 0;
+      let rowMaxH = 0;
+
+      while (cursor < inputs.length) {
+        const item = inputs[cursor];
+        const pw = rotated90 ? item.heightMm : item.widthMm;
+        const ph = rotated90 ? item.widthMm : item.heightMm;
+        const nextW = batch.length === 0 ? pw : rowW + gapMm + pw;
+        if (batch.length > 0 && nextW > availW + 0.05) {
+          break;
+        }
+        batch.push({ item, arrIdx: cursor, pw, ph });
+        rowW = nextW;
+        rowMaxH = Math.max(rowMaxH, ph);
+        cursor += 1;
+        if (batch.length === 1 && pw > availW + 0.05) {
+          break;
+        }
+      }
+
+      const startX = Math.max(0, (sheetW - rowW) / 2);
+      const startY = Math.max(0, (sheetH - rowMaxH) / 2);
+      let x = startX;
+      let usedArea = 0;
+      const heights = batch.map((b) => b.ph);
+      const minH = Math.min(...heights);
+      const maxBh = Math.max(...heights);
+      const stepDeltaMm = Number((maxBh - minH).toFixed(2));
+      const hasStepEdge = stepDeltaMm > 0.05;
+
+      const slots: A4PlacedSlot[] = batch.map((b) => {
+        // Align shared bottom edge when rotated heights differ slightly (top-left Y grows downward)
+        const slotY = startY + (rowMaxH - b.ph);
+        const slot: A4PlacedSlot = {
+          sheetIndex: b.item.sheetIndex,
+          sheetArrayIndex: b.arrIdx,
+          xMm: Number(x.toFixed(3)),
+          yMm: Number(slotY.toFixed(3)),
+          placedWidthMm: Number(b.pw.toFixed(3)),
+          placedHeightMm: Number(b.ph.toFixed(3)),
+          srcWidthMm: b.item.widthMm,
+          srcHeightMm: b.item.heightMm,
+          trimWidthMm: b.item.trimWidthMm,
+          trimHeightMm: b.item.trimHeightMm,
+          creepOffsetMm: b.item.creepOffsetMm,
+          rotated90,
+        };
+        x += b.pw + gapMm;
+        usedArea += b.pw * b.ph;
+        return slot;
+      });
+
+      a4Sheets.push({
+        a4Index: a4Sheets.length + 1,
+        slots,
+        groupWidthMm: Number(rowW.toFixed(2)),
+        groupHeightMm: Number(rowMaxH.toFixed(2)),
+        usedAreaMm2: Number(usedArea.toFixed(1)),
+        hasStepEdge,
+        stepDeltaMm,
+      });
+    }
+
+    const firstSheet = a4Sheets[0];
+    const printableArea = availW * availH;
+    const perSheetMax = Math.max(...a4Sheets.map((s) => s.slots.length));
+    const maxGroupW = Math.max(...a4Sheets.map((s) => s.groupWidthMm));
+    const maxGroupH = Math.max(...a4Sheets.map((s) => s.groupHeightMm));
+    const fitsInsideMargin = maxGroupW <= availW + 0.05 && maxGroupH <= availH + 0.05;
+    const avgFill =
+      a4Sheets.reduce((sum, s) => sum + s.usedAreaMm2 / (sheetW * sheetH), 0) /
+      a4Sheets.length;
+
+    return {
+      sheetWidthMm: sheetW,
+      sheetHeightMm: sheetH,
+      marginMm,
+      gapMm,
+      stripMode: true,
+      rotated90,
+      cols: perSheetMax,
+      rows: 1,
+      perSheetMax,
+      a4Sheets,
+      fillPercent: Number(
+        Math.min(100, (firstSheet.usedAreaMm2 / Math.max(1, printableArea)) * 100).toFixed(1)
+      ),
+      totalFillPercent: Number(Math.min(100, avgFill * 100).toFixed(1)),
+      unusedHorizontalMm: Number(Math.max(0, availW - maxGroupW).toFixed(1)),
+      unusedVerticalMm: Number(Math.max(0, availH - maxGroupH).toFixed(1)),
+      fitsInsideMargin,
+      hasAnyStepEdge: a4Sheets.some((s) => s.hasStepEdge),
+    };
+  }
+
+  // Standard uniform grid mode (Model 1 or explicit grid)
+  const grid = computeNupGrid(maxW, maxH, {
+    marginMm,
+    gapMm,
+    forceLandscape: true,
+    allowRotation,
+  });
+
+  const a4Sheets: A4ComposedSheet[] = [];
+  for (let start = 0; start < inputs.length; start += grid.perSheet) {
+    const end = Math.min(inputs.length, start + grid.perSheet);
+    const slots: A4PlacedSlot[] = [];
+    let usedArea = 0;
+    for (let i = start; i < end; i += 1) {
+      const item = inputs[i];
+      const slotIdx = i - start;
+      const col = slotIdx % grid.cols;
+      const row = Math.floor(slotIdx / grid.cols);
+      const cellX = grid.offsetXMm + col * (grid.placedWidthMm + grid.gapMm);
+      const cellY = grid.offsetYMm + row * (grid.placedHeightMm + grid.gapMm);
+      const pw = grid.rotated90 ? item.heightMm : item.widthMm;
+      const ph = grid.rotated90 ? item.widthMm : item.heightMm;
+      // Center narrower Model 2 spread inside its uniform cell when not in strip mode
+      const dxInCell = (grid.placedWidthMm - pw) / 2;
+      const dyInCell = (grid.placedHeightMm - ph) / 2;
+      slots.push({
+        sheetIndex: item.sheetIndex,
+        sheetArrayIndex: i,
+        xMm: Number((cellX + dxInCell).toFixed(3)),
+        yMm: Number((cellY + dyInCell).toFixed(3)),
+        placedWidthMm: Number(pw.toFixed(3)),
+        placedHeightMm: Number(ph.toFixed(3)),
+        srcWidthMm: item.widthMm,
+        srcHeightMm: item.heightMm,
+        trimWidthMm: item.trimWidthMm,
+        trimHeightMm: item.trimHeightMm,
+        creepOffsetMm: item.creepOffsetMm,
+        rotated90: grid.rotated90,
+      });
+      usedArea += pw * ph;
+    }
+
+    const widths = slots.map((s) => s.placedWidthMm);
+    const heights = slots.map((s) => s.placedHeightMm);
+    const wDelta = Math.max(...widths) - Math.min(...widths);
+    const hDelta = Math.max(...heights) - Math.min(...heights);
+    const stepDeltaMm = Number(Math.max(wDelta, hDelta).toFixed(2));
+
+    a4Sheets.push({
+      a4Index: a4Sheets.length + 1,
+      slots,
+      groupWidthMm: Number((grid.cols * grid.placedWidthMm + (grid.cols - 1) * grid.gapMm).toFixed(2)),
+      groupHeightMm: Number((grid.rows * grid.placedHeightMm + (grid.rows - 1) * grid.gapMm).toFixed(2)),
+      usedAreaMm2: Number(usedArea.toFixed(1)),
+      hasStepEdge: stepDeltaMm > 0.05 && a4Sheets.length >= 0 && slots.length > 1 && grid.rows > 1,
+      stepDeltaMm,
+    });
+  }
+
+  const firstSheet = a4Sheets[0];
+  const printableArea = availW * availH;
+  const maxGroupW = Math.max(...a4Sheets.map((s) => s.groupWidthMm));
+  const maxGroupH = Math.max(...a4Sheets.map((s) => s.groupHeightMm));
+  const avgFill =
+    a4Sheets.reduce((sum, s) => sum + s.usedAreaMm2 / (sheetW * sheetH), 0) /
+    a4Sheets.length;
+
+  return {
+    sheetWidthMm: sheetW,
+    sheetHeightMm: sheetH,
+    marginMm,
+    gapMm,
+    stripMode: false,
+    rotated90: grid.rotated90,
+    cols: grid.cols,
+    rows: grid.rows,
+    perSheetMax: grid.perSheet,
+    a4Sheets,
+    fillPercent: Number(
+      Math.min(100, (firstSheet.usedAreaMm2 / Math.max(1, printableArea)) * 100).toFixed(1)
+    ),
+    totalFillPercent: Number(Math.min(100, avgFill * 100).toFixed(1)),
+    unusedHorizontalMm: Number(Math.max(0, availW - maxGroupW).toFixed(1)),
+    unusedVerticalMm: Number(Math.max(0, availH - maxGroupH).toFixed(1)),
+    fitsInsideMargin: grid.fitsInsideMargin,
+    hasAnyStepEdge: a4Sheets.some((s) => s.hasStepEdge),
+  };
+}
+
+/**
+ * Mirrors a front-side placed slot around the A4 sheet center for exact duplex alignment,
+ * supporting both equal-width grids and variable-width Model 2 horizontal strips.
+ */
+export function mirrorA4SlotForBack(
+  slot: A4PlacedSlot,
+  a4WidthMm: number,
+  a4HeightMm: number,
+  duplexFlip: 'short-edge' | 'long-edge'
+): { xMm: number; yMm: number } {
+  if (duplexFlip === 'short-edge') {
+    return {
+      xMm: Number((a4WidthMm - (slot.xMm + slot.placedWidthMm)).toFixed(3)),
+      yMm: slot.yMm,
+    };
+  }
+  return {
+    xMm: slot.xMm,
+    yMm: Number((a4HeightMm - (slot.yMm + slot.placedHeightMm)).toFixed(3)),
+  };
+}
+
+/**
+ * Computes target base (cover) spread width/height in mm to maximize area usage on landscape A4,
+ * anchored to the widest spread (sheet 1, cover) so no inner sheet ever overflows safe margins.
+ */
+export function computeA4AutoFitTarget(params: {
+  baseSheetWidthMm: number;
+  baseSheetHeightMm: number;
+  bleedMm: number;
+  marginMm: number;
+  gapMm: number;
+  cols: number;
+  rows: number;
+  rotated90: boolean;
+  mode: 'uniform' | 'fit-x' | 'fit-y';
+}): { targetSheetWidthMm: number; targetSheetHeightMm: number; scalePercent: number } {
+  const {
+    baseSheetWidthMm,
+    baseSheetHeightMm,
+    bleedMm,
+    marginMm,
+    gapMm,
+    cols,
+    rows,
+    rotated90,
+    mode,
+  } = params;
+
+  const availW = Math.max(10, A4_LANDSCAPE_MM.width - marginMm * 2);
+  const availH = Math.max(10, A4_LANDSCAPE_MM.height - marginMm * 2);
+  const safeCols = Math.max(1, cols);
+  const safeRows = Math.max(1, rows);
+
+  const maxPlacedW = Math.max(10, (availW - (safeCols - 1) * gapMm) / safeCols);
+  const maxPlacedH = Math.max(10, (availH - (safeRows - 1) * gapMm) / safeRows);
+  const maxSheetW = Math.max(45, (rotated90 ? maxPlacedH : maxPlacedW) - bleedMm * 2);
+  const maxSheetH = Math.max(45, (rotated90 ? maxPlacedW : maxPlacedH) - bleedMm * 2);
+
+  if (mode === 'fit-x') {
+    const targetW = Number(Math.min(600, maxSheetW).toFixed(1));
+    return {
+      targetSheetWidthMm: targetW,
+      targetSheetHeightMm: Number(baseSheetHeightMm.toFixed(1)),
+      scalePercent: Number(((targetW / Math.max(1, baseSheetWidthMm)) * 100).toFixed(1)),
+    };
+  }
+
+  if (mode === 'fit-y') {
+    const targetH = Number(Math.min(600, maxSheetH).toFixed(1));
+    return {
+      targetSheetWidthMm: Number(baseSheetWidthMm.toFixed(1)),
+      targetSheetHeightMm: targetH,
+      scalePercent: Number(((targetH / Math.max(1, baseSheetHeightMm)) * 100).toFixed(1)),
+    };
+  }
+
+  const ratio = Math.min(
+    maxSheetW / Math.max(1, baseSheetWidthMm),
+    maxSheetH / Math.max(1, baseSheetHeightMm)
+  );
+  const targetW = Number(Math.max(45, Math.min(600, baseSheetWidthMm * ratio)).toFixed(1));
+  const targetH = Number(Math.max(45, Math.min(600, baseSheetHeightMm * ratio)).toFixed(1));
+  return {
+    targetSheetWidthMm: targetW,
+    targetSheetHeightMm: targetH,
+    scalePercent: Number((ratio * 100).toFixed(1)),
+  };
 }
 
 /**
@@ -332,29 +763,38 @@ function drawCellPrintMarks(
   slotHPt: number,
   bleedPt: number,
   rotated90: boolean,
-  includeCropMarks: boolean,
+  cutLineStyle: CutLineStyle,
+  cutLineWidthPt: number,
   includeFoldMarks: boolean
 ): void {
   const trimX = slotXPt + bleedPt;
   const trimY = slotYPt + bleedPt;
   const trimW = Math.max(1, slotWPt - bleedPt * 2);
   const trimH = Math.max(1, slotHPt - bleedPt * 2);
-  const cutColor = rgb(0.45, 0.45, 0.45);
+  const cutColor = rgb(0.42, 0.42, 0.42);
   const foldColor = rgb(0.5, 0.5, 0.5);
+  const safeWidth = Math.max(0.1, Math.min(1.2, cutLineWidthPt));
 
-  // Subtle dashed trim line (clean visual cut guide directly on the A4 sheet)
-  if (includeCropMarks) {
-    page.drawRectangle({
-      x: trimX,
-      y: trimY,
-      width: trimW,
-      height: trimH,
-      borderColor: cutColor,
-      borderWidth: 0.3,
-      borderDashArray: [2.5, 2],
-      opacity: 0,
-      borderOpacity: 0.72,
-    });
+  if (cutLineStyle !== 'none') {
+    if (cutLineStyle !== 'corner-ticks') {
+      const dashArray =
+        cutLineStyle === 'dashed'
+          ? [2.5, 2]
+          : cutLineStyle === 'dash-dot'
+            ? [4, 1.8, 0.8, 1.8]
+            : undefined;
+      page.drawRectangle({
+        x: trimX,
+        y: trimY,
+        width: trimW,
+        height: trimH,
+        borderColor: cutColor,
+        borderWidth: safeWidth,
+        ...(dashArray ? { borderDashArray: dashArray } : {}),
+        opacity: 0,
+        borderOpacity: 0.78,
+      });
+    }
 
     // Short crisp corner ticks just outside bleed boundary
     const tick = 1.8 * MM_TO_PT;
@@ -369,14 +809,14 @@ function drawCellPrintMarks(
       page.drawLine({
         start: { x: cx + sx * (bleedPt + gap), y: cy },
         end: { x: cx + sx * (bleedPt + gap + tick), y: cy },
-        thickness: 0.35,
+        thickness: safeWidth,
         color: cutColor,
         opacity: 0.85,
       });
       page.drawLine({
         start: { x: cx, y: cy + sy * (bleedPt + gap) },
         end: { x: cx, y: cy + sy * (bleedPt + gap + tick) },
-        thickness: 0.35,
+        thickness: safeWidth,
         color: cutColor,
         opacity: 0.85,
       });
@@ -392,15 +832,14 @@ function drawCellPrintMarks(
       page.drawLine({
         start: { x: fx, y: trimY - bleedPt - foldGap },
         end: { x: fx, y: trimY - bleedPt - foldGap - foldLen },
-        thickness: 0.35,
+        thickness: safeWidth,
         color: foldColor,
-        borderDashArray: undefined,
         opacity: 0.85,
-      } as Parameters<PDFPage['drawLine']>[0]);
+      });
       page.drawLine({
         start: { x: fx, y: trimY + trimH + bleedPt + foldGap },
         end: { x: fx, y: trimY + trimH + bleedPt + foldGap + foldLen },
-        thickness: 0.35,
+        thickness: safeWidth,
         color: foldColor,
         opacity: 0.85,
       });
@@ -409,14 +848,14 @@ function drawCellPrintMarks(
       page.drawLine({
         start: { x: trimX - bleedPt - foldGap, y: fy },
         end: { x: trimX - bleedPt - foldGap - foldLen, y: fy },
-        thickness: 0.35,
+        thickness: safeWidth,
         color: foldColor,
         opacity: 0.85,
       });
       page.drawLine({
         start: { x: trimX + trimW + bleedPt + foldGap, y: fy },
         end: { x: trimX + trimW + bleedPt + foldGap + foldLen, y: fy },
-        thickness: 0.35,
+        thickness: safeWidth,
         color: foldColor,
         opacity: 0.85,
       });
@@ -457,81 +896,87 @@ export async function attachProjectAndApplyNup(
 
   const srcDoc = await PDFDocument.load(sourcePdfBytes);
   let targetDoc: PDFDocument = srcDoc;
-  let appliedGrid: NupGridLayout | null = null;
+  let appliedSummary: string | null = null;
 
   if (shouldNup && srcDoc.getPageCount() >= 2) {
-    const firstSize = srcDoc.getPage(0).getSize();
-    const cellWMm = firstSize.width * PT_TO_MM;
-    const cellHMm = firstSize.height * PT_TO_MM;
-    const bleedMm = compositionMeta?.bleedMm ?? 0;
-
-    const grid = computeNupGrid(cellWMm, cellHMm, {
-      marginMm: 8,
-      gapMm: 3,
-      forceLandscape: true,
-      allowRotation: true,
+    const effCut = getEffectiveA4CutSettings(project.settings, {
+      cutLineStyle: options.includeCropMarks ? options.cutLineStyle : 'none',
+      cutLineWidthPt: options.cutLineWidthPt,
+      printerMarginMm: options.printerMarginMm,
+      nupGapMm: options.nupGapMm,
+      nupStripMode: options.nupStripMode,
+      creepMode: options.creepMode,
     });
-
-    appliedGrid = grid;
-    const nupDoc = await PDFDocument.create();
-    const labelFont = await nupDoc.embedFont(StandardFonts.Helvetica);
+    const activeCutStyle: CutLineStyle = options.includeCropMarks
+      ? effCut.cutLineStyle === 'none'
+        ? 'dashed'
+        : effCut.cutLineStyle
+      : 'none';
+    const bleedMm = compositionMeta?.bleedMm ?? 0;
 
     const pageCount = srcDoc.getPageCount();
     const sheetPairCount = Math.floor(pageCount / 2);
-    const a4WPt = grid.sheetWidthMm * MM_TO_PT;
-    const a4HPt = grid.sheetHeightMm * MM_TO_PT;
-    const srcWPt = grid.cellWidthMm * MM_TO_PT;
-    const srcHPt = grid.cellHeightMm * MM_TO_PT;
-    const slotWPt = grid.placedWidthMm * MM_TO_PT;
-    const slotHPt = grid.placedHeightMm * MM_TO_PT;
-    const gapPt = grid.gapMm * MM_TO_PT;
-    const offsetXPt = grid.offsetXMm * MM_TO_PT;
-    const offsetYPt = grid.offsetYMm * MM_TO_PT;
+    const impositionSheets = calculateSaddleStitchImposition(
+      sheetPairCount,
+      project.settings.creepPerSheetMm
+    );
+
+    const cellInputs: A4SheetCellInput[] = [];
+    for (let i = 0; i < sheetPairCount; i += 1) {
+      const sz = srcDoc.getPage(i * 2).getSize();
+      const widthMm = sz.width * PT_TO_MM;
+      const heightMm = sz.height * PT_TO_MM;
+      const creepOffsetMm = impositionSheets[i]?.creepOffsetMm ?? 0;
+      const trim = computeSheetTrimDimensions(project.settings, creepOffsetMm, effCut.creepMode);
+      cellInputs.push({
+        sheetIndex: i + 1,
+        widthMm,
+        heightMm,
+        trimWidthMm: trim.sheetWidthMm,
+        trimHeightMm: trim.sheetHeightMm,
+        creepOffsetMm,
+      });
+    }
+
+    const plan = computeA4SheetsLayout(cellInputs, {
+      marginMm: effCut.printerMarginMm,
+      gapMm: effCut.nupGapMm,
+      stripMode: effCut.stripMode,
+      allowRotation: true,
+    });
+
+    appliedSummary = `A4 ${plan.cols}x${plan.rows}${plan.rotated90 ? ' R90' : ''}${plan.stripMode ? ' STRIP' : ''}`;
+    const nupDoc = await PDFDocument.create();
+    const labelFont = await nupDoc.embedFont(StandardFonts.Helvetica);
+
+    const a4WPt = plan.sheetWidthMm * MM_TO_PT;
+    const a4HPt = plan.sheetHeightMm * MM_TO_PT;
     const bleedPt = bleedMm * MM_TO_PT;
 
     const embeddedPages = await nupDoc.embedPages(srcDoc.getPages());
 
-    interface SheetPairSpec {
-      a4Index: number;
-      groupStart: number;
-      groupEnd: number;
-    }
-
-    const groups: SheetPairSpec[] = [];
-    for (let groupStart = 0; groupStart < sheetPairCount; groupStart += grid.perSheet) {
-      groups.push({
-        a4Index: groups.length + 1,
-        groupStart,
-        groupEnd: Math.min(sheetPairCount, groupStart + grid.perSheet),
-      });
-    }
-
-    const renderGroupSide = (group: SheetPairSpec, side: 'front' | 'back') => {
+    const renderGroupSide = (sheetPlan: A4ComposedSheet, side: 'front' | 'back') => {
       const targetPage = nupDoc.addPage([a4WPt, a4HPt]);
       const dx = side === 'back' ? shiftXPt : 0;
       const dy = side === 'back' ? shiftYPt : 0;
 
-      for (let s = group.groupStart; s < group.groupEnd; s += 1) {
-        const slotIdx = s - group.groupStart;
-        const col = slotIdx % grid.cols;
-        const row = Math.floor(slotIdx / grid.cols);
+      for (const slot of sheetPlan.slots) {
+        const posMm =
+          side === 'back'
+            ? mirrorA4SlotForBack(slot, plan.sheetWidthMm, plan.sheetHeightMm, options.duplexFlip)
+            : { xMm: slot.xMm, yMm: slot.yMm };
 
-        const actualCol =
-          side === 'back' && options.duplexFlip === 'short-edge'
-            ? grid.cols - 1 - col
-            : col;
-        const actualRow =
-          side === 'back' && options.duplexFlip === 'long-edge'
-            ? grid.rows - 1 - row
-            : row;
+        const slotWPt = slot.placedWidthMm * MM_TO_PT;
+        const slotHPt = slot.placedHeightMm * MM_TO_PT;
+        const srcWPt = slot.srcWidthMm * MM_TO_PT;
+        const srcHPt = slot.srcHeightMm * MM_TO_PT;
+        const slotX = posMm.xMm * MM_TO_PT + dx;
+        // Convert top-down yMm to bottom-up PDF coordinates
+        const slotY = a4HPt - (posMm.yMm + slot.placedHeightMm) * MM_TO_PT + dy;
 
-        const slotX = offsetXPt + actualCol * (slotWPt + gapPt) + dx;
-        const slotY =
-          a4HPt - offsetYPt - (actualRow + 1) * slotHPt - actualRow * gapPt + dy;
+        const embedded = embeddedPages[side === 'front' ? slot.sheetArrayIndex * 2 : slot.sheetArrayIndex * 2 + 1];
 
-        const embedded = embeddedPages[side === 'front' ? s * 2 : s * 2 + 1];
-
-        if (grid.rotated90) {
+        if (slot.rotated90) {
           // 90deg CCW rotation places (0,0) at bottom-right of slot [slotX+srcH, slotY]
           targetPage.drawPage(embedded, {
             x: slotX + srcHPt,
@@ -556,8 +1001,9 @@ export async function attachProjectAndApplyNup(
           slotWPt,
           slotHPt,
           bleedPt,
-          grid.rotated90,
-          options.includeCropMarks,
+          slot.rotated90,
+          activeCutStyle,
+          effCut.cutLineWidthPt,
           options.includeFoldMarks
         );
       }
@@ -577,14 +1023,17 @@ export async function attachProjectAndApplyNup(
       if (options.includeSheetLabels) {
         const sideTag = side === 'front' ? 'FRONT' : 'BACK';
         const flipTag = options.duplexFlip === 'short-edge' ? 'SHORT-EDGE' : 'LONG-EDGE';
+        const modeTag = effCut.creepMode === 'trim-width' ? 'TRIM-CREEP' : 'SHIFT-CREEP';
+        const firstNum = sheetPlan.slots[0]?.sheetIndex ?? 1;
+        const lastNum = sheetPlan.slots[sheetPlan.slots.length - 1]?.sheetIndex ?? firstNum;
         const shiftInfo =
           side === 'back' && (shiftXPt !== 0 || shiftYPt !== 0)
             ? ` | dx=${clampShift(options.duplexOffsetXMm).toFixed(1)} dy=${clampShift(options.duplexOffsetYMm).toFixed(1)}mm`
             : '';
-        const slug = `A4 ${grid.cols}x${grid.rows}${grid.rotated90 ? ' R90' : ''} | S${group.a4Index}/${groups.length} ${sideTag} | L:${group.groupStart + 1}-${group.groupEnd}/${sheetPairCount} | ${flipTag} | 100%${shiftInfo}`;
+        const slug = `A4 ${plan.stripMode ? 'STRIP' : `${plan.cols}x${plan.rows}`}${plan.rotated90 ? ' R90' : ''} | S${sheetPlan.a4Index}/${plan.a4Sheets.length} ${sideTag} | L:${firstNum}-${lastNum}/${sheetPairCount} | ${modeTag} | ${flipTag} | 100%${shiftInfo}`;
         targetPage.drawText(slug, {
-          x: 8 * MM_TO_PT,
-          y: 3.9 * MM_TO_PT,
+          x: Math.max(4, effCut.printerMarginMm) * MM_TO_PT,
+          y: Math.max(2.5, Math.min(4.2, effCut.printerMarginMm * 0.5)) * MM_TO_PT,
           size: 5.5,
           font: labelFont,
           color: rgb(0.45, 0.45, 0.45),
@@ -592,6 +1041,7 @@ export async function attachProjectAndApplyNup(
       }
     };
 
+    const groups = plan.a4Sheets;
     if (sideFilter === 'test-sheet') {
       if (groups.length > 0) {
         renderGroupSide(groups[0], 'front');
@@ -675,8 +1125,8 @@ export async function attachProjectAndApplyNup(
   targetDoc.setTitle(project.title || 'Chapbook');
   targetDoc.setAuthor(project.author || '');
   targetDoc.setSubject(
-    appliedGrid
-      ? `Strofa A4 (${appliedGrid.cols}x${appliedGrid.rows}${appliedGrid.rotated90 ? ' R90' : ''}) duplex chapbook`
+    appliedSummary
+      ? `Strofa ${appliedSummary} duplex chapbook`
       : 'Strofa poetry chapbook'
   );
   targetDoc.setCreator('Strofa Chapbook Studio');

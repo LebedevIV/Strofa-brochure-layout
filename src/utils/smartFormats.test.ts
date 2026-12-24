@@ -6,15 +6,23 @@ import { PDFDocument } from 'pdf-lib';
 import { PAPER_FORMATS, type PdfExportOptions } from '../types/chapbook';
 import { createEmptyChapbookProject } from '../data/defaultChapbook';
 import {
+  applyGeometryResize,
   computePrintGeometry,
+  computeSheetTrimDimensions,
+  getEffectiveA4CutSettings,
+  getEffectiveCreepMode,
   getRecommendedSettingsForFormat,
+  sanitizeImportedChapbookProject,
   sanitizePageStyle,
 } from './imposition';
 import { runPreflightChecks } from './preflight';
 import {
   attachProjectAndApplyNup,
+  computeA4AutoFitTarget,
+  computeA4SheetsLayout,
   computeNupGrid,
   extractProjectFromPdfBytes,
+  mirrorA4SlotForBack,
 } from './pdfProjectArchive';
 import { exportChapbookToPdf } from './pdfExporter';
 import { exportChapbookToDocxBytes } from './docxExporter';
@@ -238,3 +246,172 @@ test('exportChapbookToDocxBytes produces valid .docx readable by bulkImport pars
   const parsedPoems = parseBulkPoemsFromText(extractedText);
   assert.ok(parsedPoems.some((p) => p.body.includes('Птицы тихо говорят')));
 });
+
+test('Model 2 trim-width creep narrows inner sheets while keeping cover full width and zero text shift', () => {
+  const proj = createEmptyChapbookProject('Модель 2', 'Автор', 4, 'local', 'Автор', 'a7-half');
+  // Unset creepMode now defaults to Model 2 (trim-width) with 1-row strip & 0 mm gap
+  assert.equal(getEffectiveCreepMode(proj.settings), 'trim-width');
+  const defCut = getEffectiveA4CutSettings(proj.settings);
+  assert.equal(defCut.creepMode, 'trim-width');
+  assert.equal(defCut.stripMode, true);
+  assert.equal(defCut.nupGapMm, 0);
+
+  proj.settings.creepPerSheetMm = 0.5;
+
+  const s1 = computeSheetTrimDimensions(proj.settings, 0);
+  const s4 = computeSheetTrimDimensions(proj.settings, 1.5);
+  assert.equal(s1.sheetWidthMm, 105);
+  assert.equal(s1.contentCreepShiftMm, 0);
+  assert.equal(s1.widthReductionMm, 0);
+
+  // Sheet 4: creep 1.5 mm per half-sheet => 3 mm narrower total spread
+  assert.equal(s4.sheetWidthMm, 102);
+  assert.equal(s4.pageWidthMm, 51);
+  assert.equal(s4.contentCreepShiftMm, 0);
+  assert.equal(s4.widthReductionMm, 3);
+
+  // Sanitizer preserves Model 2 & custom cut-line settings safely
+  const sanitized = sanitizeImportedChapbookProject({
+    ...proj,
+    settings: {
+      ...proj.settings,
+      creepMode: 'trim-width',
+      cutLineStyle: 'dash-dot',
+      cutLineWidthPt: 0.45,
+      printerMarginMm: 10,
+      nupGapMm: 0,
+      nupStripMode: true,
+      resizeStrategy: 'pad-margins',
+    },
+  });
+  assert.equal(sanitized.settings.creepMode, 'trim-width');
+  assert.equal(sanitized.settings.cutLineStyle, 'dash-dot');
+  assert.equal(sanitized.settings.cutLineWidthPt, 0.45);
+  assert.equal(sanitized.settings.printerMarginMm, 10);
+  assert.equal(sanitized.settings.nupGapMm, 0);
+  assert.equal(sanitized.settings.nupStripMode, true);
+  assert.equal(sanitized.settings.resizeStrategy, 'pad-margins');
+});
+
+test('computeA4SheetsLayout packs variable-width Model 2 spreads flush in one row with exact duplex mirroring', () => {
+  const inputs = [
+    { sheetIndex: 1, widthMm: 92, heightMm: 74, trimWidthMm: 92, trimHeightMm: 74, creepOffsetMm: 0 },
+    { sheetIndex: 2, widthMm: 89, heightMm: 74, trimWidthMm: 89, trimHeightMm: 74, creepOffsetMm: 1.5 },
+    { sheetIndex: 3, widthMm: 86, heightMm: 74, trimWidthMm: 86, trimHeightMm: 74, creepOffsetMm: 3.0 },
+  ];
+  const plan = computeA4SheetsLayout(inputs, {
+    marginMm: 8,
+    gapMm: 0,
+    stripMode: true,
+    allowRotation: true,
+  });
+
+  assert.equal(plan.stripMode, true);
+  assert.equal(plan.rotated90, false);
+  assert.equal(plan.rows, 1);
+  assert.equal(plan.a4Sheets.length, 1);
+  assert.equal(plan.hasAnyStepEdge, false, 'Unrotated constant-height horizontal strip must have zero staircase');
+
+  const slots = plan.a4Sheets[0].slots;
+  // Adjacent flush placement (gap = 0)
+  assert.ok(Math.abs(slots[1].xMm - (slots[0].xMm + slots[0].placedWidthMm)) < 0.01);
+  assert.ok(Math.abs(slots[2].xMm - (slots[1].xMm + slots[1].placedWidthMm)) < 0.01);
+  // Shared top & bottom edges
+  assert.equal(slots[0].yMm, slots[1].yMm);
+  assert.equal(slots[1].yMm, slots[2].yMm);
+
+  // Exact short-edge duplex mirroring around 297 mm center
+  for (const slot of slots) {
+    const back = mirrorA4SlotForBack(slot, plan.sheetWidthMm, plan.sheetHeightMm, 'short-edge');
+    assert.ok(Math.abs(back.xMm + slot.placedWidthMm - (297 - slot.xMm)) < 0.002);
+    assert.equal(back.yMm, slot.yMm);
+  }
+});
+
+test('applyGeometryResize supports pad-margins (preserves text column) and reflow (preserves margins), plus A4 auto-fit', () => {
+  const proj = createEmptyChapbookProject('AutoFit', 'Автор', 2, 'local', 'Автор', 'a7-half');
+  const oldPageW = proj.settings.sheetWidthMm / 2;
+  const oldTextW = oldPageW - proj.settings.marginInnerMm - proj.settings.marginOuterMm;
+  const oldTextH = proj.settings.sheetHeightMm - proj.settings.marginTopMm - proj.settings.marginBottomMm;
+
+  const padded = applyGeometryResize(proj.settings, 130, 90, 'pad-margins');
+  const newPaddedPageW = (padded.sheetWidthMm ?? 0) / 2;
+  const newPaddedTextW = newPaddedPageW - (padded.marginInnerMm ?? 0) - (padded.marginOuterMm ?? 0);
+  const newPaddedTextH = (padded.sheetHeightMm ?? 0) - (padded.marginTopMm ?? 0) - (padded.marginBottomMm ?? 0);
+  assert.ok(Math.abs(newPaddedTextW - oldTextW) < 0.25, 'pad-margins should keep text column width intact');
+  assert.ok(Math.abs(newPaddedTextH - oldTextH) < 0.25, 'pad-margins should keep text block height intact');
+
+  const reflowed = applyGeometryResize(proj.settings, 130, 90, 'reflow');
+  assert.equal(reflowed.marginInnerMm, proj.settings.marginInnerMm);
+  assert.equal(reflowed.marginOuterMm, proj.settings.marginOuterMm);
+  assert.equal(reflowed.marginTopMm, proj.settings.marginTopMm);
+  assert.equal(reflowed.marginBottomMm, proj.settings.marginBottomMm);
+
+  const fitUniform = computeA4AutoFitTarget({
+    baseSheetWidthMm: 105,
+    baseSheetHeightMm: 74,
+    bleedMm: 2,
+    marginMm: 8,
+    gapMm: 0,
+    cols: 2,
+    rows: 2,
+    rotated90: false,
+    mode: 'uniform',
+  });
+  assert.ok(fitUniform.targetSheetWidthMm > 105);
+  assert.ok((fitUniform.targetSheetWidthMm + 4) * 2 <= 297 - 16 + 0.2);
+
+  const fitY = computeA4AutoFitTarget({
+    baseSheetWidthMm: 105,
+    baseSheetHeightMm: 74,
+    bleedMm: 2,
+    marginMm: 8,
+    gapMm: 0,
+    cols: 2,
+    rows: 2,
+    rotated90: false,
+    mode: 'fit-y',
+  });
+  assert.equal(fitY.targetSheetWidthMm, 105);
+  assert.ok(fitY.targetSheetHeightMm > 74);
+});
+
+test('Model 2 strip PDF export embeds valid landscape A4 pages with custom cut-line settings', async () => {
+  const fonts = loadNodeFonts();
+  const project = createEmptyChapbookProject('A8 Модель 2', 'Автор', 3, 'local', 'Автор', 'a7-half');
+  project.settings.creepMode = 'trim-width';
+  project.settings.creepPerSheetMm = 0.6;
+  project.settings.nupStripMode = true;
+  project.settings.nupGapMm = 0;
+  project.settings.printerMarginMm = 10;
+  project.settings.cutLineStyle = 'dash-dot';
+  project.settings.cutLineWidthPt = 0.45;
+  project.settings.bleedMm = 0;
+  project.pages[0].title = 'Обложка';
+
+  const blob = await exportChapbookToPdf(
+    project,
+    {
+      mode: 'duplex-imposed',
+      renderEngine: 'vector',
+      duplexFlip: 'short-edge',
+      dpi: 300,
+      includeBleed: false,
+      includeCropMarks: true,
+      includeFoldMarks: true,
+      includeSheetLabels: true,
+      nupOnA4: true,
+      embedProjectSource: false,
+    },
+    undefined,
+    fonts
+  );
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  const pdf = await PDFDocument.load(bytes);
+  assert.equal(pdf.getPageCount(), 4, '3 narrow A8 spreads -> 2 A4 landscape sheets (4 sides)');
+  const sz = pdf.getPage(0).getSize();
+  assert.ok(Math.abs(sz.width * (25.4 / 72) - 297) < 0.5);
+  assert.ok(Math.abs(sz.height * (25.4 / 72) - 210) < 0.5);
+  assert.match(pdf.getSubject() || '', /STRIP/);
+});
+

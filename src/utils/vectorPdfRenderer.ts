@@ -114,6 +114,10 @@ export interface VectorPagePlacement {
   bleedMm: number;
   bleedAllSides?: boolean;
   creepShiftMm?: number;
+  /** Optional physical trimmed page width override (used by Model 2 trim-width creep). */
+  overridePageWidthMm?: number;
+  /** Optional physical trimmed page height override. */
+  overridePageHeightMm?: number;
 }
 
 /**
@@ -134,8 +138,8 @@ export function renderChapbookPageToVectorPdf(
   const rightBleed = placement.bleedAllSides || placement.side === 'right' ? bleedMm : 0;
   const trimX = placement.trimX;
   const trimY = placement.trimY;
-  const trimW = geom.pageWidthMm;
-  const trimH = geom.pageHeightMm;
+  const trimW = placement.overridePageWidthMm ?? geom.pageWidthMm;
+  const trimH = placement.overridePageHeightMm ?? geom.pageHeightMm;
 
   const bgRgb = hexToRgb(resolved.backgroundColor);
   const inkRgb = hexToRgb(resolved.textColor);

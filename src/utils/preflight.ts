@@ -186,7 +186,7 @@ export function runPreflightChecks(
       severity: 'error',
       code: 'cramped-margins',
       title: 'Слишком широкие поля для выбранного формата',
-      detail: `Полезная область набора всего ${Math.max(0, contentW).toFixed(1)}×${Math.max(0, contentH).toFixed(1)} мм при полосе ${geom.pageWidthMm}×${geom.pageHeightMm} мм. Уменьшите поля во вкладке «Макет и печать».`,
+      detail: `Полезная область набора всего ${Math.max(0, contentW).toFixed(1)}×${Math.max(0, contentH).toFixed(1)} мм при полосе ${geom.pageWidthMm}×${geom.pageHeightMm} мм. Уменьшите поля во вкладке «Макет и печать» или «Спуск полос».`,
     });
   }
 

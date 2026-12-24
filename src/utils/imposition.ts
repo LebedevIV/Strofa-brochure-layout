@@ -1,7 +1,10 @@
 import type {
+  A4ResizeStrategy,
   BookletSettings,
   BookletSpread,
   ChapbookPage,
+  CreepMode,
+  CutLineStyle,
   ImpositionSheet,
   PageIllustration,
   PageStyleOverrides,
@@ -62,6 +65,198 @@ export function computePrintGeometry(
     totalCreepMm,
     pdfSheetWidthMm: sheetWidthMm + (bleedMm + cropMarginMm) * 2,
     pdfSheetHeightMm: sheetHeightMm + (bleedMm + cropMarginMm) * 2,
+  };
+}
+
+export interface SheetTrimDimensionsMm {
+  sheetWidthMm: number;
+  sheetHeightMm: number;
+  pageWidthMm: number;
+  pageHeightMm: number;
+  /** Inward text shift applied inside the page renderer (0 in Model 2 because fore-edge is physically trimmed narrower). */
+  contentCreepShiftMm: number;
+  /** Total trim reduction across the spread width (2 × creepOffsetMm in Model 2, 0 in Model 1). */
+  widthReductionMm: number;
+}
+
+export function getEffectiveCreepMode(settings: Pick<BookletSettings, 'creepMode'>): CreepMode {
+  return settings.creepMode === 'shift-content' ? 'shift-content' : 'trim-width';
+}
+
+export function isValidCutLineStyle(value: unknown): value is CutLineStyle {
+  return (
+    value === 'dashed' ||
+    value === 'dash-dot' ||
+    value === 'solid' ||
+    value === 'corner-ticks' ||
+    value === 'none'
+  );
+}
+
+export interface EffectiveA4CutSettings {
+  cutLineStyle: CutLineStyle;
+  cutLineWidthPt: number;
+  printerMarginMm: number;
+  nupGapMm: number;
+  stripMode: boolean;
+  creepMode: CreepMode;
+}
+
+export function getEffectiveA4CutSettings(
+  settings: BookletSettings,
+  overrides?: {
+    cutLineStyle?: CutLineStyle;
+    cutLineWidthPt?: number;
+    printerMarginMm?: number;
+    nupGapMm?: number;
+    nupStripMode?: boolean;
+    creepMode?: CreepMode;
+  }
+): EffectiveA4CutSettings {
+  const creepMode = overrides?.creepMode ?? getEffectiveCreepMode(settings);
+  const rawStyle = overrides?.cutLineStyle ?? settings.cutLineStyle;
+  const cutLineStyle: CutLineStyle = isValidCutLineStyle(rawStyle)
+    ? rawStyle
+    : settings.showCropMarks
+      ? 'dashed'
+      : 'none';
+  const cutLineWidthPt = Number(
+    clampNumber(overrides?.cutLineWidthPt ?? settings.cutLineWidthPt ?? 0.3, 0.1, 1.2).toFixed(2)
+  );
+  const printerMarginMm = Number(
+    clampNumber(overrides?.printerMarginMm ?? settings.printerMarginMm ?? 8, 0, 25).toFixed(1)
+  );
+  const defaultGap = creepMode === 'trim-width' ? 0 : 3;
+  const nupGapMm = Number(
+    clampNumber(overrides?.nupGapMm ?? settings.nupGapMm ?? defaultGap, 0, 12).toFixed(1)
+  );
+  const stripMode =
+    overrides?.nupStripMode !== undefined
+      ? Boolean(overrides.nupStripMode)
+      : settings.nupStripMode !== undefined
+        ? Boolean(settings.nupStripMode)
+        : creepMode === 'trim-width';
+
+  return {
+    cutLineStyle,
+    cutLineWidthPt,
+    printerMarginMm,
+    nupGapMm,
+    stripMode,
+    creepMode,
+  };
+}
+
+/**
+ * Computes physical sheet & page trim dimensions for a given sheet's creep offset.
+ * - Model 1 ('shift-content'): uniform sheet width, text shifted inward by creepOffsetMm.
+ * - Model 2 ('trim-width'): inner sheets physically narrowed by creepOffsetMm per fore-edge
+ *   (2×creepOffsetMm total) so folded sheets align flush without trimming the fore-edge.
+ */
+export function computeSheetTrimDimensions(
+  settings: BookletSettings,
+  creepOffsetMm: number,
+  creepModeOverride?: CreepMode
+): SheetTrimDimensionsMm {
+  const baseSheetW = clampNumber(settings.sheetWidthMm, 45, 600);
+  const baseSheetH = clampNumber(settings.sheetHeightMm, 45, 600);
+  const basePageW = baseSheetW / 2;
+  const creepMode = creepModeOverride ?? getEffectiveCreepMode(settings);
+  const safeCreep = clampNumber(creepOffsetMm, 0, 40);
+
+  if (creepMode === 'trim-width' && safeCreep > 0) {
+    const minPageW = Math.min(basePageW, 15);
+    const maxReduction = Math.max(0, basePageW - minPageW);
+    const perHalfReduction = Math.min(safeCreep, maxReduction);
+    const pageWidthMm = Number((basePageW - perHalfReduction).toFixed(2));
+    const sheetWidthMm = Number((pageWidthMm * 2).toFixed(2));
+    return {
+      sheetWidthMm,
+      sheetHeightMm: baseSheetH,
+      pageWidthMm,
+      pageHeightMm: baseSheetH,
+      contentCreepShiftMm: 0,
+      widthReductionMm: Number((perHalfReduction * 2).toFixed(2)),
+    };
+  }
+
+  return {
+    sheetWidthMm: baseSheetW,
+    sheetHeightMm: baseSheetH,
+    pageWidthMm: basePageW,
+    pageHeightMm: baseSheetH,
+    contentCreepShiftMm: creepMode === 'trim-width' ? 0 : safeCreep,
+    widthReductionMm: 0,
+  };
+}
+
+/**
+ * Resizes the booklet sheet geometry cleanly WITHOUT distorting fonts or illustrations.
+ * - 'pad-margins': adds/removes width & height evenly in margins so the text column stays identical.
+ * - 'reflow': keeps margins intact (safely clamped if shrinking) so text naturally reflows.
+ */
+export function applyGeometryResize(
+  settings: BookletSettings,
+  targetSheetWidthMm: number,
+  targetSheetHeightMm: number,
+  strategy: A4ResizeStrategy
+): Partial<BookletSettings> {
+  const newSheetW = Number(clampNumber(targetSheetWidthMm, 45, 600).toFixed(1));
+  const newSheetH = Number(clampNumber(targetSheetHeightMm, 45, 600).toFixed(1));
+  const oldPageW = clampNumber(settings.sheetWidthMm, 45, 600) / 2;
+  const oldSheetH = clampNumber(settings.sheetHeightMm, 45, 600);
+  const newPageW = newSheetW / 2;
+
+  const deltaPageW = newPageW - oldPageW;
+  const deltaH = newSheetH - oldSheetH;
+  const minMargin = newPageW < 45 || newSheetH < 60 ? 2 : 3;
+  const minTextW = Math.min(18, newPageW * 0.45);
+  const minTextH = Math.min(20, newSheetH * 0.45);
+
+  let marginInnerMm = settings.marginInnerMm;
+  let marginOuterMm = settings.marginOuterMm;
+  let marginTopMm = settings.marginTopMm;
+  let marginBottomMm = settings.marginBottomMm;
+
+  if (strategy === 'pad-margins') {
+    marginInnerMm = settings.marginInnerMm + deltaPageW / 2;
+    marginOuterMm = settings.marginOuterMm + deltaPageW / 2;
+    marginTopMm = settings.marginTopMm + deltaH / 2;
+    marginBottomMm = settings.marginBottomMm + deltaH / 2;
+  }
+
+  // Clamp margins safely so text box never collapses
+  marginInnerMm = Math.max(minMargin, marginInnerMm);
+  marginOuterMm = Math.max(minMargin, marginOuterMm);
+  marginTopMm = Math.max(minMargin, marginTopMm);
+  marginBottomMm = Math.max(minMargin, marginBottomMm);
+
+  const maxHorizMargins = Math.max(minMargin * 2, newPageW - minTextW);
+  const horizSum = marginInnerMm + marginOuterMm;
+  if (horizSum > maxHorizMargins) {
+    const scale = maxHorizMargins / horizSum;
+    marginInnerMm *= scale;
+    marginOuterMm *= scale;
+  }
+
+  const maxVertMargins = Math.max(minMargin * 2, newSheetH - minTextH);
+  const vertSum = marginTopMm + marginBottomMm;
+  if (vertSum > maxVertMargins) {
+    const scale = maxVertMargins / vertSum;
+    marginTopMm *= scale;
+    marginBottomMm *= scale;
+  }
+
+  const round1 = (v: number) => Number(v.toFixed(1));
+  return {
+    formatId: 'custom',
+    sheetWidthMm: newSheetW,
+    sheetHeightMm: newSheetH,
+    marginInnerMm: round1(marginInnerMm),
+    marginOuterMm: round1(marginOuterMm),
+    marginTopMm: round1(marginTopMm),
+    marginBottomMm: round1(marginBottomMm),
+    resizeStrategy: strategy,
   };
 }
 
@@ -459,12 +654,39 @@ export function sanitizeImportedChapbookProject<T extends {
     illustration: sanitizePageIllustration(p.illustration, 220000),
   }));
 
+  const safeCreepMode: CreepMode | undefined =
+    safe.settings.creepMode === 'trim-width' || safe.settings.creepMode === 'shift-content'
+      ? safe.settings.creepMode
+      : undefined;
+  const safeCutLineStyle: CutLineStyle | undefined = isValidCutLineStyle(safe.settings.cutLineStyle)
+    ? safe.settings.cutLineStyle
+    : undefined;
+  const safeResizeStrategy: A4ResizeStrategy | undefined =
+    safe.settings.resizeStrategy === 'pad-margins' || safe.settings.resizeStrategy === 'reflow'
+      ? safe.settings.resizeStrategy
+      : undefined;
+
   return {
     ...safe,
     settings: {
       ...safe.settings,
       paperTint: safePaperTint,
       defaultTextColor: safeDefaultTextColor,
+      ...(safeCreepMode ? { creepMode: safeCreepMode } : {}),
+      ...(safeCutLineStyle ? { cutLineStyle: safeCutLineStyle } : {}),
+      ...(typeof safe.settings.cutLineWidthPt === 'number'
+        ? { cutLineWidthPt: Number(clampNumber(safe.settings.cutLineWidthPt, 0.1, 1.2).toFixed(2)) }
+        : {}),
+      ...(typeof safe.settings.printerMarginMm === 'number'
+        ? { printerMarginMm: Number(clampNumber(safe.settings.printerMarginMm, 0, 25).toFixed(1)) }
+        : {}),
+      ...(typeof safe.settings.nupGapMm === 'number'
+        ? { nupGapMm: Number(clampNumber(safe.settings.nupGapMm, 0, 12).toFixed(1)) }
+        : {}),
+      ...(typeof safe.settings.nupStripMode === 'boolean'
+        ? { nupStripMode: safe.settings.nupStripMode }
+        : {}),
+      ...(safeResizeStrategy ? { resizeStrategy: safeResizeStrategy } : {}),
     },
     pages: safePages,
   };

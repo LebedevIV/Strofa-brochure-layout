@@ -8,12 +8,21 @@ import {
 import {
   calculateSaddleStitchImposition,
   computePrintGeometry,
+  computeSheetTrimDimensions,
+  getEffectiveCreepMode,
   resolvePageStyle,
 } from '../utils/imposition';
+import { A4FitStudioPanel } from './A4FitStudioPanel';
+import {
+  FormatAndVolumeControls,
+  MarginsBleedControls,
+} from './PrintLayoutFields';
 
 interface ImpositionViewProps {
   pages: ChapbookPage[];
   settings: BookletSettings;
+  onUpdateSettings: (patch: Partial<BookletSettings>) => void;
+  onChangeSheetCount: (newSheetCount: number) => void;
   onSelectPageAndEdit: (pageNumber: number) => void;
   onOpenPdfExport: () => void;
 }
@@ -99,9 +108,12 @@ const MiniImposedHalf: React.FC<MiniImposedHalfProps> = ({
 export const ImpositionView: React.FC<ImpositionViewProps> = ({
   pages,
   settings,
+  onUpdateSettings,
+  onChangeSheetCount,
   onSelectPageAndEdit,
   onOpenPdfExport,
 }) => {
+  const creepMode = getEffectiveCreepMode(settings);
   const sheets = useMemo(
     () => calculateSaddleStitchImposition(settings.sheetCount, settings.creepPerSheetMm),
     [settings.sheetCount, settings.creepPerSheetMm]
@@ -194,6 +206,34 @@ export const ImpositionView: React.FC<ImpositionViewProps> = ({
           <span>Лист 1 — внешняя обложка, лист {sheets.length} — центральный разворот</span>
         </div>
 
+        {/* Shared Print Core: Format, Volume, Bleed & Collapsible Margins */}
+        <section
+          aria-label="Формат, объём и поля тетради"
+          className="p-4 sm:p-5 rounded-xl border border-[#DDD9CE] dark:border-[#262630] bg-white dark:bg-[#131317] space-y-4"
+        >
+          <FormatAndVolumeControls
+            settings={settings}
+            onUpdateSettings={onUpdateSettings}
+            onChangeSheetCount={onChangeSheetCount}
+            idPrefix="imposition"
+            layout="row"
+          />
+          <MarginsBleedControls
+            settings={settings}
+            onUpdateSettings={onUpdateSettings}
+            idPrefix="imposition"
+            showCreepInput={false}
+            collapsibleMargins
+          />
+        </section>
+
+        {/* Interactive A4 Fit Studio & Cut Lines Configurator */}
+        <A4FitStudioPanel
+          pages={pages}
+          settings={settings}
+          onUpdateSettings={onUpdateSettings}
+        />
+
         {/* Physical Sheets List */}
         <div className="space-y-6">
           {sheets.map((sheet) => {
@@ -201,6 +241,7 @@ export const ImpositionView: React.FC<ImpositionViewProps> = ({
             const frontRight = pageMap.get(sheet.front.rightPage) || pages[0];
             const backLeft = pageMap.get(sheet.back.leftPage) || pages[0];
             const backRight = pageMap.get(sheet.back.rightPage) || pages[0];
+            const sheetTrim = computeSheetTrimDimensions(settings, sheet.creepOffsetMm, creepMode);
 
             return (
               <section
@@ -222,7 +263,9 @@ export const ImpositionView: React.FC<ImpositionViewProps> = ({
                     </span>
                   </div>
                   <div className="font-mono-tabular text-[#6B6760] dark:text-[#9A9AA6]">
-                    Сдвиг на сгиб: +{sheet.creepOffsetMm.toFixed(2)} мм
+                    {creepMode === 'trim-width'
+                      ? `${sheetTrim.sheetWidthMm.toFixed(1)}×${sheetTrim.sheetHeightMm.toFixed(0)} мм (−${sheetTrim.widthReductionMm.toFixed(1)} мм)`
+                      : `Сдвиг на сгиб: +${sheet.creepOffsetMm.toFixed(2)} мм`}
                   </div>
                 </div>
 

@@ -12,6 +12,10 @@ export interface PageRenderOptions {
   bleedAllSides?: boolean;
   /** Inward shift toward spine in mm to compensate for saddle-stitch creep */
   creepShiftMm?: number;
+  /** Optional physical trimmed page width override (used by Model 2 trim-width creep). */
+  overridePageWidthMm?: number;
+  /** Optional physical trimmed page height override. */
+  overridePageHeightMm?: number;
   /** Subtle paper fiber texture for 3D realism (off for crisp vector-like PDF) */
   addPaperGrain?: boolean;
   /** Subtle inner spine shadow gradient for 3D booklet realism */
@@ -164,11 +168,14 @@ export function renderChapbookPageToCanvas(
   const bleedMm = options.bleedMm ?? 0;
   const creepMm = options.creepShiftMm ?? 0;
 
+  const effPageW = options.overridePageWidthMm ?? geom.pageWidthMm;
+  const effPageH = options.overridePageHeightMm ?? geom.pageHeightMm;
+
   // Bleed applies on top, bottom, and outer edge (or all 4 sides in single-page PDF mode)
   const leftBleedMm = options.bleedAllSides || options.side === 'left' ? bleedMm : 0;
   const rightBleedMm = options.bleedAllSides || options.side === 'right' ? bleedMm : 0;
-  const totalWidthMm = geom.pageWidthMm + leftBleedMm + rightBleedMm;
-  const totalHeightMm = geom.pageHeightMm + bleedMm * 2;
+  const totalWidthMm = effPageW + leftBleedMm + rightBleedMm;
+  const totalHeightMm = effPageH + bleedMm * 2;
 
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(64, Math.round(totalWidthMm * pxPerMm));
@@ -202,8 +209,8 @@ export function renderChapbookPageToCanvas(
   // Trim origin inside canvas
   const trimX = leftBleedMm * pxPerMm;
   const trimY = bleedMm * pxPerMm;
-  const trimW = geom.pageWidthMm * pxPerMm;
-  const trimH = geom.pageHeightMm * pxPerMm;
+  const trimW = effPageW * pxPerMm;
+  const trimH = effPageH * pxPerMm;
 
   // Full-bleed or background illustration layer (rendered behind frame & typography)
   const illus = page.illustration;

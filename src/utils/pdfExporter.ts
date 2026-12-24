@@ -1,6 +1,11 @@
 import { jsPDF } from 'jspdf';
-import type { ChapbookProject, PdfExportOptions } from '../types/chapbook';
-import { calculateSaddleStitchImposition, computePrintGeometry } from './imposition';
+import type { ChapbookProject, CutLineStyle, PdfExportOptions } from '../types/chapbook';
+import {
+  calculateSaddleStitchImposition,
+  computePrintGeometry,
+  computeSheetTrimDimensions,
+  getEffectiveA4CutSettings,
+} from './imposition';
 import { renderChapbookPageToCanvasAsync } from './pageRenderer';
 import {
   loadVectorPdfFonts,
@@ -23,15 +28,39 @@ function drawVectorPrintMarks(
   trimW: number,
   trimH: number,
   bleedMm: number,
-  options: { cropMarks: boolean; foldMarks: boolean; sheetLabel?: string }
+  options: {
+    cropMarks: boolean;
+    foldMarks: boolean;
+    cutLineStyle?: CutLineStyle;
+    cutLineWidthPt?: number;
+    sheetLabel?: string;
+  }
 ) {
-  doc.setDrawColor(25, 25, 25);
-  doc.setLineWidth(0.18);
+  const lineStyle: CutLineStyle = options.cropMarks
+    ? options.cutLineStyle === 'none'
+      ? 'corner-ticks'
+      : options.cutLineStyle ?? 'corner-ticks'
+    : 'none';
+  const lineWidthMm = Math.max(0.04, Math.min(0.45, (options.cutLineWidthPt ?? 0.35) * 0.352778));
+  doc.setDrawColor(65, 65, 65);
+  doc.setLineWidth(lineWidthMm);
 
   const markLen = 5;
   const offset = Math.max(1.5, bleedMm + 1);
 
-  if (options.cropMarks) {
+  if (lineStyle !== 'none') {
+    if (lineStyle === 'dashed' || lineStyle === 'dash-dot' || lineStyle === 'solid') {
+      if (lineStyle === 'dashed') {
+        doc.setLineDashPattern([1.2, 0.9], 0);
+      } else if (lineStyle === 'dash-dot') {
+        doc.setLineDashPattern([2.0, 0.8, 0.4, 0.8], 0);
+      } else {
+        doc.setLineDashPattern([], 0);
+      }
+      doc.rect(trimX, trimY, trimW, trimH, 'S');
+      doc.setLineDashPattern([], 0);
+    }
+
     // Top-left
     doc.line(trimX - offset - markLen, trimY, trimX - offset, trimY);
     doc.line(trimX, trimY - offset - markLen, trimX, trimY - offset);
@@ -200,6 +229,14 @@ export async function exportChapbookToPdf(
   // When composing onto A4 (N-up), render clean trim+bleed cells without jsPDF's outer 8mm crop halo;
   // shared cut/fold/feed marks are drawn once directly on the A4 sheet by pdf-lib for maximum yield.
   const isNupMode = Boolean(options.nupOnA4);
+  const effCut = getEffectiveA4CutSettings(settings, {
+    cutLineStyle: options.cutLineStyle,
+    cutLineWidthPt: options.cutLineWidthPt,
+    printerMarginMm: options.printerMarginMm,
+    nupGapMm: options.nupGapMm,
+    nupStripMode: options.nupStripMode,
+    creepMode: options.creepMode,
+  });
   const geom = computePrintGeometry(settings, {
     includeBleed: options.includeBleed,
     includeCropMarks: isNupMode ? false : options.includeCropMarks,
@@ -207,14 +244,19 @@ export async function exportChapbookToPdf(
 
   const sheets = calculateSaddleStitchImposition(settings.sheetCount, settings.creepPerSheetMm);
   const totalSides = sheets.length * 2;
-  const pdfW = geom.pdfSheetWidthMm;
-  const pdfH = geom.pdfSheetHeightMm;
-  const orientation = pdfW >= pdfH ? 'landscape' : 'portrait';
+  const firstSheetTrim = computeSheetTrimDimensions(
+    settings,
+    sheets[0]?.creepOffsetMm ?? 0,
+    effCut.creepMode
+  );
+  const firstPdfW = firstSheetTrim.sheetWidthMm + (bleedMm + geom.cropMarginMm) * 2;
+  const firstPdfH = firstSheetTrim.sheetHeightMm + (bleedMm + geom.cropMarginMm) * 2;
+  const firstOrientation = firstPdfW >= firstPdfH ? 'landscape' : 'portrait';
 
   const doc = new jsPDF({
-    orientation,
+    orientation: firstOrientation,
     unit: 'mm',
-    format: [pdfW, pdfH],
+    format: [firstPdfW, firstPdfH],
     compress: true,
   });
 
@@ -229,6 +271,10 @@ export async function exportChapbookToPdf(
   let sideCounter = 0;
 
   for (const sheet of sheets) {
+    const sheetTrim = computeSheetTrimDimensions(settings, sheet.creepOffsetMm, effCut.creepMode);
+    const pdfW = sheetTrim.sheetWidthMm + (bleedMm + geom.cropMarginMm) * 2;
+    const pdfH = sheetTrim.sheetHeightMm + (bleedMm + geom.cropMarginMm) * 2;
+    const orientation = pdfW >= pdfH ? 'landscape' : 'portrait';
     const sides: Array<{
       kind: 'front' | 'back';
       leftNum: number;
@@ -282,15 +328,19 @@ export async function exportChapbookToPdf(
           trimY,
           side: 'left',
           bleedMm,
-          creepShiftMm: sheet.creepOffsetMm,
+          creepShiftMm: sheetTrim.contentCreepShiftMm,
+          overridePageWidthMm: sheetTrim.pageWidthMm,
+          overridePageHeightMm: sheetTrim.pageHeightMm,
         });
 
         renderChapbookPageToVectorPdf(doc, rightPage, settings, {
-          trimX: trimX + geom.pageWidthMm,
+          trimX: trimX + sheetTrim.pageWidthMm,
           trimY,
           side: 'right',
           bleedMm,
-          creepShiftMm: sheet.creepOffsetMm,
+          creepShiftMm: sheetTrim.contentCreepShiftMm,
+          overridePageWidthMm: sheetTrim.pageWidthMm,
+          overridePageHeightMm: sheetTrim.pageHeightMm,
         });
 
         if (sideInfo.rotate180) {
@@ -302,13 +352,17 @@ export async function exportChapbookToPdf(
           pxPerMm,
           side: 'left',
           bleedMm,
-          creepShiftMm: sheet.creepOffsetMm,
+          creepShiftMm: sheetTrim.contentCreepShiftMm,
+          overridePageWidthMm: sheetTrim.pageWidthMm,
+          overridePageHeightMm: sheetTrim.pageHeightMm,
         });
         const rightCanvas = await renderChapbookPageToCanvasAsync(rightPage, settings, {
           pxPerMm,
           side: 'right',
           bleedMm,
-          creepShiftMm: sheet.creepOffsetMm,
+          creepShiftMm: sheetTrim.contentCreepShiftMm,
+          overridePageWidthMm: sheetTrim.pageWidthMm,
+          overridePageHeightMm: sheetTrim.pageHeightMm,
         });
 
         const spreadCanvas = document.createElement('canvas');
@@ -321,8 +375,8 @@ export async function exportChapbookToPdf(
         }
 
         const finalCanvas = sideInfo.rotate180 ? rotateCanvas180(spreadCanvas) : spreadCanvas;
-        const spreadImgW = geom.sheetWidthMm + bleedMm * 2;
-        const spreadImgH = geom.sheetHeightMm + bleedMm * 2;
+        const spreadImgW = sheetTrim.sheetWidthMm + bleedMm * 2;
+        const spreadImgH = sheetTrim.sheetHeightMm + bleedMm * 2;
 
         doc.addImage(
           finalCanvas.toDataURL('image/png'),
@@ -337,11 +391,13 @@ export async function exportChapbookToPdf(
       }
 
       if (!isNupMode && (options.includeCropMarks || options.includeFoldMarks)) {
-        drawVectorPrintMarks(doc, trimX, trimY, geom.sheetWidthMm, geom.sheetHeightMm, bleedMm, {
+        drawVectorPrintMarks(doc, trimX, trimY, sheetTrim.sheetWidthMm, sheetTrim.sheetHeightMm, bleedMm, {
           cropMarks: options.includeCropMarks,
           foldMarks: options.includeFoldMarks,
+          cutLineStyle: effCut.cutLineStyle,
+          cutLineWidthPt: effCut.cutLineWidthPt,
           sheetLabel: options.includeSheetLabels
-            ? `Sheet ${sheet.sheetIndex}/${sheets.length} ${sideInfo.kind.toUpperCase()} | pp ${sideInfo.leftNum} - ${sideInfo.rightNum} | Creep +${sheet.creepOffsetMm}mm`
+            ? `Sheet ${sheet.sheetIndex}/${sheets.length} ${sideInfo.kind.toUpperCase()} | pp ${sideInfo.leftNum} - ${sideInfo.rightNum} | ${effCut.creepMode === 'trim-width' ? `Trim -${sheetTrim.widthReductionMm}mm` : `Creep +${sheet.creepOffsetMm}mm`}`
             : undefined,
         });
       }

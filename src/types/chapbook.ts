@@ -152,6 +152,10 @@ export const PAPER_TINTS: PaperTintPreset[] = [
   { hex: '#18181B', label: 'Ночной графит', defaultInk: '#EAE6DC' },
 ];
 
+export type CutLineStyle = 'dashed' | 'dash-dot' | 'solid' | 'corner-ticks' | 'none';
+export type CreepMode = 'shift-content' | 'trim-width';
+export type A4ResizeStrategy = 'pad-margins' | 'reflow';
+
 export interface BookletSettings {
   formatId: PaperFormatId;
   sheetWidthMm: number;
@@ -162,10 +166,17 @@ export interface BookletSettings {
   marginInnerMm: number; // Gutter near fold
   marginOuterMm: number; // Fore-edge margin
   creepPerSheetMm: number; // Shingling/creep per folded sheet in mm
+  creepMode?: CreepMode; // 'trim-width' (Model 2, default: narrower inner sheets) | 'shift-content' (Model 1)
   bleedMm: number; // Bleed around trim box in mm (e.g. 3mm for print shop)
   showCropMarks: boolean;
   showFoldLine: boolean;
   showPageNumbers: boolean;
+  cutLineStyle?: CutLineStyle; // Cut guide style on A4 sheets (default: 'dashed')
+  cutLineWidthPt?: number; // Cut guide thickness in pt (0.1..1.2, default: 0.3)
+  printerMarginMm?: number; // Safe printer margin on A4 (0..25 mm, default: 8)
+  nupGapMm?: number; // Gap between spreads on A4 (0..12 mm; 0 = flush / встык)
+  nupStripMode?: boolean; // Pack variable-width spreads in one horizontal row on landscape A4 (no staircase)
+  resizeStrategy?: A4ResizeStrategy; // 'reflow' (default) | 'pad-margins' when resizing to fit A4
   headerText: string;
   footerText: string;
   paperTint: string;
@@ -280,6 +291,12 @@ export interface PdfExportOptions {
   duplexOffsetXMm?: number;
   duplexOffsetYMm?: number;
   sideFilter?: PrintSideFilter;
+  cutLineStyle?: CutLineStyle;
+  cutLineWidthPt?: number;
+  printerMarginMm?: number;
+  nupGapMm?: number;
+  nupStripMode?: boolean;
+  creepMode?: CreepMode;
 }
 
 export interface CollaboratorPresence {

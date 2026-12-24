@@ -23,13 +23,18 @@ import {
   saveStoredDuplexPrefs,
 } from '../utils/directPrint';
 import { exportChapbookToDocx } from '../utils/docxExporter';
-import { computePrintGeometry } from '../utils/imposition';
+import {
+  calculateSaddleStitchImposition,
+  computePrintGeometry,
+  computeSheetTrimDimensions,
+  getEffectiveA4CutSettings,
+} from '../utils/imposition';
 import {
   exportChapbookToPdf,
   triggerBlobDownload,
   type PdfProgress,
 } from '../utils/pdfExporter';
-import { computeNupGrid } from '../utils/pdfProjectArchive';
+import { computeA4SheetsLayout } from '../utils/pdfProjectArchive';
 import { runPreflightChecks } from '../utils/preflight';
 import {
   exportFullAppAsStandaloneHtml,
@@ -133,31 +138,47 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
     [project.settings, options.includeBleed, options.includeCropMarks]
   );
 
-  // Clean trim+bleed cell size used by the A4 N-up composer (no per-cell 8mm crop halo)
-  const cleanSpreadGeom = useMemo(
-    () =>
-      computePrintGeometry(project.settings, {
-        includeBleed: options.includeBleed,
-        includeCropMarks: false,
-      }),
-    [project.settings, options.includeBleed]
-  );
-
   const preflight = useMemo(
     () => runPreflightChecks(project, options),
     [project, options]
   );
 
-  const nupGrid = useMemo(
-    () =>
-      computeNupGrid(cleanSpreadGeom.pdfSheetWidthMm, cleanSpreadGeom.pdfSheetHeightMm, {
-        marginMm: 8,
-        gapMm: 3,
-        forceLandscape: true,
-        allowRotation: true,
-      }),
-    [cleanSpreadGeom.pdfSheetWidthMm, cleanSpreadGeom.pdfSheetHeightMm]
+  const effCut = useMemo(
+    () => getEffectiveA4CutSettings(project.settings),
+    [project.settings]
   );
+
+  const nupPlan = useMemo(() => {
+    const sheets = calculateSaddleStitchImposition(
+      project.settings.sheetCount,
+      project.settings.creepPerSheetMm
+    );
+    const bleedMm = options.includeBleed ? project.settings.bleedMm : 0;
+    const inputs = sheets.map((s) => {
+      const trim = computeSheetTrimDimensions(project.settings, s.creepOffsetMm, effCut.creepMode);
+      return {
+        sheetIndex: s.sheetIndex,
+        widthMm: trim.sheetWidthMm + bleedMm * 2,
+        heightMm: trim.sheetHeightMm + bleedMm * 2,
+        trimWidthMm: trim.sheetWidthMm,
+        trimHeightMm: trim.sheetHeightMm,
+        creepOffsetMm: s.creepOffsetMm,
+      };
+    });
+    return computeA4SheetsLayout(inputs, {
+      marginMm: effCut.printerMarginMm,
+      gapMm: effCut.nupGapMm,
+      stripMode: effCut.stripMode,
+      allowRotation: true,
+    });
+  }, [project.settings, options.includeBleed, effCut]);
+
+  const nupGrid = {
+    cols: nupPlan.cols,
+    rows: nupPlan.rows,
+    perSheet: nupPlan.perSheetMax,
+    rotated90: nupPlan.rotated90,
+  };
 
   if (!isOpen) return null;
 
@@ -165,7 +186,7 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
   const useNupActive =
     Boolean(options.nupOnA4) && options.mode === 'duplex-imposed' && isSmallForA4;
   const a4SheetCount = useNupActive
-    ? Math.ceil(project.settings.sheetCount / nupGrid.perSheet)
+    ? nupPlan.a4Sheets.length
     : project.settings.sheetCount;
   const pdfPagesCount =
     options.mode === 'duplex-imposed' ? a4SheetCount * 2 : project.pages.length;
@@ -582,7 +603,7 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
                     </span>
                     <span className="text-[11px] font-mono-tabular text-[#6B6760] dark:text-[#9A9AA6]">
                       {useNupActive
-                        ? `${nupGrid.cols}×${nupGrid.rows} = ${nupGrid.perSheet} разв./лист${nupGrid.rotated90 ? ' · 90°' : ''}`
+                        ? `${nupPlan.stripMode ? `1 ряд (до ${nupGrid.perSheet} разв./лист)` : `${nupGrid.cols}×${nupGrid.rows} = ${nupGrid.perSheet} разв./лист`}${nupGrid.rotated90 ? ' · 90°' : ''}${effCut.creepMode === 'trim-width' ? ' · Модель 2' : ''}`
                         : `${geom.sheetWidthMm.toFixed(0)}×${geom.sheetHeightMm.toFixed(0)} мм`}
                     </span>
                   </div>

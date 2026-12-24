@@ -1,0 +1,970 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Maximize2,
+  MoveHorizontal,
+  MoveVertical,
+  RotateCcw,
+  Scissors,
+} from 'lucide-react';
+import type {
+  A4ResizeStrategy,
+  BookletSettings,
+  ChapbookPage,
+  CreepMode,
+  CutLineStyle,
+} from '../types/chapbook';
+import {
+  applyGeometryResize,
+  calculateSaddleStitchImposition,
+  clampNumber,
+  computeSheetTrimDimensions,
+  getEffectiveA4CutSettings,
+} from '../utils/imposition';
+import {
+  A4_LANDSCAPE_MM,
+  computeA4AutoFitTarget,
+  computeA4SheetsLayout,
+  mirrorA4SlotForBack,
+  type A4SheetCellInput,
+} from '../utils/pdfProjectArchive';
+import { CREEP_PER_SHEET_MAX_MM } from './PrintLayoutFields';
+
+interface A4FitStudioPanelProps {
+  pages: ChapbookPage[];
+  settings: BookletSettings;
+  onUpdateSettings: (patch: Partial<BookletSettings>) => void;
+}
+
+const CUT_LINE_OPTIONS: Array<{ id: CutLineStyle; label: string }> = [
+  { id: 'dashed', label: 'Пунктир' },
+  { id: 'dash-dot', label: 'Штрихпунктир' },
+  { id: 'solid', label: 'Сплошная' },
+  { id: 'corner-ticks', label: 'Только углы' },
+  { id: 'none', label: 'Нет' },
+];
+
+export const A4FitStudioPanel: React.FC<A4FitStudioPanelProps> = ({
+  pages,
+  settings,
+  onUpdateSettings,
+}) => {
+  const effCut = useMemo(() => getEffectiveA4CutSettings(settings), [settings]);
+  const [previewSheetIdx, setPreviewSheetIdx] = useState(0);
+  const [previewSide, setPreviewSide] = useState<'front' | 'back'>('front');
+  const [strategy, setStrategy] = useState<A4ResizeStrategy>(
+    settings.resizeStrategy ?? 'reflow'
+  );
+  const [draftWidthMm, setDraftWidthMm] = useState<number>(settings.sheetWidthMm);
+  const [draftHeightMm, setDraftHeightMm] = useState<number>(settings.sheetHeightMm);
+  const [appliedBanner, setAppliedBanner] = useState<string | null>(null);
+  const lastCommittedRef = useRef<{ w: number; h: number }>({
+    w: settings.sheetWidthMm,
+    h: settings.sheetHeightMm,
+  });
+
+  // Sync draft when project settings change externally (e.g. Undo/Redo or format preset switch)
+  useEffect(() => {
+    const prev = lastCommittedRef.current;
+    const changedExternally =
+      Math.abs(prev.w - settings.sheetWidthMm) > 0.05 ||
+      Math.abs(prev.h - settings.sheetHeightMm) > 0.05;
+    const draftWasDirty =
+      Math.abs(draftWidthMm - prev.w) > 0.05 ||
+      Math.abs(draftHeightMm - prev.h) > 0.05;
+
+    if (changedExternally && draftWasDirty) {
+      setAppliedBanner(
+        `Черновик масштаба обновлён под новый формат: ${settings.sheetWidthMm} × ${settings.sheetHeightMm} мм`
+      );
+      setTimeout(() => setAppliedBanner(null), 4000);
+    }
+
+    lastCommittedRef.current = {
+      w: settings.sheetWidthMm,
+      h: settings.sheetHeightMm,
+    };
+    setDraftWidthMm(settings.sheetWidthMm);
+    setDraftHeightMm(settings.sheetHeightMm);
+  }, [settings.sheetWidthMm, settings.sheetHeightMm]);
+
+  useEffect(() => {
+    if (settings.resizeStrategy) {
+      setStrategy(settings.resizeStrategy);
+    }
+  }, [settings.resizeStrategy]);
+
+  const previewSettings = useMemo<BookletSettings>(
+    () => ({
+      ...settings,
+      sheetWidthMm: draftWidthMm,
+      sheetHeightMm: draftHeightMm,
+      resizeStrategy: strategy,
+    }),
+    [settings, draftWidthMm, draftHeightMm, strategy]
+  );
+
+  const sheets = useMemo(
+    () => calculateSaddleStitchImposition(settings.sheetCount, settings.creepPerSheetMm),
+    [settings.sheetCount, settings.creepPerSheetMm]
+  );
+
+  const bleedMm = settings.bleedMm > 0 ? settings.bleedMm : 0;
+
+  const cellInputs = useMemo<A4SheetCellInput[]>(() => {
+    return sheets.map((sheet) => {
+      const trim = computeSheetTrimDimensions(
+        previewSettings,
+        sheet.creepOffsetMm,
+        effCut.creepMode
+      );
+      return {
+        sheetIndex: sheet.sheetIndex,
+        widthMm: Number((trim.sheetWidthMm + bleedMm * 2).toFixed(2)),
+        heightMm: Number((trim.sheetHeightMm + bleedMm * 2).toFixed(2)),
+        trimWidthMm: trim.sheetWidthMm,
+        trimHeightMm: trim.sheetHeightMm,
+        creepOffsetMm: sheet.creepOffsetMm,
+      };
+    });
+  }, [sheets, previewSettings, effCut.creepMode, bleedMm]);
+
+  const plan = useMemo(
+    () =>
+      computeA4SheetsLayout(cellInputs, {
+        marginMm: effCut.printerMarginMm,
+        gapMm: effCut.nupGapMm,
+        stripMode: effCut.stripMode,
+        allowRotation: true,
+      }),
+    [cellInputs, effCut.printerMarginMm, effCut.nupGapMm, effCut.stripMode]
+  );
+
+  useEffect(() => {
+    if (previewSheetIdx >= plan.a4Sheets.length) {
+      setPreviewSheetIdx(Math.max(0, plan.a4Sheets.length - 1));
+    }
+  }, [plan.a4Sheets.length, previewSheetIdx]);
+
+  const activeA4 = plan.a4Sheets[previewSheetIdx] || plan.a4Sheets[0];
+
+  const isDirty =
+    Math.abs(draftWidthMm - settings.sheetWidthMm) > 0.05 ||
+    Math.abs(draftHeightMm - settings.sheetHeightMm) > 0.05;
+
+  const uniformScalePct = useMemo(() => {
+    const sx = (draftWidthMm / Math.max(1, settings.sheetWidthMm)) * 100;
+    const sy = (draftHeightMm / Math.max(1, settings.sheetHeightMm)) * 100;
+    return Number(((sx + sy) / 2).toFixed(1));
+  }, [draftWidthMm, draftHeightMm, settings.sheetWidthMm, settings.sheetHeightMm]);
+
+  const hasDarkOrFullBleed = useMemo(
+    () =>
+      pages.some(
+        (p) =>
+          p.illustration?.placement === 'full-bleed' ||
+          (p.style?.backgroundColor && p.style.backgroundColor.toLowerCase() !== '#ffffff')
+      ),
+    [pages]
+  );
+
+  const handleAutoFit = (mode: 'uniform' | 'fit-x' | 'fit-y') => {
+    const target = computeA4AutoFitTarget({
+      baseSheetWidthMm: draftWidthMm,
+      baseSheetHeightMm: draftHeightMm,
+      bleedMm,
+      marginMm: effCut.printerMarginMm,
+      gapMm: effCut.nupGapMm,
+      cols: plan.cols,
+      rows: plan.rows,
+      rotated90: plan.rotated90,
+      mode,
+    });
+    setDraftWidthMm(target.targetSheetWidthMm);
+    setDraftHeightMm(target.targetSheetHeightMm);
+    setAppliedBanner(null);
+  };
+
+  const handleUniformScalePercent = (pct: number) => {
+    const safePct = clampNumber(pct, 40, 260);
+    const ratio = safePct / 100;
+    const nextW = Number(clampNumber(settings.sheetWidthMm * ratio, 45, 600).toFixed(1));
+    const nextH = Number(clampNumber(settings.sheetHeightMm * ratio, 45, 600).toFixed(1));
+    setDraftWidthMm(nextW);
+    setDraftHeightMm(nextH);
+    setAppliedBanner(null);
+  };
+
+  const handleApplyGeometry = () => {
+    const patch = applyGeometryResize(settings, draftWidthMm, draftHeightMm, strategy);
+    if (patch.sheetWidthMm !== undefined && patch.sheetHeightMm !== undefined) {
+      lastCommittedRef.current = {
+        w: patch.sheetWidthMm,
+        h: patch.sheetHeightMm,
+      };
+    }
+    onUpdateSettings(patch);
+    setAppliedBanner(
+      `Формат обновлён: ${patch.sheetWidthMm} × ${patch.sheetHeightMm} мм (${strategy === 'pad-margins' ? 'добавление полей' : 'перевёрстка'})`
+    );
+    setTimeout(() => setAppliedBanner(null), 4000);
+  };
+
+  const handleResetDraft = () => {
+    setDraftWidthMm(settings.sheetWidthMm);
+    setDraftHeightMm(settings.sheetHeightMm);
+    setAppliedBanner(null);
+  };
+
+  const handleCreepModeChange = (mode: CreepMode) => {
+    if (mode === 'trim-width') {
+      onUpdateSettings({
+        creepMode: 'trim-width',
+        nupStripMode: true,
+        nupGapMm: settings.nupGapMm === undefined ? 0 : settings.nupGapMm,
+      });
+    } else {
+      onUpdateSettings({
+        creepMode: 'shift-content',
+        nupStripMode: false,
+      });
+    }
+  };
+
+  const dashAttr =
+    effCut.cutLineStyle === 'dashed'
+      ? '2.2 1.6'
+      : effCut.cutLineStyle === 'dash-dot'
+        ? '4 1.5 0.8 1.5'
+        : undefined;
+
+  // Convert pt to SVG mm stroke width (slightly floored so hairlines remain visible on screen)
+  const previewStrokeMm = Math.max(0.25, effCut.cutLineWidthPt * 0.55);
+
+  const availW = Math.max(1, A4_LANDSCAPE_MM.width - effCut.printerMarginMm * 2);
+  const availH = Math.max(1, A4_LANDSCAPE_MM.height - effCut.printerMarginMm * 2);
+
+  return (
+    <section
+      aria-label="Подгон разворотов под A4 и линии реза"
+      className="p-4 sm:p-6 rounded-xl border border-[#DDD9CE] dark:border-[#262630] bg-white dark:bg-[#131317] space-y-5"
+    >
+      {/* Header Row */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-[#EAE6DC] dark:border-[#22222B]">
+        <div>
+          <h2 className="font-editorial text-xl sm:text-2xl font-semibold tracking-tight text-[#171717] dark:text-[#F4F4F2]">
+            Подгон под лист A4 и линии реза
+          </h2>
+          <p className="text-xs text-[#6B6760] dark:text-[#9A9AA6] mt-0.5">
+            Расчёт ведётся по самому широкому развороту (лист 1 у обложки), чтобы ни одна страница не вышла за поля принтера.
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2 text-xs font-mono-tabular shrink-0">
+          <span className="px-2.5 py-1 rounded-md border border-[#DDD9CE] dark:border-[#2C2C36] bg-[#FAF8F3] dark:bg-[#191920] text-[#171717] dark:text-[#EDEDEA]">
+            Заполнено: <strong>{plan.fillPercent}%</strong>
+          </span>
+          <span className="px-2.5 py-1 rounded-md border border-[#DDD9CE] dark:border-[#2C2C36] bg-[#FAF8F3] dark:bg-[#191920] text-[#5C5952] dark:text-[#A4A4B0]">
+            {plan.a4Sheets.length} лист. A4
+          </span>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1.2fr)_minmax(340px,1fr)] gap-6 items-start">
+        {/* Left: True-Scale Interactive A4 SVG Blueprint */}
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="inline-flex rounded-lg border border-[#DDD9CE] dark:border-[#2A2A34] overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setPreviewSide('front')}
+                className={`px-3 py-1.5 transition-colors cursor-pointer ${
+                  previewSide === 'front'
+                    ? 'bg-[#C85A32] text-white font-medium'
+                    : 'bg-[#FAF9F6] dark:bg-[#18181F] text-[#5C5952] dark:text-[#A0A0AC]'
+                }`}
+              >
+                Лицо
+              </button>
+              <button
+                type="button"
+                onClick={() => setPreviewSide('back')}
+                className={`px-3 py-1.5 border-l border-[#DDD9CE] dark:border-[#2A2A34] transition-colors cursor-pointer ${
+                  previewSide === 'back'
+                    ? 'bg-[#C85A32] text-white font-medium'
+                    : 'bg-[#FAF9F6] dark:bg-[#18181F] text-[#5C5952] dark:text-[#A0A0AC]'
+                }`}
+              >
+                Оборот (зеркало)
+              </button>
+            </div>
+
+            {plan.a4Sheets.length > 1 && (
+              <div className="inline-flex items-center gap-1.5 font-mono-tabular">
+                <button
+                  type="button"
+                  onClick={() => setPreviewSheetIdx((i) => Math.max(0, i - 1))}
+                  disabled={previewSheetIdx === 0}
+                  aria-label="Предыдущий лист A4"
+                  className="p-1 rounded border border-[#DDD9CE] dark:border-[#2A2A34] disabled:opacity-35 cursor-pointer"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                </button>
+                <span className="px-1 text-[#5C5952] dark:text-[#A4A4B0]">
+                  A4 {previewSheetIdx + 1} / {plan.a4Sheets.length}
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPreviewSheetIdx((i) => Math.min(plan.a4Sheets.length - 1, i + 1))
+                  }
+                  disabled={previewSheetIdx >= plan.a4Sheets.length - 1}
+                  aria-label="Следующий лист A4"
+                  className="p-1 rounded border border-[#DDD9CE] dark:border-[#2A2A34] disabled:opacity-35 cursor-pointer"
+                >
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="rounded-lg border border-[#D4CFC2] dark:border-[#2A2A34] bg-[#ECE8DE] dark:bg-[#101015] p-3 sm:p-4">
+            <svg
+              viewBox={`0 0 ${A4_LANDSCAPE_MM.width} ${A4_LANDSCAPE_MM.height}`}
+              role="img"
+              aria-label="Схема раскладки разворотов на альбомном листе A4"
+              className="w-full h-auto block shadow-sm rounded-[2px] bg-[#FFFDF8]"
+            >
+              <defs>
+                <pattern
+                  id="a4-unused-hatch"
+                  width="6"
+                  height="6"
+                  patternUnits="userSpaceOnUse"
+                  patternTransform="rotate(45)"
+                >
+                  <line x1="0" y1="0" x2="0" y2="6" stroke="#C8C2B4" strokeWidth="0.6" />
+                </pattern>
+              </defs>
+
+              {/* Paper background */}
+              <rect
+                x="0"
+                y="0"
+                width={A4_LANDSCAPE_MM.width}
+                height={A4_LANDSCAPE_MM.height}
+                fill="#FFFFFF"
+                stroke="#B8B2A3"
+                strokeWidth="0.5"
+              />
+
+              {/* Non-printable printer margin zone */}
+              <rect
+                x="0"
+                y="0"
+                width={A4_LANDSCAPE_MM.width}
+                height={A4_LANDSCAPE_MM.height}
+                fill="url(#a4-unused-hatch)"
+                opacity="0.45"
+              />
+              <rect
+                x={effCut.printerMarginMm}
+                y={effCut.printerMarginMm}
+                width={availW}
+                height={availH}
+                fill="#FAF8F2"
+                stroke="#8F9BA6"
+                strokeWidth="0.4"
+                strokeDasharray="2 2"
+              />
+
+              {/* Placed Spreads */}
+              {activeA4?.slots.map((slot) => {
+                const pos =
+                  previewSide === 'back'
+                    ? mirrorA4SlotForBack(
+                        slot,
+                        plan.sheetWidthMm,
+                        plan.sheetHeightMm,
+                        'short-edge'
+                      )
+                    : { xMm: slot.xMm, yMm: slot.yMm };
+                const tx = pos.xMm + bleedMm;
+                const ty = pos.yMm + bleedMm;
+                const tw = Math.max(2, slot.placedWidthMm - bleedMm * 2);
+                const th = Math.max(2, slot.placedHeightMm - bleedMm * 2);
+                const foldX = tx + tw / 2;
+                const foldY = ty + th / 2;
+                const isWidest = slot.sheetIndex === 1;
+                const cornerLen = 2.6;
+                const cornerGap = 0.7;
+
+                return (
+                  <g key={slot.sheetIndex}>
+                    {/* Bleed outer fill */}
+                    {bleedMm > 0 && (
+                      <rect
+                        x={pos.xMm}
+                        y={pos.yMm}
+                        width={slot.placedWidthMm}
+                        height={slot.placedHeightMm}
+                        fill={isWidest ? '#C85A32' : '#7C8794'}
+                        fillOpacity="0.16"
+                      />
+                    )}
+                    {/* Trim sheet fill */}
+                    <rect
+                      x={tx}
+                      y={ty}
+                      width={tw}
+                      height={th}
+                      fill={isWidest ? '#FDF3EE' : '#F4F1E8'}
+                    />
+
+                    {/* Custom Cut Lines */}
+                    {effCut.cutLineStyle !== 'none' && effCut.cutLineStyle !== 'corner-ticks' && (
+                      <rect
+                        x={tx}
+                        y={ty}
+                        width={tw}
+                        height={th}
+                        fill="none"
+                        stroke="#444444"
+                        strokeWidth={previewStrokeMm}
+                        strokeDasharray={dashAttr}
+                      />
+                    )}
+
+                    {effCut.cutLineStyle !== 'none' && (
+                      <g stroke="#333333" strokeWidth={previewStrokeMm}>
+                        <line x1={tx - bleedMm - cornerGap - cornerLen} y1={ty} x2={tx - bleedMm - cornerGap} y2={ty} />
+                        <line x1={tx} y1={ty - bleedMm - cornerGap - cornerLen} x2={tx} y2={ty - bleedMm - cornerGap} />
+                        <line x1={tx + tw + bleedMm + cornerGap} y1={ty} x2={tx + tw + bleedMm + cornerGap + cornerLen} y2={ty} />
+                        <line x1={tx + tw} y1={ty - bleedMm - cornerGap - cornerLen} x2={tx + tw} y2={ty - bleedMm - cornerGap} />
+                        <line x1={tx - bleedMm - cornerGap - cornerLen} y1={ty + th} x2={tx - bleedMm - cornerGap} y2={ty + th} />
+                        <line x1={tx} y1={ty + th + bleedMm + cornerGap} x2={tx} y2={ty + th + bleedMm + cornerGap + cornerLen} />
+                        <line x1={tx + tw + bleedMm + cornerGap} y1={ty + th} x2={tx + tw + bleedMm + cornerGap + cornerLen} y2={ty + th} />
+                        <line x1={tx + tw} y1={ty + th + bleedMm + cornerGap} x2={tx + tw} y2={ty + th + bleedMm + cornerGap + cornerLen} />
+                      </g>
+                    )}
+
+                    {/* Center fold line */}
+                    {!slot.rotated90 ? (
+                      <line
+                        x1={foldX}
+                        y1={ty}
+                        x2={foldX}
+                        y2={ty + th}
+                        stroke="#C85A32"
+                        strokeWidth="0.38"
+                        strokeDasharray="1.8 1.4"
+                        opacity="0.75"
+                      />
+                    ) : (
+                      <line
+                        x1={tx}
+                        y1={foldY}
+                        x2={tx + tw}
+                        y2={foldY}
+                        stroke="#C85A32"
+                        strokeWidth="0.38"
+                        strokeDasharray="1.8 1.4"
+                        opacity="0.75"
+                      />
+                    )}
+
+                    {/* Sheet index & trim dimensions label */}
+                    <text
+                      x={tx + tw / 2}
+                      y={ty + th / 2 - 2.2}
+                      textAnchor="middle"
+                      fontSize="5.6"
+                      fontWeight="700"
+                      fill={isWidest ? '#9E3E1C' : '#33312C'}
+                      fontFamily="sans-serif"
+                    >
+                      Лист {slot.sheetIndex}
+                      {isWidest ? ' ★' : ''}
+                    </text>
+                    <text
+                      x={tx + tw / 2}
+                      y={ty + th / 2 + 4.0}
+                      textAnchor="middle"
+                      fontSize="4.2"
+                      fill="#625E55"
+                      fontFamily="monospace"
+                    >
+                      {slot.trimWidthMm.toFixed(1)}×{slot.trimHeightMm.toFixed(0)} мм
+                    </text>
+                    {slot.rotated90 && (
+                      <text
+                        x={tx + tw / 2}
+                        y={ty + th / 2 + 8.6}
+                        textAnchor="middle"
+                        fontSize="3.4"
+                        fill="#7D796F"
+                        fontFamily="sans-serif"
+                      >
+                        поворот 90°
+                      </text>
+                    )}
+                  </g>
+                );
+              })}
+
+              {/* Small orientation footer */}
+              <text
+                x={A4_LANDSCAPE_MM.width / 2}
+                y={A4_LANDSCAPE_MM.height - 2.2}
+                textAnchor="middle"
+                fontSize="3.5"
+                fill="#6C6A64"
+                fontFamily="monospace"
+              >
+                A4 альбомный 297×210 мм · поле {effCut.printerMarginMm} мм · зазор {effCut.nupGapMm} мм · {previewSide === 'front' ? 'ЛИЦО' : 'ОБОРОТ (зеркало кор. края)'}
+              </text>
+            </svg>
+          </div>
+
+          {/* Readout Strip */}
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-[#5C5952] dark:text-[#A4A4B0]">
+            <span>
+              Остаток по ширине:{' '}
+              <strong className="font-mono-tabular text-[#171717] dark:text-[#EDEDEA]">
+                {plan.unusedHorizontalMm} мм
+              </strong>
+            </span>
+            <span>
+              Остаток по высоте:{' '}
+              <strong className="font-mono-tabular text-[#171717] dark:text-[#EDEDEA]">
+                {plan.unusedVerticalMm} мм
+              </strong>
+            </span>
+            <span>
+              Режим:{' '}
+              <strong className="text-[#171717] dark:text-[#EDEDEA]">
+                {plan.stripMode
+                  ? plan.hasAnyStepEdge
+                    ? `1 ряд встык (шаг ${activeA4?.stepDeltaMm ?? 0} мм при 90°)`
+                    : '1 ряд встык — без лесенки'
+                  : `сетка ${plan.cols}×${plan.rows}`}
+              </strong>
+            </span>
+            {!plan.fitsInsideMargin && (
+              <span className="inline-flex items-center gap-1 text-[#C43E2F] dark:text-[#F07163] font-medium">
+                <AlertTriangle className="w-3.5 h-3.5" />
+                Выходит за поля принтера — уменьшите размер или нажмите «Автоподгон»
+              </span>
+            )}
+          </div>
+
+          {effCut.nupGapMm === 0 && (bleedMm > 0 || hasDarkOrFullBleed) && (
+            <div className="flex items-start gap-2 p-2.5 rounded-lg border border-[#C85A32]/30 bg-[#C85A32]/8 text-[11px] text-[#8F3B1B] dark:text-[#F09A7A]">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+              <span>
+                При зазоре <strong>0 мм (встык)</strong> и цветных фонах / вылетах малейший люфт принтера или ножа (0.5–1 мм) может перенести полоску чужого цвета на соседний разворот. Для обложек «в обрез» безопаснее зазор 2–4 мм.
+              </span>
+            </div>
+          )}
+        </div>
+
+        {/* Right: Controls */}
+        <div className="space-y-4">
+          {/* 1. Creep Model */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-[#2E2C28] dark:text-[#DCDCE2]">
+                Компенсация загиба (creep)
+              </span>
+              <label className="inline-flex items-center gap-1.5 text-[11px] text-[#5C5952] dark:text-[#A0A0AC] font-mono-tabular">
+                <span>Сгиб/лист:</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={CREEP_PER_SHEET_MAX_MM}
+                  step={0.05}
+                  value={settings.creepPerSheetMm}
+                  onChange={(e) =>
+                    onUpdateSettings({
+                      creepPerSheetMm: Number(
+                        clampNumber(parseFloat(e.target.value) || 0, 0, CREEP_PER_SHEET_MAX_MM).toFixed(2)
+                      ),
+                    })
+                  }
+                  className="w-16 px-1.5 py-0.5 rounded border border-[#D4CFC2] dark:border-[#2E2E38] bg-[#FAF9F6] dark:bg-[#18181F] text-right"
+                />
+                <span>мм</span>
+              </label>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => handleCreepModeChange('shift-content')}
+                className={`p-2.5 rounded-lg border text-left transition-colors cursor-pointer ${
+                  effCut.creepMode === 'shift-content'
+                    ? 'border-[#C85A32] bg-[#C85A32]/10'
+                    : 'border-[#DDD9CE] dark:border-[#272732]'
+                }`}
+              >
+                <div className="text-xs font-semibold">Модель 1: сдвиг текста</div>
+                <div className="text-[11px] text-[#6B6760] dark:text-[#9696A4] mt-0.5">
+                  Равная ширина всех листов
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleCreepModeChange('trim-width')}
+                className={`p-2.5 rounded-lg border text-left transition-colors cursor-pointer ${
+                  effCut.creepMode === 'trim-width'
+                    ? 'border-[#C85A32] bg-[#C85A32]/10'
+                    : 'border-[#DDD9CE] dark:border-[#272732]'
+                }`}
+              >
+                <div className="text-xs font-semibold">Модель 2: уже внутри</div>
+                <div className="text-[11px] text-[#6B6760] dark:text-[#9696A4] mt-0.5">
+                  Ровный обрез без гильотины
+                </div>
+              </button>
+            </div>
+
+            <div className="space-y-1 pt-0.5">
+              <label className="flex items-center gap-2 text-xs text-[#4A4741] dark:text-[#B8B8C2] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={effCut.stripMode}
+                  onChange={(e) => onUpdateSettings({ nupStripMode: e.target.checked })}
+                  className="accent-[#C85A32]"
+                />
+                <span>Укладывать в 1 ряд по горизонтали на A4 (без лесенки)</span>
+              </label>
+              <p className="pl-5 text-[10.5px] leading-snug text-[#6B6760] dark:text-[#8E8E98]">
+                {effCut.creepMode === 'trim-width'
+                  ? 'Актуально именно для Модели 2: в 1 ряд — без лесенки; если снять — плотнее сетка (экономия бумаги, но возможен шаг между рядами).'
+                  : 'В Модели 1 все листы одинаковой ширины — обычная сетка тоже без лесенки.'}
+              </p>
+            </div>
+          </div>
+
+          {/* 2. Resize Strategy (Font-Preserving) */}
+          <div className="pt-3 border-t border-[#EAE6DC] dark:border-[#22222B] space-y-2">
+            <span className="block text-xs font-semibold text-[#2E2C28] dark:text-[#DCDCE2]">
+              При изменении размера (без искажения шрифтов)
+            </span>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setStrategy('pad-margins')}
+                className={`p-2 rounded-lg border text-left transition-colors cursor-pointer ${
+                  strategy === 'pad-margins'
+                    ? 'border-[#C85A32] bg-[#C85A32]/10'
+                    : 'border-[#DDD9CE] dark:border-[#272732]'
+                }`}
+              >
+                <div className="text-xs font-semibold">Добавление полей</div>
+                <div className="text-[10.5px] text-[#6B6760] dark:text-[#9696A4]">
+                  Строки стихов не перетекут
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setStrategy('reflow')}
+                className={`p-2 rounded-lg border text-left transition-colors cursor-pointer ${
+                  strategy === 'reflow'
+                    ? 'border-[#C85A32] bg-[#C85A32]/10'
+                    : 'border-[#DDD9CE] dark:border-[#272732]'
+                }`}
+              >
+                <div className="text-xs font-semibold">Перевёрстка</div>
+                <div className="text-[10.5px] text-[#6B6760] dark:text-[#9696A4]">
+                  Поля прежние, текст шире/выше
+                </div>
+              </button>
+            </div>
+          </div>
+
+          {/* 3. Scale & Auto-Fit Controls */}
+          <div className="pt-3 border-t border-[#EAE6DC] dark:border-[#22222B] space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-[#2E2C28] dark:text-[#DCDCE2]">
+                Масштаб разворотов под A4
+              </span>
+              <button
+                type="button"
+                onClick={() => handleAutoFit('uniform')}
+                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-md border border-[#C85A32] text-[#C85A32] dark:text-[#F08860] hover:bg-[#C85A32]/10 transition-colors cursor-pointer"
+              >
+                <Maximize2 className="w-3 h-3" />
+                <span>Автоподгон</span>
+              </button>
+            </div>
+
+            {/* Uniform Scale % */}
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[11px] text-[#5C5952] dark:text-[#A0A0AC]">
+                <span>Единый масштаб (X = Y)</span>
+                <div className="flex items-center gap-1 font-mono-tabular">
+                  <input
+                    type="number"
+                    aria-label="Единый масштаб (%)"
+                    min={40}
+                    max={260}
+                    step={1}
+                    value={uniformScalePct}
+                    onChange={(e) => handleUniformScalePercent(parseFloat(e.target.value) || 100)}
+                    className="w-16 px-1.5 py-0.5 rounded border border-[#D4CFC2] dark:border-[#2E2E38] bg-[#FAF9F6] dark:bg-[#18181F] text-right"
+                  />
+                  <span>%</span>
+                </div>
+              </div>
+              <input
+                type="range"
+                aria-label="Ползунок единого масштаба (%)"
+                min={50}
+                max={200}
+                step={1}
+                value={Math.min(200, Math.max(50, uniformScalePct))}
+                onChange={(e) => handleUniformScalePercent(parseFloat(e.target.value))}
+                className="w-full accent-[#C85A32]"
+              />
+            </div>
+
+            {/* Independent X (Spread Width) */}
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[11px] text-[#5C5952] dark:text-[#A0A0AC]">
+                <span className="inline-flex items-center gap-1">
+                  <MoveHorizontal className="w-3 h-3" />
+                  Ширина разворота (X)
+                </span>
+                <div className="flex items-center gap-1.5 font-mono-tabular">
+                  <input
+                    type="number"
+                    aria-label="Ширина разворота (мм)"
+                    min={45}
+                    max={600}
+                    step={0.5}
+                    value={draftWidthMm}
+                    onChange={(e) =>
+                      setDraftWidthMm(
+                        Number(clampNumber(parseFloat(e.target.value) || 45, 45, 600).toFixed(1))
+                      )
+                    }
+                    className="w-16 px-1.5 py-0.5 rounded border border-[#D4CFC2] dark:border-[#2E2E38] bg-[#FAF9F6] dark:bg-[#18181F] text-right"
+                  />
+                  <span>мм</span>
+                  <button
+                    type="button"
+                    onClick={() => handleAutoFit('fit-x')}
+                    className="px-1.5 py-0.5 rounded border border-[#D4CFC2] dark:border-[#2E2E38] hover:border-[#C85A32] text-[#171717] dark:text-[#EDEDEA] cursor-pointer"
+                  >
+                    Авто X
+                  </button>
+                </div>
+              </div>
+              <input
+                type="range"
+                aria-label="Ползунок ширины разворота (мм)"
+                min={45}
+                max={297}
+                step={0.5}
+                value={Math.min(297, Math.max(45, draftWidthMm))}
+                onChange={(e) => setDraftWidthMm(Number(parseFloat(e.target.value).toFixed(1)))}
+                className="w-full accent-[#C85A32]"
+              />
+            </div>
+
+            {/* Independent Y (Height) */}
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[11px] text-[#5C5952] dark:text-[#A0A0AC]">
+                <span className="inline-flex items-center gap-1">
+                  <MoveVertical className="w-3 h-3" />
+                  Высота полосы (Y)
+                </span>
+                <div className="flex items-center gap-1.5 font-mono-tabular">
+                  <input
+                    type="number"
+                    aria-label="Высота полосы (мм)"
+                    min={45}
+                    max={600}
+                    step={0.5}
+                    value={draftHeightMm}
+                    onChange={(e) =>
+                      setDraftHeightMm(
+                        Number(clampNumber(parseFloat(e.target.value) || 45, 45, 600).toFixed(1))
+                      )
+                    }
+                    className="w-16 px-1.5 py-0.5 rounded border border-[#D4CFC2] dark:border-[#2E2E38] bg-[#FAF9F6] dark:bg-[#18181F] text-right"
+                  />
+                  <span>мм</span>
+                  <button
+                    type="button"
+                    onClick={() => handleAutoFit('fit-y')}
+                    className="px-1.5 py-0.5 rounded border border-[#D4CFC2] dark:border-[#2E2E38] hover:border-[#C85A32] text-[#171717] dark:text-[#EDEDEA] cursor-pointer"
+                  >
+                    Авто Y
+                  </button>
+                </div>
+              </div>
+              <input
+                type="range"
+                aria-label="Ползунок высоты полосы (мм)"
+                min={45}
+                max={210}
+                step={0.5}
+                value={Math.min(210, Math.max(45, draftHeightMm))}
+                onChange={(e) => setDraftHeightMm(Number(parseFloat(e.target.value).toFixed(1)))}
+                className="w-full accent-[#C85A32]"
+              />
+            </div>
+
+            {/* Apply / Reset Action Bar */}
+            {(isDirty || appliedBanner) && (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                {isDirty ? (
+                  <>
+                    <span className="text-[11px] font-mono-tabular text-[#5C5952] dark:text-[#A4A4B0]">
+                      {settings.sheetWidthMm}×{settings.sheetHeightMm} →{' '}
+                      <strong className="text-[#C85A32] dark:text-[#F08860]">
+                        {draftWidthMm}×{draftHeightMm} мм
+                      </strong>
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={handleResetDraft}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs rounded-lg border border-[#DDD9CE] dark:border-[#2C2C36] hover:border-[#B5B0A4] cursor-pointer"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>Сброс</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleApplyGeometry}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg bg-[#C85A32] text-white hover:bg-[#B24B26] cursor-pointer"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        <span>Применить к проекту</span>
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 text-xs text-[#206656] dark:text-[#6AD0B8]">
+                    <Check className="w-3.5 h-3.5" />
+                    {appliedBanner}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* 4. Cut Lines & Printer Margins */}
+          <div className="pt-3 border-t border-[#EAE6DC] dark:border-[#22222B] space-y-2.5">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-[#2E2C28] dark:text-[#DCDCE2]">
+              <Scissors className="w-3.5 h-3.5 text-[#C85A32]" />
+              <span>Линии реза и поля принтера</span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="flex flex-col gap-1 text-[11px] text-[#5C5952] dark:text-[#A0A0AC]">
+                <label htmlFor="a4-printer-margin-mm" className="leading-4">
+                  Поля принтера (мм)
+                </label>
+                <input
+                  id="a4-printer-margin-mm"
+                  type="number"
+                  min={0}
+                  max={25}
+                  step={0.5}
+                  value={effCut.printerMarginMm}
+                  onChange={(e) =>
+                    onUpdateSettings({
+                      printerMarginMm: Number(
+                        clampNumber(parseFloat(e.target.value) || 0, 0, 25).toFixed(1)
+                      ),
+                    })
+                  }
+                  className="w-full h-8 px-2 text-xs font-mono-tabular rounded-lg border border-[#D4CFC2] dark:border-[#2E2E38] bg-[#FAF9F6] dark:bg-[#18181F]"
+                />
+              </div>
+
+              <div className="flex flex-col gap-1 text-[11px] text-[#5C5952] dark:text-[#A0A0AC]">
+                <div className="flex items-center justify-between gap-1 leading-4">
+                  <label htmlFor="a4-cut-gap-mm">Зазор (мм)</label>
+                  <button
+                    type="button"
+                    onClick={() => onUpdateSettings({ nupGapMm: 0 })}
+                    className="text-[10.5px] leading-4 text-[#C85A32] dark:text-[#F08860] hover:underline cursor-pointer"
+                  >
+                    Встык 0
+                  </button>
+                </div>
+                <input
+                  id="a4-cut-gap-mm"
+                  type="number"
+                  min={0}
+                  max={12}
+                  step={0.5}
+                  value={effCut.nupGapMm}
+                  onChange={(e) =>
+                    onUpdateSettings({
+                      nupGapMm: Number(
+                        clampNumber(parseFloat(e.target.value) || 0, 0, 12).toFixed(1)
+                      ),
+                    })
+                  }
+                  className="w-full h-8 px-2 text-xs font-mono-tabular rounded-lg border border-[#D4CFC2] dark:border-[#2E2E38] bg-[#FAF9F6] dark:bg-[#18181F]"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-[minmax(0,1fr)_104px] gap-2.5">
+              <div className="flex flex-col gap-1 text-[11px] text-[#5C5952] dark:text-[#A0A0AC]">
+                <label htmlFor="a4-cut-line-style" className="leading-4">
+                  Тип линии реза
+                </label>
+                <select
+                  id="a4-cut-line-style"
+                  value={effCut.cutLineStyle}
+                  onChange={(e) =>
+                    onUpdateSettings({ cutLineStyle: e.target.value as CutLineStyle })
+                  }
+                  className="w-full h-8 px-2 text-xs rounded-lg border border-[#D4CFC2] dark:border-[#2E2E38] bg-[#FAF9F6] dark:bg-[#18181F]"
+                >
+                  {CUT_LINE_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex flex-col gap-1 text-[11px] text-[#5C5952] dark:text-[#A0A0AC]">
+                <label htmlFor="a4-cut-line-width" className="leading-4">
+                  Толщина (pt)
+                </label>
+                <input
+                  id="a4-cut-line-width"
+                  type="number"
+                  min={0.1}
+                  max={1.2}
+                  step={0.05}
+                  value={effCut.cutLineWidthPt}
+                  onChange={(e) =>
+                    onUpdateSettings({
+                      cutLineWidthPt: Number(
+                        clampNumber(parseFloat(e.target.value) || 0.3, 0.1, 1.2).toFixed(2)
+                      ),
+                    })
+                  }
+                  className="w-full h-8 px-2 text-xs font-mono-tabular rounded-lg border border-[#D4CFC2] dark:border-[#2E2E38] bg-[#FAF9F6] dark:bg-[#18181F]"
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+};

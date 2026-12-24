@@ -2212,6 +2212,8 @@ function StudioApp() {
           <ImpositionView
             pages={project.pages}
             settings={project.settings}
+            onUpdateSettings={handleUpdateSettings}
+            onChangeSheetCount={handleChangeSheetCount}
             onSelectPageAndEdit={(pageNum) => {
               setActivePageNumber(pageNum);
               setActiveTab('editor');
