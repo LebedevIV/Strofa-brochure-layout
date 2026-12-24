@@ -27,6 +27,43 @@ export interface HelpShortcut {
   action: string;
 }
 
+export interface HelpColophonEntry {
+  role: string;
+  name: string;
+  linkUrl?: string;
+  linkLabel?: string;
+}
+
+export interface HelpColophon {
+  label: string;
+  ornament: string;
+  heading: string;
+  dedication: string;
+  entries: HelpColophonEntry[];
+  closingLine: string;
+}
+
+export const HELP_COLOPHON: HelpColophon = {
+  label: 'Колофон · Благодарности',
+  ornament: '❦',
+  heading: 'О создании «Строфы»',
+  dedication:
+    'Студия задумана для тех, кто бережёт живое слово, тишину бумаги и аккуратную вёрстку карманных поэтических сборников.',
+  entries: [
+    {
+      role: 'Идея и консультация',
+      name: 'Гавриил Тишков',
+      linkUrl: 'https://stihi.ru/avtor/tishkov1969',
+      linkLabel: 'stihi.ru/avtor/tishkov1969',
+    },
+    {
+      role: 'Разработка',
+      name: 'Игорь Лебедев + Gemini 4 Neon',
+    },
+  ],
+  closingLine: 'Набрано и свёрстано с вниманием к каждому миллиметру, сгибу и строфе.',
+};
+
 export const HELP_CHAPTERS: HelpChapter[] = [
   {
     id: 'overview',

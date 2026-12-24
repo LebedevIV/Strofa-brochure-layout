@@ -4,6 +4,8 @@ import {
   Check,
   Code2,
   Download,
+  ExternalLink,
+  Feather,
   FileText,
   Image as ImageIcon,
   Keyboard,
@@ -13,6 +15,7 @@ import {
   getImpositionDiagramSvg,
   getPrepressAnatomySvg,
   HELP_CHAPTERS,
+  HELP_COLOPHON,
   HELP_SHORTCUTS,
 } from '../data/helpContent';
 import {
@@ -155,7 +158,8 @@ export const HelpView: React.FC<HelpViewProps> = ({
         HELP_CHAPTERS,
         HELP_SHORTCUTS,
         diagrams,
-        (p) => setPdfProgress(p)
+        (p) => setPdfProgress(p),
+        HELP_COLOPHON
       );
       triggerBlobDownload(blob, filename);
       setFeedback(`Справка сохранена в ${filename} (${(blob.size / (1024 * 1024)).toFixed(2)} МБ).`);
@@ -175,7 +179,8 @@ export const HelpView: React.FC<HelpViewProps> = ({
         HELP_CHAPTERS,
         HELP_SHORTCUTS,
         diagrams,
-        isDarkTheme
+        isDarkTheme,
+        HELP_COLOPHON
       );
       triggerBlobDownload(blob, filename);
       setFeedback(`Иллюстрированная справка сохранена в ${filename} (${Math.round(blob.size / 1024)} КБ).`);
@@ -366,6 +371,17 @@ export const HelpView: React.FC<HelpViewProps> = ({
                 <Code2 className="w-3.5 h-3.5 text-[#2E7D6B]" />
                 <span>API и скилы для агентов</span>
               </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const el = document.getElementById('help-section-colophon');
+                  if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }}
+                className="w-full flex items-center gap-2 px-3 py-2 text-xs rounded-lg border border-[#DDD9CE] dark:border-[#27272E] hover:border-[#C85A32] transition-colors cursor-pointer"
+              >
+                <Feather className="w-3.5 h-3.5 text-[#C85A32]" />
+                <span>Колофон и благодарности</span>
+              </button>
             </div>
           </aside>
 
@@ -479,6 +495,66 @@ export const HelpView: React.FC<HelpViewProps> = ({
             </section>
 
             <AgentApiHelpSection />
+
+            {/* Book-style Colophon & Acknowledgements */}
+            <section
+              id="help-section-colophon"
+              aria-labelledby="help-colophon-heading"
+              className="scroll-mt-16 lg:scroll-mt-6 pt-4 pb-10"
+            >
+              <div className="flex items-center gap-4 mb-8" aria-hidden="true">
+                <span className="h-px flex-1 bg-[#D8D3C6] dark:bg-[#262630]" />
+                <span className="font-editorial text-2xl leading-none text-[#C85A32] dark:text-[#E5835B] select-none">
+                  {HELP_COLOPHON.ornament}
+                </span>
+                <span className="h-px flex-1 bg-[#D8D3C6] dark:bg-[#262630]" />
+              </div>
+
+              <div className="max-w-2xl mx-auto text-center px-4 sm:px-6">
+                <div className="text-[11px] font-medium tracking-[0.18em] uppercase text-[#6B6760] dark:text-[#9696A4]">
+                  {HELP_COLOPHON.label}
+                </div>
+                <h2
+                  id="help-colophon-heading"
+                  className="mt-2 font-editorial text-2xl sm:text-[28px] font-semibold tracking-tight text-[#171717] dark:text-[#F0EFEA]"
+                >
+                  {HELP_COLOPHON.heading}
+                </h2>
+                <p className="mt-3 text-sm leading-relaxed text-[#524F49] dark:text-[#A4A4B0] text-balance">
+                  {HELP_COLOPHON.dedication}
+                </p>
+
+                <dl className="mt-8 grid grid-cols-1 sm:grid-cols-2 border-y border-[#E0DBD0] dark:border-[#24242E] divide-y sm:divide-y-0 sm:divide-x divide-[#E0DBD0] dark:divide-[#24242E]">
+                  {HELP_COLOPHON.entries.map((entry) => (
+                    <div key={entry.role} className="py-5 px-4 sm:px-6 flex flex-col items-center justify-start gap-1.5">
+                      <dt className="text-[11px] tracking-[0.12em] uppercase text-[#767168] dark:text-[#8F8F9E]">
+                        {entry.role}
+                      </dt>
+                      <dd className="font-editorial text-xl font-semibold text-[#1A1815] dark:text-[#F2F1EC] leading-snug">
+                        {entry.name}
+                      </dd>
+                      {entry.linkUrl && (
+                        <dd className="mt-0.5">
+                          <a
+                            href={entry.linkUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-xs text-[#B44A24] dark:text-[#F08860] underline decoration-[#C85A32]/40 underline-offset-4 hover:decoration-[#C85A32] transition-colors"
+                          >
+                            <span>{entry.linkLabel || entry.linkUrl}</span>
+                            <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
+                          </a>
+                        </dd>
+                      )}
+                    </div>
+                  ))}
+                </dl>
+
+                <p className="mt-7 font-editorial italic text-[15px] text-[#5C5952] dark:text-[#9A9AA8]">
+                  {HELP_COLOPHON.closingLine}
+                </p>
+              </div>
+            </section>
           </article>
         </div>
       </div>

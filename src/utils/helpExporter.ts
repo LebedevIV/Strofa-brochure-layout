@@ -1,5 +1,5 @@
 import { jsPDF } from 'jspdf';
-import type { HelpChapter, HelpShortcut } from '../data/helpContent';
+import type { HelpChapter, HelpColophon, HelpShortcut } from '../data/helpContent';
 
 export interface HelpPdfProgress {
   current: number;
@@ -52,6 +52,15 @@ export function escapeHtml(str: string): string {
     .replace(/'/g, '&#39;');
 }
 
+export function sanitizeHttpsUrl(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === 'https:' ? parsed.toString() : '';
+  } catch {
+    return '';
+  }
+}
+
 /**
  * Pure deterministic builder for a self-contained, illustrated, responsive offline HTML manual
  * with embedded base64 photographs, inline vector diagrams, clickable TOC, print CSS, and theme toggle.
@@ -65,6 +74,7 @@ export function buildHelpStandaloneHtml(params: {
   imageDataMap: Record<string, string>;
   initialDark?: boolean;
   generatedDate?: string;
+  colophon?: HelpColophon;
 }): string {
   const {
     title,
@@ -75,6 +85,7 @@ export function buildHelpStandaloneHtml(params: {
     imageDataMap,
     initialDark = false,
     generatedDate = new Date().toLocaleDateString('ru-RU'),
+    colophon,
   } = params;
 
   const tocHtml = chapters
@@ -137,6 +148,39 @@ export function buildHelpStandaloneHtml(params: {
         `<tr><td><kbd>${escapeHtml(sc.keys)}</kbd></td><td>${escapeHtml(sc.action)}</td></tr>`
     )
     .join('\n');
+
+  const colophonHtml = colophon
+    ? `<section class="colophon" aria-labelledby="colophon-heading">
+      <div class="colophon-ornament-row" aria-hidden="true">
+        <span class="colophon-rule"></span>
+        <span class="colophon-ornament">${escapeHtml(colophon.ornament)}</span>
+        <span class="colophon-rule"></span>
+      </div>
+      <div class="colophon-kicker">${escapeHtml(colophon.label)}</div>
+      <h2 id="colophon-heading" class="colophon-heading">${escapeHtml(colophon.heading)}</h2>
+      <p class="colophon-dedication">${escapeHtml(colophon.dedication)}</p>
+      <dl class="colophon-grid">
+        ${colophon.entries
+          .map((entry) => {
+            const safeUrl = entry.linkUrl ? sanitizeHttpsUrl(entry.linkUrl) : '';
+            const linkHtml = safeUrl
+              ? `<dd class="colophon-link-wrap"><a class="colophon-link" href="${escapeHtml(
+                  safeUrl
+                )}" target="_blank" rel="noopener noreferrer">${escapeHtml(
+                  entry.linkLabel || safeUrl
+                )} ↗</a></dd>`
+              : '';
+            return `<div class="colophon-cell">
+              <dt>${escapeHtml(entry.role)}</dt>
+              <dd class="colophon-name">${escapeHtml(entry.name)}</dd>
+              ${linkHtml}
+            </div>`;
+          })
+          .join('\n')}
+      </dl>
+      <p class="colophon-closing">${escapeHtml(colophon.closingLine)}</p>
+    </section>`
+    : '';
 
   return `<!doctype html>
 <html lang="ru"${initialDark ? ' class="dark"' : ''}>
@@ -353,6 +397,96 @@ export function buildHelpStandaloneHtml(params: {
       border: 1px solid var(--border);
       border-radius: 6px;
     }
+    .colophon {
+      max-width: 680px;
+      margin: 8px auto 32px;
+      padding: 8px 16px 24px;
+      text-align: center;
+      break-inside: avoid;
+    }
+    .colophon-ornament-row {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+    .colophon-rule {
+      flex: 1;
+      height: 1px;
+      background: var(--border);
+    }
+    .colophon-ornament {
+      font-family: Georgia, "Times New Roman", serif;
+      font-size: 22px;
+      line-height: 1;
+      color: var(--accent);
+    }
+    .colophon-kicker {
+      font-size: 11px;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+    .colophon-heading {
+      font-family: Georgia, "Times New Roman", serif;
+      font-size: 26px;
+      margin: 8px 0 10px;
+    }
+    .colophon-dedication {
+      margin: 0 auto 24px;
+      max-width: 540px;
+      font-size: 14px;
+      color: var(--muted);
+    }
+    .colophon-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      margin: 0;
+      border-top: 1px solid var(--border);
+      border-bottom: 1px solid var(--border);
+    }
+    .colophon-cell {
+      padding: 18px 16px;
+    }
+    .colophon-cell + .colophon-cell {
+      border-left: 1px solid var(--border);
+    }
+    .colophon-cell dt {
+      font-size: 11px;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+    .colophon-name {
+      margin: 0;
+      font-family: Georgia, "Times New Roman", serif;
+      font-size: 20px;
+      font-weight: 600;
+    }
+    .colophon-link-wrap {
+      margin: 4px 0 0;
+    }
+    .colophon-link {
+      font-size: 12.5px;
+      color: var(--accent);
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+    .colophon-closing {
+      margin: 22px 0 0;
+      font-family: Georgia, "Times New Roman", serif;
+      font-style: italic;
+      font-size: 15px;
+      color: var(--muted);
+    }
+    @media (max-width: 600px) {
+      .colophon-grid { grid-template-columns: 1fr; }
+      .colophon-cell + .colophon-cell {
+        border-left: 0;
+        border-top: 1px solid var(--border);
+      }
+    }
     footer {
       font-size: 12.5px;
       color: var(--muted);
@@ -363,7 +497,7 @@ export function buildHelpStandaloneHtml(params: {
       .topbar { display: none; }
       body { background: #fff; color: #111; }
       .chapter { break-inside: avoid; }
-      .help-figure, .help-diagram { break-inside: avoid; }
+      .help-figure, .help-diagram, .colophon { break-inside: avoid; }
     }
   </style>
 </head>
@@ -399,6 +533,8 @@ export function buildHelpStandaloneHtml(params: {
         <tbody>${shortcutsHtml}</tbody>
       </table>
     </section>
+
+    ${colophonHtml}
 
     <footer>Студия вёрстки и печати поэтических микрокнижек «Строфа» · Все иллюстрации встроены в файл</footer>
   </main>
@@ -453,7 +589,8 @@ export async function exportHelpToHtml(
   chapters: HelpChapter[],
   shortcuts: HelpShortcut[],
   diagrams: Record<'imposition' | 'prepress', string>,
-  initialDark = false
+  initialDark = false,
+  colophon?: HelpColophon
 ): Promise<{ blob: Blob; filename: string }> {
   const imageDataMap: Record<string, string> = {};
   for (const ch of chapters) {
@@ -471,6 +608,7 @@ export async function exportHelpToHtml(
     diagrams,
     imageDataMap,
     initialDark,
+    colophon,
   });
 
   const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
@@ -509,7 +647,8 @@ export async function exportHelpToPdf(
   chapters: HelpChapter[],
   shortcuts: HelpShortcut[],
   diagrams: Record<'imposition' | 'prepress', string>,
-  onProgress?: (p: HelpPdfProgress) => void
+  onProgress?: (p: HelpPdfProgress) => void,
+  colophon?: HelpColophon
 ): Promise<{ blob: Blob; filename: string }> {
   if (typeof document !== 'undefined' && 'fonts' in document) {
     try {
@@ -820,6 +959,89 @@ export async function exportHelpToPdf(
     ctx.font = `400 ${Math.round(3.65 * pxPerMm)}px 'Manrope', sans-serif`;
     ctx.fillText(sc.action, marginX + Math.round(49 * pxPerMm), cursorY - 1);
     cursorY += 48;
+  }
+
+  // --- Classic Book Colophon & Acknowledgements ---
+  if (colophon) {
+    ensureSpace(560);
+    cursorY += 40;
+    const centerX = pageW / 2;
+
+    ctx.strokeStyle = '#D8D3C6';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(marginX, cursorY);
+    ctx.lineTo(centerX - 42, cursorY);
+    ctx.moveTo(centerX + 42, cursorY);
+    ctx.lineTo(marginX + contentW, cursorY);
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#C85A32';
+    ctx.font = `400 ${Math.round(6.2 * pxPerMm)}px 'Cormorant Garamond', Georgia, serif`;
+    ctx.fillText(colophon.ornament, centerX, cursorY + 14);
+    cursorY += 56;
+
+    ctx.fillStyle = '#6B6760';
+    ctx.font = `600 ${Math.round(3.1 * pxPerMm)}px 'Manrope', sans-serif`;
+    ctx.fillText(colophon.label.toUpperCase(), centerX, cursorY);
+    cursorY += 46;
+
+    ctx.fillStyle = '#171717';
+    ctx.font = `700 ${Math.round(6.2 * pxPerMm)}px 'Cormorant Garamond', Georgia, serif`;
+    ctx.fillText(colophon.heading, centerX, cursorY);
+    cursorY += 40;
+
+    ctx.fillStyle = '#524F49';
+    ctx.font = `400 ${Math.round(3.6 * pxPerMm)}px 'Manrope', sans-serif`;
+    const dedLines = wrapCanvasLines(ctx, colophon.dedication, Math.round(contentW * 0.78));
+    for (const dl of dedLines) {
+      ctx.fillText(dl, centerX, cursorY);
+      cursorY += Math.round(5.2 * pxPerMm);
+    }
+    cursorY += 26;
+
+    const gridTop = cursorY;
+    const colCount = Math.max(1, colophon.entries.length);
+    const colW = contentW / colCount;
+    const rowH = 148;
+
+    ctx.strokeStyle = '#DFDBD0';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(marginX, gridTop);
+    ctx.lineTo(marginX + contentW, gridTop);
+    ctx.moveTo(marginX, gridTop + rowH);
+    ctx.lineTo(marginX + contentW, gridTop + rowH);
+    if (colCount === 2) {
+      ctx.moveTo(centerX, gridTop);
+      ctx.lineTo(centerX, gridTop + rowH);
+    }
+    ctx.stroke();
+
+    colophon.entries.forEach((entry, idx) => {
+      const colCenterX = marginX + colW * idx + colW / 2;
+      ctx.fillStyle = '#767168';
+      ctx.font = `600 ${Math.round(2.9 * pxPerMm)}px 'Manrope', sans-serif`;
+      ctx.fillText(entry.role.toUpperCase(), colCenterX, gridTop + 42);
+
+      ctx.fillStyle = '#1A1815';
+      ctx.font = `700 ${Math.round(5.2 * pxPerMm)}px 'Cormorant Garamond', Georgia, serif`;
+      ctx.fillText(entry.name, colCenterX, gridTop + 86);
+
+      if (entry.linkLabel || entry.linkUrl) {
+        ctx.fillStyle = '#B44A24';
+        ctx.font = `400 ${Math.round(3.15 * pxPerMm)}px 'Manrope', sans-serif`;
+        ctx.fillText(entry.linkLabel || entry.linkUrl || '', colCenterX, gridTop + 120);
+      }
+    });
+
+    cursorY = gridTop + rowH + 46;
+    ctx.fillStyle = '#5C5952';
+    ctx.font = `italic 400 ${Math.round(3.9 * pxPerMm)}px 'Cormorant Garamond', Georgia, serif`;
+    ctx.fillText(colophon.closingLine, centerX, cursorY);
+    ctx.textAlign = 'left';
+    cursorY += 32;
   }
 
   // --- Stamp Page Numbers & Assemble Multi-page A4 PDF ---

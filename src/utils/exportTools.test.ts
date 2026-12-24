@@ -198,3 +198,43 @@ test('exported Help HTML includes mobile safe-area viewport and offline Cyrillic
     true
   );
 });
+
+test('buildHelpStandaloneHtml renders colophon with safe https links and strips unsafe schemes', () => {
+  const html = buildHelpStandaloneHtml({
+    title: 'Справка',
+    subtitle: 'Тест',
+    chapters: [],
+    shortcuts: [],
+    diagrams: { imposition: '', prepress: '' },
+    imageDataMap: {},
+    colophon: {
+      label: 'Колофон · Благодарности',
+      ornament: '❦',
+      heading: 'О создании «Строфы»',
+      dedication: 'Посвящение.',
+      entries: [
+        {
+          role: 'Идея и консультация',
+          name: 'Гавриил Тишков',
+          linkUrl: 'https://stihi.ru/avtor/tishkov1969',
+          linkLabel: 'stihi.ru/avtor/tishkov1969',
+        },
+        {
+          role: 'Тест безопасности',
+          name: 'Автор <script>',
+          linkUrl: 'javascript:alert(1)',
+          linkLabel: 'unsafe',
+        },
+      ],
+      closingLine: 'Набрано в «Строфе».',
+    },
+  });
+
+  assert.equal(html.includes('Колофон · Благодарности'), true);
+  assert.equal(html.includes('Гавриил Тишков'), true);
+  assert.equal(html.includes('href="https://stihi.ru/avtor/tishkov1969"'), true);
+  assert.equal(html.includes('rel="noopener noreferrer"'), true);
+  assert.equal(html.includes('Автор &lt;script&gt;'), true);
+  assert.equal(html.includes('javascript:alert(1)'), false);
+});
+
