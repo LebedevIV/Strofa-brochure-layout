@@ -1,4 +1,4 @@
-export const STROFA_AGENT_API_VERSION = '1.0.0';
+export const STROFA_AGENT_API_VERSION = '1.1.0';
 export const STROFA_AGENT_PROTOCOL = 'strofa.agent.v1';
 
 export type AgentToolCategory = 'read' | 'edit' | 'navigate' | 'export';
@@ -52,7 +52,7 @@ export const AGENT_TOOL_DEFINITIONS: readonly AgentToolDefinition[] = [
     title: 'Сводка текущего проекта',
     category: 'read',
     description:
-      'Returns metadata, geometry (page size, sheet size, bleed, creep), page counts, active view, and Undo/Redo state.',
+      'Returns metadata, geometry (page size, sheet size, bleed, creep), page counts, active view, Undo/Redo state, and read-only offline/cloud mirror sync status.',
     readOnly: true,
     usesUndoHistory: false,
     inputSchema: {
@@ -802,7 +802,7 @@ export function buildAgentManifest(): AgentManifest {
     version: STROFA_AGENT_API_VERSION,
     name: 'Strofa Poetry Chapbook Studio',
     description:
-      'Client-side WYSIWYG poetry micro-booklet studio (A5–A9 page-first formats, saddle-stitch imposition, A4 duplex N-up with feed/registration marks and X/Y calibration, direct print, Smart PDF, Word .docx, and self-contained HTML export).',
+      'Client-side WYSIWYG poetry micro-booklet studio (A5–A9 page-first formats, Manuscript break editor, live mm margin/bleed guides, IndexedDB ↔ Firestore offline-first mirror sync, saddle-stitch imposition, A4 duplex N-up with feed/registration marks and X/Y calibration, direct print, Smart PDF, Word .docx, GitHub Pages hosting, and self-contained HTML export).',
     transports: {
       webmcp: ['document.modelContext.registerTool', 'navigator.modelContext.registerTool'],
       windowGlobal: 'window.strofa',

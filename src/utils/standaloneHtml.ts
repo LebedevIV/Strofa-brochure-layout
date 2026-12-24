@@ -150,7 +150,13 @@ function captureSelfStandaloneTemplate(): string | null {
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <title>Строфа — Автономная студия вёрстки микрокнижек</title>
     <meta name="description" content="Полная автономная версия студии «Строфа» для вёрстки, спуска полос, 3D-просмотра, двусторонней печати A4 и экспорта поэтических микрокнижек." />
+    <meta property="og:title" content="Строфа — Вёрстка и печать микрокнижек со стихами" />
+    <meta property="og:description" content="Полная автономная версия студии «Строфа» для вёрстки, спуска полос, 3D-просмотра, двусторонней печати A4 и экспорта поэтических микрокнижек." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
     <meta name="strofa-agent-api" content="window.strofa, document.modelContext, postMessage:same-origin" />
+    <link rel="alternate" type="application/json" href="./agent-tools.json" title="Strofa Agent Tools Schema" />
+    <link rel="alternate" type="text/plain" href="./llms.txt" title="Strofa LLMs Guide" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     ${fontLinks}

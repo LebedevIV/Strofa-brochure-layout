@@ -1,10 +1,10 @@
 ---
 name: strofa-typesetting
-description: Typeset, structure, format (A5–A9), import manuscripts, adjust typography, and validate poetry micro-booklets inside Strofa via window.strofa, WebMCP (document.modelContext), or same-origin postMessage. Use when creating or editing a poetry chapbook, importing poems, changing page sizes, fixing overflow/contrast warnings, or creating safe backup snapshots.
-compatibility: Runs in any browser hosting Strofa (web app or offline strofa-standalone.html) via WebMCP or window.strofa JS API.
+description: Typeset, structure, format (A5–A9), import manuscripts, split pages in the Manuscript tab, adjust typography, check live mm margins and offline sync status, and validate poetry micro-booklets inside Strofa via window.strofa, WebMCP (document.modelContext), or same-origin postMessage. Use when creating or editing a poetry chapbook, importing poems, changing page sizes, fixing overflow/contrast warnings, or creating safe backup snapshots.
+compatibility: Runs in any browser hosting Strofa (web app, GitHub Pages docs/index.html, or offline strofa-standalone.html) via WebMCP or window.strofa JS API.
 metadata:
   author: Strofa
-  version: "1.0.0"
+  version: "1.1.0"
   protocol: strofa.agent.v1
 ---
 
@@ -17,12 +17,13 @@ You are controlling **«Строфа»**, a Russian poetry chapbook typesetting 
 - All document edits flow through Undo/Redo (`undo`, `redo`).
 - Never expect or request cloud deletion or account sign-out tools — those are intentionally excluded.
 - The studio opens on a launcher Start Screen (no auto-loaded demo); calling a mutating tool (`create_project`, `update_page`, `import_manuscript`, etc.) automatically activates the workspace.
+- **Offline-first persistence**: Local drafts, up to 10 recent projects, and snapshots live in `IndexedDB` (`strofa_local_db_v1`) with `localStorage` fallback. Cloud-linked projects maintain a bidirectional offline mirror with Firestore (`persistentLocalCache`). Check `get_project_summary().sync` (`local | synced | pending | conflict | offline`) before assuming changes are uploaded; on conflicts, Strofa preserves local edits and writes a safety auto-snapshot.
 - Illustrations must be safe raster base64 data URLs (`PNG`, `JPEG`, `WEBP`, `GIF`, max ~220 KB); SVG/HTML/remote URLs are stripped automatically.
 
 ## Standard Multi-Step Workflow
 
 ### 1. Inspect current state & catalog
-1. Call `get_project_summary` to read current title, formatId, page size (mm), sheetCount, totalPages, and Undo state.
+1. Call `get_project_summary` to read current title, formatId, page size (mm), sheetCount, totalPages, Undo state, and read-only `sync` mirror status.
 2. Call `get_format_catalog` if choosing a format (`a4-half`=A5, `a5-half`=A6, `a6-half`=A7, `a7-half`=A8, `a8-half`=A9, `b5-half`=B6, `letter-half`, `custom`) or font family.
 3. Call `list_pages` (and `get_page` for specific pages) to inspect content before overwriting anything.
 
@@ -32,8 +33,9 @@ You are controlling **«Строфа»**, a Russian poetry chapbook typesetting 
 - To change page count (always multiples of 4): call `set_sheet_count` with `sheetCount` in `1..25`.
 
 ### 3. Import or edit poems
-- For multiple poems in Markdown or plain text, first call `import_manuscript` with `{ rawText, mode: "replace" | "append", dryRun: true }` to confirm parsed poem count, titles, and required sheets.
+- For multiple poems in Markdown or plain text, first call `import_manuscript` with `{ rawText, mode: "replace" | "append", dryRun: true }` to confirm parsed poem count, titles, and required sheets. Separate poems cleanly with `---` lines.
 - Once confirmed, call `import_manuscript` with `dryRun: false`.
+- When the human wants to interactively split a long manuscript at the cursor, navigate to `{ tab: "manuscript" }`: humans can insert/remove `---` page breaks with `Ctrl+Enter` (preserving cursor and scroll position), merge cards, use local Undo/Redo, and on mobile use the compact single-row toolbar (`Ещё` menu).
 - For individual edits (cover, title page, epigraph, colophon, poem tweaks), call `update_page` with `{ pageNumber, kind?, title?, epigraph?, body?, footerNote? }`.
 - For per-page visual polish (drop caps, ornaments, alignment, font size, colors), call `set_page_style` (or `{ pageNumber, reset: true }` to revert to global defaults).
 - For booklet-wide margins, fonts, running headers, or paper tint, call `update_booklet_settings`.
@@ -41,7 +43,7 @@ You are controlling **«Строфа»**, a Russian poetry chapbook typesetting 
 ### 4. Validate layout & show the human
 1. Call `run_preflight` with `{ renderEngine: "vector", includeBleed: true }`.
 2. Fix any reported errors (text overflow, cramped margins, low contrast, tiny font) by adjusting page styles (`set_page_style`), booklet font size (`update_booklet_settings`), or splitting long poems across pages.
-3. Call `navigate` to show the finished result (`{ tab: "editor", pageNumber: 1 }` or `{ tab: "preview3d" }`).
+3. Call `navigate` to show the finished result (`{ tab: "editor", pageNumber: 1 }`, `{ tab: "manuscript" }`, or `{ tab: "preview3d" }`). In the editor's **«Поля и вылет»** guide mode, all four live margin sizes (in mm, including creep offset) render outside the text frame and in the bottom geometry bar.
 
 ## Error Handling
 - Every tool returns `{ ok: true, result }` or `{ ok: false, error: { code, message } }`.

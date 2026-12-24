@@ -117,6 +117,7 @@ function createMockHost() {
 test('agent manifest defines 19 unique validated tools with strict safety guarantees', () => {
   const manifest = buildAgentManifest();
   assert.equal(manifest.protocol, STROFA_AGENT_PROTOCOL);
+  assert.equal(manifest.version, '1.1.0');
   assert.equal(manifest.tools.length, 19);
   assert.equal(manifest.safety.noEval, true);
   assert.equal(manifest.safety.cloudDestructiveActionsExcluded, true);
@@ -209,6 +210,19 @@ test('controller executes read, A9 format/imposition, edits with Undo/Redo, manu
     duplexOffsetXMm: 1.5,
   });
   assert.equal(exp.ok, true);
+
+  // Read-only sync summary exposed in get_project_summary / getState()
+  const sumRes = await controller.call('get_project_summary');
+  assert.equal(sumRes.ok, true);
+  if (sumRes.ok) {
+    const snap = sumRes.result as {
+      sync: { state: string; linkedToCloud: boolean; dirtyPagesCount: number; conflictCount: number };
+    };
+    assert.equal(snap.sync.state, 'local');
+    assert.equal(snap.sync.linkedToCloud, false);
+    assert.equal(snap.sync.dirtyPagesCount, 0);
+    assert.equal(snap.sync.conflictCount, 0);
+  }
 
   // Subscriber notifications fire cleanly
   controller.notifyStateChange();

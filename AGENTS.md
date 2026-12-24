@@ -4,7 +4,7 @@ This file follows the open **AGENTS.md** standard (Linux Foundation / Agentic AI
 For human-oriented overview and quick start, see [`README.md`](./README.md).
 
 ## Purpose
-**«Строфа»** is a local-first Russian poetry micro-booklet (chapbook) typesetting studio built with React 19, TypeScript, Vite 8, Tailwind CSS v4, Three.js, `pdf-lib`, `jsPDF`, `docx`, and optional Firebase Auth/Firestore cloud collaboration. It compiles both as a web app (`dist/`) and as a single self-contained offline HTML copy (`public/strofa-standalone.html`).
+**«Строфа»** is a local-first Russian poetry micro-booklet (chapbook) typesetting studio built with React 19, TypeScript, Vite 8, Tailwind CSS v4, Three.js, `pdf-lib`, `jsPDF`, `docx`, and optional Firebase Auth/Firestore cloud collaboration. It compiles as a web app (`dist/`), a single self-contained offline HTML copy (`public/strofa-standalone.html`), and a public GitHub Pages bundle (`docs/index.html`).
 
 ## Core Architectural Invariants
 1. **Page-first format labels**: User-facing format labels always specify the *finished page size* (not unfolded sheet):
@@ -18,11 +18,18 @@ For human-oriented overview and quick start, see [`README.md`](./README.md).
 3. **A4 duplex N-up engine (`src/utils/pdfProjectArchive.ts`)**: Small formats place clean trim+bleed cells onto landscape A4 (`marginMm: 8`, `gapMm: 3`, `0°/90°` auto-rotation): A9 = 9/A4, A8 = 4/A4, A7 = 2/A4 (`90°`), A6 = 1/A4 centered. Feed/registration marks use `▸`/`▲` + corner dot on FRONT and mirror `⊕` on BACK, supporting `dx/dy` mm calibration, manual/auto duplex, `fronts-then-backs` / `interleaved`, `reverseBackOrder`, and `sideFilter`.
 4. **Start Screen launcher, 3-state theme & always-visible HTML export**:
    - The app opens on `StartScreen` by default (never auto-loading the demo project) unless an embedded standalone state, `?project=` invite query, or `autoOpenLastProject === true` preference is set.
-   - `src/utils/recentProjects.ts` keeps unique recent entries (collapsing random-ID demo copies via canonical key `DEMO_DEDUP_KEY` on both read and write) with last-modified timestamps. Renamed demo copies become independent user projects.
+   - `src/utils/recentProjects.ts` + `src/utils/localDb.ts` store up to 10 unique recent entries, the active draft, and snapshots in **IndexedDB** (`strofa_local_db_v1`) with lightweight `localStorage` fallback and `navigator.storage.persist()` request (collapsing random-ID demo copies via `DEMO_DEDUP_KEY` on both read and write). Renamed demo copies become independent user projects.
    - `ThemeCycleButton` (`light` → `dark` → `system`, persisted in `src/utils/themePreference.ts`) and the **«HTML-копия»** export trigger stay visible side-by-side on both the Start Screen header and the workspace sub-bar. When `!hasActiveProject`, the export modal locks to HTML-only mode and exports a clean `strofa_studio_offline.html` without embedding a hidden seed project.
    - There is intentionally no separate «Settings» tab yet; `autoOpenLastProject` lives on `StartScreen` and mirrors inside `ProjectsPanel`.
-5. **Standalone HTML parity**: Every UI, Help, font, theme, or agent API change **must** remain compatible with `scripts/build-standalone.mjs`, `src/utils/standaloneHtml.ts` (`captureSelfStandaloneTemplate()`), and `public/strofa-standalone.html` (no relative runtime fetches required for core features, `viewport-fit=cover`, matching `<body>` classes, `strofa-agent-api` meta tag, `http(s)://` stylesheet check, offline Liberation Serif/Sans fallbacks).
-6. **Security & privacy invariants** (details in [`security_spec.md`](./security_spec.md)):
+5. **Manuscript tab & live margin guides**:
+   - `ManuscriptView` supports inserting/removing `---` page breaks at the cursor (`Ctrl+Enter`) while preserving exact `selectionStart`/`selectionEnd` and `scrollTop` via `useLayoutEffect` + `focus({ preventScroll: true })`, merging cards, local Undo/Redo (never calling parent `setState` inside state updaters), auto-apply, and a compact single-row mobile toolbar with an accessible «Ещё» menu.
+   - `WysiwygPageCanvas` renders live mm margin sizes (including creep offsets) strictly outside the dashed text box in **«Поля и вылет»** mode and in the bottom geometry readout.
+6. **Offline-first bidirectional mirroring (`IndexedDB` ↔ Firestore)**:
+   - Firestore uses `initializeFirestore` with `persistentLocalCache({ tabManager: persistentMultipleTabManager() })` (gracefully falling back to `getFirestore`).
+   - Cloud-linked entries persist `MirrorSyncMeta` (`cloudProjectId`, `ownerUid`, `lastSyncedAtMs`, `dirtyPages`, `metaDirty`) in `IndexedDB` (`project.isCloud` stays `false` when cached locally).
+   - `src/utils/mirrorSync.ts` (`planMirrorSync`) reconciles automatically on recent-project open, auth sign-in, and `online` events: enforces owner isolation (`ownerUid !== currentUid` → `skip`), merges non-overlapping page edits, preserves local edits and writes a safety auto-snapshot on same-page conflicts (including same-UID edits from another device), and unlinks without resurrecting when `fetchCloudProjectSnapshot` (`getDocFromServer`) or live `onProjectDeleted` confirms cloud deletion.
+7. **Standalone HTML & GitHub Pages parity**: Every UI, Help, font, theme, or agent API change **must** remain compatible with `scripts/build-standalone.mjs`, `src/utils/standaloneHtml.ts` (`captureSelfStandaloneTemplate()`), `public/strofa-standalone.html`, and `docs/index.html` (byte-for-byte identical single-file bundle, relative discovery links `./agent-tools.json` & `./llms.txt`, OpenGraph tags, `viewport-fit=cover`, matching `<body>` classes, `strofa-agent-api` meta tag, `http(s)://` stylesheet check, offline Liberation Serif/Sans fallbacks).
+8. **Security & privacy invariants** (details in [`security_spec.md`](./security_spec.md)):
    - Never expose arbitrary JS execution (`eval`), wildcard `postMessage('*')`, or cloud-destructive actions (`deleteCloudProject`, `signOut`, sharing permission changes) in agent connectors.
    - All agent-driven document mutations go through `updateProjectWithHistory` (Undo/Redo stack) and strict JSON Schema validation (`src/agent/toolDefinitions.ts`, rejecting `__proto__`, `constructor`, `prototype`).
    - All untrusted `.json` and Smart PDF imports pass through `sanitizeImportedChapbookProject()` / `stripDangerousKeys()` (`src/utils/imposition.ts`).
@@ -30,25 +37,26 @@ For human-oriented overview and quick start, see [`README.md`](./README.md).
    - Use `crypto.getRandomValues` (never `Math.random()`) for share codes, project IDs, and snapshot IDs.
    - Keep `.docx` ZIP extraction (`src/utils/bulkImport.ts`) and Smart PDF zlib decompression (`src/utils/pdfProjectArchive.ts`) strictly size-bounded.
    - Firestore subcollection rules require `exists(projectPath(projectId))` so deleted projects immediately revoke access to any remaining subcollection docs; `handleFirestoreError()` omits raw user email addresses from console/thrown logs.
-   - Cloud projects are isolated per Google account; local `localStorage` recents/drafts are scoped per browser profile (shared-device caveat).
+   - Cloud projects and offline mirror sync are strictly owner-isolated per Google account; local `IndexedDB`/`localStorage` recents and drafts are scoped per browser profile (shared-device caveat).
    - Never commit private keys; `firebase-applet-config.json` contains only public Web SDK identifiers protected by `firestore.rules`.
    - Keep the primary editor interface clean for humans; agent docs and downloads live subtly inside **Справка**.
 
-## Agent Runtime Connectors (`strofa.agent.v1`)
+## Agent Runtime Connectors (`strofa.agent.v1`, v1.1.0)
 The live page exposes 19 validated tools from a single source of truth (`src/agent/toolDefinitions.ts`):
 - **WebMCP (W3C Draft)**: `document.modelContext.registerTool(..., { signal })` with fallback to early `navigator.modelContext.registerTool` (never calls deprecated `provideContext()`).
-- **Direct JS API**: `window.strofa` (`listTools()`, `getSchema()`, `getState()`, `call(name, args)`, `subscribe(cb)`), frozen via `Object.freeze`.
+- **Direct JS API**: `window.strofa` (`listTools()`, `getSchema()`, `getState()` incl. read-only `sync` summary, `call(name, args)`, `subscribe(cb)`), frozen via `Object.freeze`.
 - **`postMessage` bridge**: same-origin only (`protocol: 'strofa.agent.v1'`), rejecting cross-origin callers (and restricting opaque `file://` replies strictly to self-window).
-- **Discovery files**: `/agent-tools.json`, `/llms.txt`, `/agent/AGENTS.md`, `/agent/strofa-typesetting-SKILL.md`, `/agent/strofa-print-prep-SKILL.md`.
+- **Discovery files** (mirrored in both `public/` and `docs/`): `agent-tools.json`, `llms.txt`, `agent/AGENTS.md`, `agent/strofa-typesetting-SKILL.md`, `agent/strofa-print-prep-SKILL.md`.
 
 ## Key Project Map
-- `src/App.tsx` — App shell, Start Screen routing, history stack, cloud sync, agent host binding.
-- `src/components/` — `StartScreen`, `ThemeCycleButton`, `WysiwygPageCanvas`, `ManuscriptView`, `InspectorPanel`, `ImpositionView`, `Booklet3DViewer`, `PdfExportModal`, `BulkImportModal`, `NewProjectModal`, `ProjectsPanel`, `HelpView`, `AgentApiHelpSection`, `ErrorBoundary`.
-- `src/agent/` — `toolDefinitions.ts` (schemas + validators), `strofaAgentCore.ts` (controller), `adapters.ts` (WebMCP / `window.strofa` / `postMessage`), `agentDocsBundle.ts` (`?raw` Help downloads), `agentApi.test.ts`.
-- `src/services/firebase.ts` — Google Auth, Firestore CRUD, real-time sync, best-effort subcollection cleanup on delete.
-- `src/utils/` — Pure logic (`imposition`, `recentProjects`, `themePreference`, `historyStack`, `collabMerge`, `preflight`, `bulkImport`, `docxExporter`, `pdfExporter`, `pdfProjectArchive`, `directPrint`, `vectorPdfRenderer`, `pageRenderer`, `helpExporter`, `standaloneHtml`) + `*.test.ts`.
-- `.agents/skills/` — Canonical cross-tool skills (`strofa-typesetting/SKILL.md`, `strofa-print-prep/SKILL.md`; auto-discovered by Codex CLI, Cursor, and Gemini CLI).
+- `src/App.tsx` — App shell, Start Screen routing, IndexedDB hydration, mirror reconciliation, history stack, cloud sync, agent host binding.
+- `src/components/` — `StartScreen`, `ThemeCycleButton`, `WysiwygPageCanvas` (live mm margin/bleed labels), `ManuscriptView` (cursor-preserving breaks + compact mobile toolbar), `InspectorPanel`, `ImpositionView`, `Booklet3DViewer`, `PdfExportModal`, `BulkImportModal`, `NewProjectModal`, `ProjectsPanel`, `HelpView`, `AgentApiHelpSection`, `ErrorBoundary`.
+- `src/agent/` — `toolDefinitions.ts` (schemas + validators, v1.1.0), `strofaAgentCore.ts` (controller + `sync` summary), `adapters.ts` (WebMCP / `window.strofa` / `postMessage`), `agentDocsBundle.ts` (`?raw` Help downloads), `agentApi.test.ts`.
+- `src/services/firebase.ts` — Google Auth, multi-tab `persistentLocalCache` Firestore, authoritative `fetchCloudProjectSnapshot`, `onProjectDeleted`, CRUD, real-time sync.
+- `src/utils/` — Pure logic (`imposition`, `localDb`, `recentProjects`, `mirrorSync`, `manuscript`, `themePreference`, `historyStack`, `collabMerge`, `preflight`, `bulkImport`, `docxExporter`, `pdfExporter`, `pdfProjectArchive`, `directPrint`, `vectorPdfRenderer`, `pageRenderer`, `helpExporter`, `standaloneHtml`) + `*.test.ts`.
+- `.agents/skills/` — Canonical cross-tool skills (`strofa-typesetting/SKILL.md`, `strofa-print-prep/SKILL.md`, v1.1.0; auto-discovered by Codex CLI, Cursor, and Gemini CLI).
 - `scripts/` — `generate-agent-manifest.mjs` & `build-standalone.mjs`.
+- `docs/` — Public GitHub Pages output (`index.html`, `.nojekyll`, `agent-tools.json`, `llms.txt`, `agent/*`).
 - `firestore.rules`, `firebase-blueprint.json`, `security_spec.md`, `CLOUDFLARE_DEPLOY.md`.
 
 ## Development & Verification Commands

@@ -46,6 +46,15 @@ export interface AgentExportOutcome {
   notes?: string;
 }
 
+export interface AgentSyncSummary {
+  state: 'local' | 'synced' | 'pending' | 'conflict' | 'offline';
+  linkedToCloud: boolean;
+  dirtyPagesCount: number;
+  metaDirty: boolean;
+  conflictCount: number;
+  online: boolean;
+}
+
 export interface StrofaAgentHost {
   getProject: () => ChapbookProject;
   getUiState: () => {
@@ -56,6 +65,7 @@ export interface StrofaAgentHost {
     canRedo: boolean;
     isCloud: boolean;
     isStandalone: boolean;
+    sync?: AgentSyncSummary;
   };
   updateProjectMeta: (patch: { title?: string; author?: string }) => void;
   updateSettings: (patch: Partial<BookletSettings>) => void;
@@ -114,6 +124,7 @@ export interface AgentStateSnapshot {
   canRedo: boolean;
   isCloud: boolean;
   isStandalone: boolean;
+  sync: AgentSyncSummary;
   project: {
     id: string;
     title: string;
@@ -161,6 +172,14 @@ function summarizeProject(host: StrofaAgentHost): AgentStateSnapshot {
     canRedo: ui.canRedo,
     isCloud: ui.isCloud,
     isStandalone: ui.isStandalone,
+    sync: ui.sync ?? {
+      state: ui.isCloud ? 'synced' : 'local',
+      linkedToCloud: ui.isCloud,
+      dirtyPagesCount: 0,
+      metaDirty: false,
+      conflictCount: 0,
+      online: true,
+    },
     project: {
       id: project.id,
       title: project.title,

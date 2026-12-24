@@ -1,23 +1,24 @@
 # Строфа (Strofa) — Poetry Chapbook Typesetting Studio
 
-> Client-side WYSIWYG poetry micro-booklet studio (Start Screen launcher with deduplicated recents, 3-state theme, always-visible offline HTML copy export, finished page sizes A5–A9, saddle-stitch imposition, A4 duplex N-up printing with feed/registration marks and X/Y calibration, direct print, Smart PDF with embedded source, Word `.docx`, and illustrated Help).
+> Client-side WYSIWYG poetry micro-booklet studio (Start Screen launcher with deduplicated recents in IndexedDB, bidirectional IndexedDB ↔ Firestore offline-first mirror sync with multi-tab persistent cache, 3-state theme, always-visible offline HTML copy export, GitHub Pages hosting in docs/, Manuscript long-text break editor with cursor preservation, live mm margin/bleed guides, finished page sizes A5–A9, saddle-stitch imposition, A4 duplex N-up printing with feed/registration marks and X/Y calibration, direct print, Smart PDF with embedded source, Word `.docx`, and illustrated Help).
 
 ## For AI Agents & Automation
-Strofa is designed to be human-first in the UI and natively controllable by AI agents through a single validated command layer (`strofa.agent.v1`, 19 tools).
+Strofa is designed to be human-first in the UI and natively controllable by AI agents through a single validated command layer (`strofa.agent.v1` v1.1.0, 19 tools).
 
-- [Agent Tool JSON Schema](/agent-tools.json): Complete machine-readable specification of all tools, JSON Schemas, safety guarantees, and transports.
+- [Agent Tool JSON Schema](/agent-tools.json): Complete machine-readable specification of all tools, JSON Schemas, safety guarantees, and transports (also mirrored at `./agent-tools.json` on GitHub Pages).
 - [AGENTS.md](/agent/AGENTS.md): Project architecture invariants, format definitions, test commands, and security boundaries (AAIF standard).
-- [Skill: strofa-typesetting](/agent/strofa-typesetting-SKILL.md): Portable AAIF/agentskills.io skill for creating, formatting, importing, and validating poetry chapbooks.
-- [Skill: strofa-print-prep](/agent/strofa-print-prep-SKILL.md): Portable AAIF/agentskills.io skill for saddle-stitch imposition, A4 duplex calibration (`dx/dy`, `▸/⊕`), Smart PDF, Word `.docx`, and offline HTML export.
+- [Skill: strofa-typesetting](/agent/strofa-typesetting-SKILL.md): Portable AAIF/agentskills.io skill for creating, formatting, importing, editing the Manuscript tab, checking sync status, and validating poetry chapbooks.
+- [Skill: strofa-print-prep](/agent/strofa-print-prep-SKILL.md): Portable AAIF/agentskills.io skill for saddle-stitch imposition, live mm margins/creep, A4 duplex calibration (`dx/dy`, `▸/⊕`), Smart PDF, Word `.docx`, and offline HTML export.
 
 ## Supported Browser Connectors
 1. **WebMCP (W3C Draft)**: Registers all tools via `document.modelContext.registerTool(..., { signal })` (with fallback to early `navigator.modelContext.registerTool`).
-2. **Direct JS API**: `window.strofa` (`listTools()`, `getSchema()`, `getState()`, `call(tool, args)`, `subscribe(cb)`), frozen with `Object.freeze`.
+2. **Direct JS API**: `window.strofa` (`listTools()`, `getSchema()`, `getState()` incl. read-only `sync` summary, `call(tool, args)`, `subscribe(cb)`), frozen with `Object.freeze`.
 3. **`postMessage` Bridge**: Same-origin only (`protocol: "strofa.agent.v1"`), rejecting cross-origin origins by default.
 
 ## Safety Boundaries
 - No `eval` or arbitrary code execution.
 - Strict JSON Schema validation on every call; prototype-pollution keys rejected.
 - All imported `.json`/PDF payloads are sanitized (raster-only base64 images, valid hex colors, bounded `.docx`/PDF decompression).
+- Offline mirror sync enforces owner isolation (`ownerUid === currentUid`), safety auto-snapshots before conflicts, and non-resurrection of deleted cloud projects.
 - All document edits flow through the Undo/Redo history stack.
 - Cloud-destructive actions (deleting cloud projects, signing out, changing sharing rules) are intentionally excluded.

@@ -1587,6 +1587,7 @@ function StudioApp() {
     isDark: boolean;
     canUndo: boolean;
     canRedo: boolean;
+    conflictCount: number;
     handleUpdateProjectMeta: (patch: { title?: string; author?: string }) => void;
     handleUpdateSettings: (patch: Partial<BookletSettings>) => void;
     handleChangeSheetCount: (rawSheets: number) => void;
@@ -1608,6 +1609,7 @@ function StudioApp() {
     isDark,
     canUndo,
     canRedo,
+    conflictCount: pageConflicts.length,
     handleUpdateProjectMeta,
     handleUpdateSettings,
     handleChangeSheetCount,
@@ -1627,6 +1629,21 @@ function StudioApp() {
       getProject: () => agentHostDepsRef.current!.project,
       getUiState: () => {
         const d = agentHostDepsRef.current!;
+        const entry = recentProjectsRef.current.find((r) => r.id === d.project.id);
+        const linkedToCloud = Boolean(entry?.cloudProjectId || d.project.isCloud);
+        const dirtyPagesCount = entry?.dirtyPages?.length || 0;
+        const metaDirty = Boolean(entry?.metaDirty);
+        const online = typeof navigator !== 'undefined' ? navigator.onLine !== false : true;
+        const syncState: 'local' | 'synced' | 'pending' | 'conflict' | 'offline' =
+          d.conflictCount > 0
+            ? 'conflict'
+            : !linkedToCloud
+              ? 'local'
+              : !online
+                ? 'offline'
+                : dirtyPagesCount > 0 || metaDirty
+                  ? 'pending'
+                  : 'synced';
         return {
           activeTab: d.activeTab,
           activePageNumber: d.activePageNumber,
@@ -1635,6 +1652,14 @@ function StudioApp() {
           canRedo: d.canRedo,
           isCloud: Boolean(d.project.isCloud),
           isStandalone: isRunningStandaloneHtml(),
+          sync: {
+            state: syncState,
+            linkedToCloud,
+            dirtyPagesCount,
+            metaDirty,
+            conflictCount: d.conflictCount,
+            online,
+          },
         };
       },
       updateProjectMeta: (patch) => {

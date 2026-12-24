@@ -1,10 +1,10 @@
 ---
 name: strofa-print-prep
-description: Prepare poetry chapbooks for accurate double-sided A4 printing, saddle-stitch imposition, calibration test sheets, Smart PDF archival, Word (.docx) export, or standalone offline HTML export in Strofa. Use when verifying sheet imposition, calibrating printer duplex offset (dx/dy mm), exporting PDFs/DOCX/HTML, or triggering direct printing.
-compatibility: Runs in any browser hosting Strofa (web app or offline strofa-standalone.html) via WebMCP or window.strofa JS API.
+description: Prepare poetry chapbooks for accurate double-sided A4 printing, saddle-stitch imposition, calibration test sheets, Smart PDF archival, Word (.docx) export, or standalone offline HTML export in Strofa. Use when verifying sheet imposition, checking live margin/creep values and sync status, calibrating printer duplex offset (dx/dy mm), exporting PDFs/DOCX/HTML, or triggering direct printing.
+compatibility: Runs in any browser hosting Strofa (web app, GitHub Pages docs/index.html, or offline strofa-standalone.html) via WebMCP or window.strofa JS API.
 metadata:
   author: Strofa
-  version: "1.0.0"
+  version: "1.1.0"
   protocol: strofa.agent.v1
 ---
 
@@ -12,12 +12,15 @@ metadata:
 
 Use this skill to move a finished chapbook safely from screen layout to double-sided A4 paper printing or archival export via `window.strofa.call(...)` or WebMCP.
 
-## 1. Run Preflight & Imposition Check
-1. Call `run_preflight` for the target engine:
+## 1. Check Sync Status, Preflight & Imposition
+1. Call `get_project_summary` and inspect `sync`:
+   - If `sync.state === "conflict"`, warn the human to resolve the per-page conflict banner before printing (a local safety auto-snapshot is already saved).
+   - If `sync.state === "pending"` or `"offline"`, inform the human that the export reflects the local `IndexedDB` mirror and cloud sync will resume when online.
+2. Call `run_preflight` for the target engine:
    - `"vector"` (default, sharpest Cyrillic TTF text, compact files) — note if handwritten web fonts are used on any page (vector mode substitutes Liberation Serif Italic).
    - `"raster"` (300/450/600 DPI) when 100% pixel-identical handwritten or display webfonts are required.
-2. Call `get_imposition_plan` with `{ includeBleed: true }` to confirm:
-   - Saddle-stitch sheet order and centerfold.
+3. Call `get_imposition_plan` with `{ includeBleed: true }` to confirm:
+   - Saddle-stitch sheet order, centerfold, and creep offsets (also displayed live in mm in the editor's **«Поля и вылет»** mode).
    - How many spreads fit per landscape A4 sheet (`a4DuplexPlan`: A9 = 9/A4, A8 = 4/A4, A7 = 2/A4 rotated 90°, A6 = 1/A4 centered).
 
 ## 2. Two-Step Calibration for Manual Duplex A4 Printing
@@ -43,7 +46,7 @@ Before printing the entire booklet stack:
 - **Direct print without saving a file**: `format: "print-pdf"` (falls back cleanly to PDF download in restricted mobile WebViews).
 - **Sequential proofing PDF**: `format: "single-pages-pdf"`.
 - **Editable Word document (text proofing in MS Word / LibreOffice)**: `format: "docx"` (note: preserves page size A5–A9, margins, fonts, colors, vignettes; bleed, crop marks, creep, and imposition are PDF-only).
-- **Full offline portable copy**: `format: "standalone-html"` (exports entire studio + embedded project into a single HTML file; from the Start Screen without an open book, the UI also exports a clean empty `strofa_studio_offline.html`).
+- **Full offline portable copy**: `format: "standalone-html"` (exports entire studio + embedded project into a single HTML file equivalent to `public/strofa-standalone.html` and GitHub Pages `docs/index.html`; from the Start Screen without an open book, the UI exports a clean empty `strofa_studio_offline.html`).
 - **Raw project backup**: `format: "json"`.
 
 ## 4. Safety Note on Smart PDF

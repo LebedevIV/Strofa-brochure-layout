@@ -15,12 +15,12 @@
 2. **Bounded decompression**: `.docx` ZIP extraction (`src/utils/bulkImport.ts`) caps archives at 20 MB and reads only `word/document.xml` up to 15 MB. Smart PDF embedded stream extraction (`src/utils/pdfProjectArchive.ts`) caps raw streams at 25 MB and decompressed JSON at 30 MB.
 3. **Cryptographic randomness**: Share codes (`generateShareCode`, unbiased 32-char alphabet), project IDs (`generateProjectId`), and snapshot IDs use `crypto.getRandomValues` (never `Math.random()`).
 4. **Standalone HTML self-export**: Embedded JSON escapes `<`, `>`, `&`, and Unicode line separators; `captureSelfStandaloneTemplate()` copies only `http://` and `https://` stylesheet links.
-5. **AI agent connectors (`strofa.agent.v1`)**: `window.strofa` is frozen; `postMessage` enforces strict same-origin matching (self-window only on opaque `file://`); tool validation blocks prototype-pollution keys; no `eval` or cloud-destructive actions exist.
-6. **Per-user vs per-browser isolation**: Cloud projects (`Firestore`) are isolated per Google account. Local `«Последние проекты»`, drafts, and snapshots live in browser `localStorage` per browser profile (shared-device caveat: signing out of Google does not wipe offline local drafts).
+5. **AI agent connectors (`strofa.agent.v1`, v1.1.0)**: `window.strofa` is frozen; `postMessage` enforces strict same-origin matching (self-window only on opaque `file://`); tool validation blocks prototype-pollution keys; `getState().sync` exposes only non-PII mirror health flags (no UIDs); no `eval` or cloud-destructive actions exist.
+6. **Per-user vs per-browser isolation & mirror safety**: Cloud projects (`Firestore`) are isolated per Google account. Local `«Последние проекты»`, drafts, and snapshots live in browser **IndexedDB** (`strofa_local_db_v1`) with `localStorage` fallback per browser profile (shared-device caveat: signing out of Google does not wipe offline local drafts). Cloud-linked mirrors record `ownerUid` and `planMirrorSync` strictly skips reconciliation on owner mismatch; deletion checks use `getDocFromServer` / server-confirmed `onProjectDeleted` so deleted cloud books are unlinked instead of resurrected; conflicting merges create a local safety snapshot before applying changes.
 
 ## 3. Automated Verification
 - Firestore rules linting: `npx eslint firestore.rules`
-- Security unit tests: `npx tsx --test src/utils/security.test.ts src/agent/agentApi.test.ts`
+- Security & mirror sync unit tests: `npx tsx --test src/utils/security.test.ts src/utils/mirrorSync.test.ts src/agent/agentApi.test.ts`
 - Dependency audit: `bun audit`
 
 ## 4. Core Attack Scenarios (Must Be Rejected)
@@ -38,3 +38,4 @@
 12. **Cross-User Membership Snooping**: Reading `/users/victim_uid/memberships/p1` as `"attacker_uid"`.
 13. **Prototype Pollution & Archive Bomb**: Crafted `.json`/Smart PDF with `__proto__` keys or oversized `.docx` ZIP / zlib stream.
 14. **Cross-Origin Agent Call**: `postMessage` targeting `strofa.agent.v1` from an untrusted origin.
+15. **Cross-Account Offline Mirror Bleed**: Signing in as user B in a browser containing user A's linked `IndexedDB` mirror must return `action: "skip"` (`reason: "owner-mismatch"`) without pushing or modifying either account's data.
