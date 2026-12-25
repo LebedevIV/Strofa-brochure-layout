@@ -32,7 +32,20 @@ import { NewProjectModal, type NewProjectPayload } from './components/NewProject
 import { HelpView } from './components/HelpView';
 import { StartScreen } from './components/StartScreen';
 import { ThemeCycleButton } from './components/ThemeCycleButton';
-import { ManuscriptView } from './components/ManuscriptView';
+import {
+  ManuscriptView,
+  type ManuscriptExternalAction,
+} from './components/ManuscriptView';
+import { VoiceControlWidget } from './components/VoiceControlWidget';
+import {
+  checkServerAiStatus,
+  requestServerVoiceCommand,
+  type AiStatusResponse,
+} from './services/aiClient';
+import {
+  describeLocalVoiceCommand,
+  type LocalVoiceCommand,
+} from './utils/voiceCommands';
 import {
   createEmptyChapbookProject,
   createSeedChapbookProject,
@@ -158,7 +171,7 @@ function resolveInitialSession(): InitialSessionState {
       isDemo: isDemoChapbookProject(chosen),
       hasActiveProject: true,
       showStartScreen: false,
-      initialTab: 'editor',
+      initialTab: 'manuscript',
       recentProjects,
       autoOpenLastProject: startupPrefs.autoOpenLastProject,
     };
@@ -186,7 +199,7 @@ function resolveInitialSession(): InitialSessionState {
       isDemo: Boolean(latest.isDemo),
       hasActiveProject: true,
       showStartScreen: false,
-      initialTab: 'editor',
+      initialTab: 'manuscript',
       recentProjects,
       autoOpenLastProject: true,
     };
@@ -201,7 +214,7 @@ function resolveInitialSession(): InitialSessionState {
     isDemo: fallbackLatest ? Boolean(fallbackLatest.isDemo) : true,
     hasActiveProject: false,
     showStartScreen: true,
-    initialTab: 'editor',
+    initialTab: 'manuscript',
     recentProjects,
     autoOpenLastProject: startupPrefs.autoOpenLastProject,
   };
@@ -262,8 +275,27 @@ function StudioApp() {
     typeof window !== 'undefined' && window.innerWidth < 768 ? 'single' : 'spread'
   );
 
+  const [aiStatus, setAiStatus] = useState<AiStatusResponse>({
+    available: false,
+    checked: false,
+    model: null,
+    mode: isRunningStandaloneHtml() ? 'standalone' : 'offline',
+  });
+  const [manuscriptAction, setManuscriptAction] = useState<ManuscriptExternalAction | null>(null);
+  const manuscriptActionSeqRef = useRef<number>(1);
+
   useEffect(() => {
     void registerOfflineBrowserFonts();
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void checkServerAiStatus().then((status) => {
+      if (active) setAiStatus(status);
+    });
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -503,7 +535,7 @@ function StudioApp() {
       void persistRecentProjectsToIdb(next);
       void persistActiveDraftToIdb(normalized);
       setActivePageNumber(options.pageNumber);
-      setActiveTab(options.tab || 'editor');
+      setActiveTab(options.tab || 'manuscript');
     },
     [updateProjectWithHistory]
   );
@@ -516,7 +548,7 @@ function StudioApp() {
     );
     setActiveCloudId(null);
     setPageConflicts([]);
-    activateProject(demo, { isDemo: true, pageNumber: 5, resetStack: true, tab: 'editor' });
+    activateProject(demo, { isDemo: true, pageNumber: 5, resetStack: true, tab: 'manuscript' });
     showToast('Открыт демо-пример «Шёпот бумаги».');
   }, [user, activateProject, showToast]);
 
@@ -533,7 +565,7 @@ function StudioApp() {
         isDemo: Boolean(entry.isDemo),
         pageNumber: Math.min(entry.project.pages.length >= 5 ? 5 : 1, entry.project.pages.length),
         resetStack: true,
-        tab: 'editor',
+        tab: 'manuscript',
       });
       if (
         entry.cloudProjectId &&
@@ -1486,7 +1518,7 @@ function StudioApp() {
           user?.uid || 'local',
           user?.displayName || 'А. Соколов'
         );
-        activateProject(demo, { isDemo: true, pageNumber: 5, resetStack: true, tab: 'editor' });
+        activateProject(demo, { isDemo: true, pageNumber: 5, resetStack: true, tab: 'manuscript' });
         showToast('Открыт демо-пример «Шёпот бумаги».');
         return;
       }
@@ -1504,7 +1536,7 @@ function StudioApp() {
         isDemo: false,
         pageNumber: payload.mode === 'import' ? 5 : 1,
         resetStack: true,
-        tab: payload.mode === 'import' ? 'manuscript' : 'editor',
+        tab: 'manuscript',
       });
 
       if (payload.mode === 'import') {
@@ -1537,7 +1569,7 @@ function StudioApp() {
               isDemo: isDemoChapbookProject(extracted.project),
               pageNumber: 1,
               resetStack: true,
-              tab: 'editor',
+              tab: 'manuscript',
             }
           );
           if (extracted.warnings.length > 0) {
@@ -1564,7 +1596,7 @@ function StudioApp() {
           isDemo: isDemoChapbookProject(opened),
           pageNumber: 1,
           resetStack: true,
-          tab: 'editor',
+          tab: 'manuscript',
         });
         showToast(`Проект «${opened.title || 'Без названия'}» открыт.`);
       } catch (err) {
@@ -1598,7 +1630,7 @@ function StudioApp() {
         );
       }
       setActivePageNumber((curr) => Math.min(curr, restored.pages.length));
-      setActiveTab('editor');
+      setActiveTab('manuscript');
       showToast(`Восстановлен снимок «${snap.label}».`);
     },
     [
@@ -1655,7 +1687,7 @@ function StudioApp() {
     setActiveCloudId(projectId);
     setPageConflicts([]);
     await refreshCloudList(user.uid);
-    setActiveTab('editor');
+    setActiveTab('manuscript');
   };
 
   const handleOpenCloudProject = (projectId: string) => {
@@ -1671,7 +1703,7 @@ function StudioApp() {
     setActiveCloudId(projectId);
     setPageConflicts([]);
     setActivePageNumber(1);
-    setActiveTab('editor');
+    setActiveTab('manuscript');
   };
 
   const handleDeleteCloudProject = async (projectId: string) => {
@@ -1940,6 +1972,127 @@ function StudioApp() {
     [hasActiveProject]
   );
 
+  const dispatchManuscriptAction = useCallback(
+    (kind: ManuscriptExternalAction['kind']) => {
+      setShowStartScreen(false);
+      setActiveTab('manuscript');
+      const id = manuscriptActionSeqRef.current++;
+      setManuscriptAction({ id, kind });
+    },
+    []
+  );
+
+  const handleLocalVoiceCommand = useCallback(
+    (cmd: LocalVoiceCommand): string => {
+      const msg = describeLocalVoiceCommand(cmd);
+      switch (cmd.kind) {
+        case 'insert_break':
+          dispatchManuscriptAction('insert_break');
+          break;
+        case 'remove_break':
+          dispatchManuscriptAction('remove_break');
+          break;
+        case 'apply_manuscript':
+          dispatchManuscriptAction('apply');
+          break;
+        case 'ai_split':
+          dispatchManuscriptAction('smart_split');
+          break;
+        case 'undo':
+          if (activeTab === 'manuscript') dispatchManuscriptAction('undo');
+          else handleUndo();
+          break;
+        case 'redo':
+          if (activeTab === 'manuscript') dispatchManuscriptAction('redo');
+          else handleRedo();
+          break;
+        case 'navigate_tab':
+          openWorkspaceTab(cmd.tab);
+          break;
+        case 'navigate_page': {
+          const clamped = Math.max(1, Math.min(project.pages.length, cmd.pageNumber));
+          setShowStartScreen(false);
+          setActivePageNumber(clamped);
+          setActiveTab('editor');
+          showToast(`Открыта страница ${clamped}`);
+          return `Открыта страница ${clamped}`;
+        }
+        case 'set_theme':
+          setThemeMode(saveThemeMode(cmd.theme));
+          break;
+        case 'export':
+          openExportModal(cmd.format);
+          break;
+        case 'create_snapshot': {
+          const ts = new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+          handleCreateSnapshot(`Голосовой снимок (${ts})`);
+          break;
+        }
+        default:
+          break;
+      }
+      showToast(msg);
+      return msg;
+    },
+    [
+      activeTab,
+      dispatchManuscriptAction,
+      handleCreateSnapshot,
+      handleRedo,
+      handleUndo,
+      openExportModal,
+      openWorkspaceTab,
+      project.pages.length,
+      showToast,
+    ]
+  );
+
+  const handleFreeformVoiceCommand = useCallback(
+    async (transcript: string): Promise<string> => {
+      const action = await requestServerVoiceCommand({
+        transcript,
+        context: {
+          activeTab,
+          activePageNumber,
+          totalPages: project.pages.length,
+          formatId: project.settings.formatId,
+          title: project.title,
+          author: project.author,
+        },
+      });
+      if (action.kind === 'manuscript_break') {
+        dispatchManuscriptAction('insert_break');
+        showToast(action.reply);
+        return action.reply;
+      }
+      if (action.kind === 'manuscript_remove_break') {
+        dispatchManuscriptAction('remove_break');
+        showToast(action.reply);
+        return action.reply;
+      }
+      if (action.kind === 'manuscript_smart_split') {
+        dispatchManuscriptAction('smart_split');
+        showToast(action.reply);
+        return action.reply;
+      }
+      if (action.kind === 'tool') {
+        const controller = agentControllerRef.current;
+        if (!controller) {
+          throw new Error('Контроллер команд студии ещё не готов.');
+        }
+        const result = await controller.call(action.toolName, action.args);
+        if (!result.ok) {
+          throw new Error(result.error.message);
+        }
+        showToast(action.reply);
+        return action.reply;
+      }
+      showToast(action.reply);
+      return action.reply;
+    },
+    [activePageNumber, activeTab, dispatchManuscriptAction, project, showToast]
+  );
+
   const fileInputElement = (
     <input
       ref={openFileInputRef}
@@ -2012,7 +2165,7 @@ function StudioApp() {
         {/* Zone 1: Brand wordmark only */}
         <button
           type="button"
-          onClick={() => openWorkspaceTab('editor')}
+          onClick={() => openWorkspaceTab('manuscript')}
           className="font-editorial text-2xl font-semibold tracking-tight text-[#171717] dark:text-[#F5F5F2] whitespace-nowrap shrink-0 cursor-pointer"
         >
           Строфа
@@ -2171,6 +2324,12 @@ function StudioApp() {
             </button>
           )}
 
+          <VoiceControlWidget
+            aiStatus={aiStatus}
+            onExecuteLocal={handleLocalVoiceCommand}
+            onExecuteFreeform={handleFreeformVoiceCommand}
+          />
+
           <button
             type="button"
             onClick={() => openExportModal('html')}
@@ -2307,8 +2466,11 @@ function StudioApp() {
             project={project}
             initialText={manuscriptDraft?.text ?? null}
             sourceFilename={manuscriptDraft?.filename ?? null}
+            aiStatus={aiStatus}
+            externalAction={manuscriptAction}
             onApplyManuscript={handleApplyManuscript}
             onDraftChange={(text, filename) => setManuscriptDraft({ text, filename })}
+            onNotify={showToast}
             onJumpToPage={(pageNum) => {
               setActivePageNumber(pageNum);
               setActiveTab('editor');

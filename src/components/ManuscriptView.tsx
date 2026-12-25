@@ -4,15 +4,19 @@ import {
   BookOpen,
   Check,
   FileText,
+  Loader2,
   Merge,
   MoreHorizontal,
   Redo2,
   RefreshCw,
   Scissors,
+  Sparkles,
   Undo2,
   Upload,
 } from 'lucide-react';
-import type { ChapbookProject } from '../types/chapbook';
+import { PAPER_FORMATS, type ChapbookProject } from '../types/chapbook';
+import { requestSmartManuscriptSplit, type AiStatusResponse } from '../services/aiClient';
+import { joinSmartSplitSegments } from '../utils/voiceCommands';
 import {
   applyImportedPoemsToProject,
   extractStructuredTextFromDocx,
@@ -33,22 +37,33 @@ import {
 } from '../utils/historyStack';
 import { calculateSheetCountFromPages, MAX_SHEETS } from '../utils/imposition';
 
+export interface ManuscriptExternalAction {
+  id: number;
+  kind: 'insert_break' | 'remove_break' | 'undo' | 'redo' | 'apply' | 'smart_split';
+}
+
 interface ManuscriptViewProps {
   project: ChapbookProject;
   initialText?: string | null;
   sourceFilename?: string | null;
+  aiStatus?: AiStatusResponse;
+  externalAction?: ManuscriptExternalAction | null;
   onApplyManuscript: (nextProject: ChapbookProject, summaryText: string) => void;
   onJumpToPage: (pageNumber: number) => void;
   onDraftChange?: (text: string, filename: string | null) => void;
+  onNotify?: (message: string) => void;
 }
 
 export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
   project,
   initialText,
   sourceFilename: initialFilename,
+  aiStatus,
+  externalAction,
   onApplyManuscript,
   onJumpToPage,
   onDraftChange,
+  onNotify,
 }) => {
   const [history, setHistory] = useState<HistoryState<string>>(() =>
     createHistoryState(
@@ -69,6 +84,8 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [readingFile, setReadingFile] = useState<boolean>(false);
+  const [aiSplitting, setAiSplitting] = useState<boolean>(false);
+  const lastExternalActionIdRef = useRef<number>(0);
   const [delimiterInput, setDelimiterInput] = useState<string>(() => {
     try {
       const saved = window.localStorage.getItem('strofa_manuscript_delimiter_v1');
@@ -311,6 +328,80 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
     window.setTimeout(() => setStatusMessage(null), 2200);
   };
 
+  const handleSmartAiSplit = async () => {
+    if (aiSplitting) return;
+    if (!aiStatus?.available) {
+      const msg =
+        aiStatus?.mode === 'standalone'
+          ? 'Умная AI-разбивка доступна только в серверной веб-версии.'
+          : 'Серверный Gemini не настроен (GEMINI_API_KEY).';
+      setErrorMsg(msg);
+      onNotify?.(msg);
+      return;
+    }
+    if (!rawText.trim()) {
+      const msg = 'Сначала добавьте текст стихов или загрузите файл.';
+      setErrorMsg(msg);
+      onNotify?.(msg);
+      return;
+    }
+    setAiSplitting(true);
+    setErrorMsg(null);
+    setStatusMessage('Gemini анализирует структуру рукописи…');
+    try {
+      const formatLabel =
+        PAPER_FORMATS.find((f) => f.id === project.settings.formatId)?.shortLabel || 'Свой';
+      const res = await requestSmartManuscriptSplit({
+        text: rawText,
+        delimiter: activeDelimiter,
+        formatHint: `${formatLabel}, шрифт ${project.settings.defaultFontSizePt} pt`,
+      });
+      const joined = joinSmartSplitSegments(res.segments, activeDelimiter);
+      if (!joined) {
+        throw new Error('AI не вернул ни одной заполненной страницы.');
+      }
+      lastTypeTimeRef.current = 0;
+      commitText(joined, { coalesce: false, nextCursor: 0 });
+      const msg = `${res.summary} Можно отменить кнопкой «Отменить».`;
+      setStatusMessage(msg);
+      onNotify?.(msg);
+      window.setTimeout(() => setStatusMessage(null), 4200);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Не удалось выполнить AI-разбивку.';
+      setErrorMsg(msg);
+      setStatusMessage(null);
+      onNotify?.(msg);
+    } finally {
+      setAiSplitting(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!externalAction || externalAction.id === lastExternalActionIdRef.current) return;
+    lastExternalActionIdRef.current = externalAction.id;
+    switch (externalAction.kind) {
+      case 'insert_break':
+        handleInsertBreak();
+        break;
+      case 'remove_break':
+        handleRemoveBreak();
+        break;
+      case 'undo':
+        handleUndo();
+        break;
+      case 'redo':
+        handleRedo();
+        break;
+      case 'apply':
+        applyToBooklet(false);
+        break;
+      case 'smart_split':
+        void handleSmartAiSplit();
+        break;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [externalAction]);
+
   const handleUndo = () => {
     if (!canUndo) return;
     lastTypeTimeRef.current = 0;
@@ -546,6 +637,37 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
                   <span>Собрать текст из страниц сборника</span>
                 </button>
 
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={aiSplitting || !aiStatus?.available}
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    void handleSmartAiSplit();
+                  }}
+                  title={
+                    aiStatus?.available
+                      ? 'Умная разбивка рукописи на страницы через Gemini'
+                      : aiStatus?.mode === 'standalone'
+                        ? 'Доступно только в серверной веб-версии'
+                        : 'Требуется GEMINI_API_KEY на сервере'
+                  }
+                  className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-medium rounded-lg hover:bg-black/5 dark:hover:bg-white/5 text-left cursor-pointer disabled:opacity-45"
+                >
+                  {aiSplitting ? (
+                    <Loader2 className="w-4 h-4 text-[#C85A32] animate-spin shrink-0" />
+                  ) : (
+                    <Sparkles className="w-4 h-4 text-[#C85A32] shrink-0" />
+                  )}
+                  <span>
+                    {aiSplitting
+                      ? 'AI-разбивка…'
+                      : aiStatus?.available
+                        ? 'Умная AI-разбивка (Gemini)'
+                        : 'AI-разбивка (нужен сервер)'}
+                  </span>
+                </button>
+
                 <div className="my-1 border-t border-[#E5E2D8] dark:border-[#24242E]" />
 
                 <div className="px-3 py-1.5 space-y-1.5">
@@ -673,6 +795,28 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
               className="w-20 px-2 py-1.5 font-mono-tabular text-xs rounded-lg border border-[#DDD9CE] dark:border-[#2A2A33] bg-white dark:bg-[#16161D] text-[#171717] dark:text-[#EDEDEA] focus:outline-none focus:border-[#C85A32]"
             />
           </label>
+
+          <button
+            type="button"
+            disabled={aiSplitting || !aiStatus?.available}
+            onClick={() => void handleSmartAiSplit()}
+            title={
+              aiStatus?.available
+                ? 'Умно разбить рукопись на страницы через серверный Gemini (слова автора сохраняются дословно)'
+                : aiStatus?.mode === 'standalone'
+                  ? 'Умная AI-разбивка доступна только в серверной веб-версии'
+                  : 'Для AI-разбивки нужен настроенный GEMINI_API_KEY на сервере'
+            }
+            aria-label="Умная AI-разбивка рукописи"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-[#DDD9CE] dark:border-[#2A2A33] text-[#4A4741] dark:text-[#C5C5CE] hover:border-[#C85A32] hover:text-[#171717] dark:hover:text-white disabled:opacity-45 transition-colors whitespace-nowrap cursor-pointer"
+          >
+            {aiSplitting ? (
+              <Loader2 className="w-3.5 h-3.5 text-[#C85A32] animate-spin" />
+            ) : (
+              <Sparkles className="w-3.5 h-3.5 text-[#C85A32]" />
+            )}
+            <span>{aiSplitting ? 'Разбиваю…' : 'AI-разбивка'}</span>
+          </button>
 
           <div className="flex items-center rounded-lg border border-[#DDD9CE] dark:border-[#2A2A33] overflow-hidden">
             <button
