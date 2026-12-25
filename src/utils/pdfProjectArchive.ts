@@ -7,12 +7,19 @@ import {
   PDFRawStream,
   PDFString,
   StandardFonts,
+  clip,
   degrees,
+  endPath,
+  popGraphicsState,
+  pushGraphicsState,
+  rectangle,
   rgb,
   type PDFPage,
 } from 'pdf-lib';
 import { unzlibSync } from 'fflate';
 import type {
+  A4AnchorPosition,
+  A4LayoutMode,
   ChapbookProject,
   CutLineStyle,
   PdfExportOptions,
@@ -180,6 +187,7 @@ export interface A4SheetCellInput {
 export interface A4PlacedSlot {
   sheetIndex: number;
   sheetArrayIndex: number; // 0-indexed into embeddedPages pairs
+  copyIndex?: number; // 1-indexed copy number in repeat-columns mode
   xMm: number; // front-side left edge (origin top-left for UI / math)
   yMm: number; // front-side top edge (origin top-left for UI / math)
   placedWidthMm: number; // width on A4 after optional rotation
@@ -207,7 +215,14 @@ export interface A4ComposedPlan {
   sheetHeightMm: number;
   marginMm: number;
   gapMm: number;
+  anchor: A4AnchorPosition;
+  anchorOffsetXMm: number;
+  anchorOffsetYMm: number;
+  layoutMode: A4LayoutMode;
   stripMode: boolean;
+  copies: number;
+  totalCopiesPrinted: number;
+  spareCopies: number;
   rotated90: boolean;
   cols: number;
   rows: number;
@@ -221,20 +236,79 @@ export interface A4ComposedPlan {
   hasAnyStepEdge: boolean;
 }
 
+export interface A4CutGuideSegmentMm {
+  x1Mm: number;
+  y1Mm: number;
+  x2Mm: number;
+  y2Mm: number;
+}
+
+function clampMmRange(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value));
+}
+
+function computeGroupOriginMm(
+  sheetW: number,
+  sheetH: number,
+  marginMm: number,
+  groupW: number,
+  groupH: number,
+  anchor: A4AnchorPosition,
+  offsetXMm: number,
+  offsetYMm: number
+): { startX: number; startY: number } {
+  const availW = sheetW - marginMm * 2;
+  const availH = sheetH - marginMm * 2;
+  const maxX = Math.max(marginMm, sheetW - marginMm - groupW);
+  const maxY = Math.max(marginMm, sheetH - marginMm - groupH);
+  const safeOffX = Math.max(0, Number.isFinite(offsetXMm) ? offsetXMm : 0);
+  const safeOffY = Math.max(0, Number.isFinite(offsetYMm) ? offsetYMm : 0);
+
+  let startX: number;
+  if (anchor === 'center' || groupW > availW + 0.05) {
+    startX = Math.max(0, (sheetW - groupW) / 2);
+  } else if (anchor === 'top-left' || anchor === 'bottom-left') {
+    startX = clampMmRange(marginMm + safeOffX, marginMm, maxX);
+  } else {
+    startX = clampMmRange(sheetW - marginMm - groupW - safeOffX, marginMm, maxX);
+  }
+
+  let startY: number;
+  if (anchor === 'center' || groupH > availH + 0.05) {
+    startY = Math.max(0, (sheetH - groupH) / 2);
+  } else if (anchor === 'top-left' || anchor === 'top-right') {
+    startY = clampMmRange(marginMm + safeOffY, marginMm, maxY);
+  } else {
+    startY = clampMmRange(sheetH - marginMm - groupH - safeOffY, marginMm, maxY);
+  }
+
+  return {
+    startX: Number(startX.toFixed(3)),
+    startY: Number(startY.toFixed(3)),
+  };
+}
+
 /**
  * Pure deterministic layout engine for placing equal-width OR variable-width (Model 2 trim-width)
  * spreads onto landscape A4 (297×210 mm).
- * - In strip mode (`stripMode: true`), spreads sit adjacent in one horizontal row (`rows = 1`) so
- *   all top/bottom horizontal cuts and interior vertical cuts stay completely straight (no staircase).
- * - Exact front/back slot positions mirror around the A4 sheet center so even unequal-width spreads
- *   align face-to-back to sub-millimeter precision.
+ * - 'repeat-columns': stacks identical copies of the same sheet in each column (or in each row when
+ *   rotated 90°), eliminating staircases on BOTH X and Y axes while maximizing A4 paper fill.
+ * - 'strip': spreads sit adjacent in one horizontal row (`rows = 1`) for 1-copy proof prints.
+ * - 'grid': standard 2D packing for maximum 1-copy paper savings.
+ * Exact front/back slot positions mirror around the A4 sheet center so even unequal-width spreads
+ * align face-to-back to sub-millimeter precision.
  */
 export function computeA4SheetsLayout(
   inputs: A4SheetCellInput[],
   options?: {
     marginMm?: number;
     gapMm?: number;
+    anchor?: A4AnchorPosition;
+    anchorOffsetXMm?: number;
+    anchorOffsetYMm?: number;
     stripMode?: boolean;
+    layoutMode?: A4LayoutMode;
+    copies?: number;
     allowRotation?: boolean;
   }
 ): A4ComposedPlan {
@@ -242,7 +316,24 @@ export function computeA4SheetsLayout(
   const sheetH = A4_LANDSCAPE_MM.height;
   const marginMm = Math.max(0, Math.min(25, options?.marginMm ?? 8));
   const gapMm = Math.max(0, Math.min(12, options?.gapMm ?? 0));
-  const stripMode = Boolean(options?.stripMode);
+  const anchor: A4AnchorPosition = options?.anchor ?? 'center';
+  const anchorOffsetXMm = clampMmRange(
+    Number.isFinite(options?.anchorOffsetXMm) ? (options?.anchorOffsetXMm as number) : 0,
+    0,
+    200
+  );
+  const anchorOffsetYMm = clampMmRange(
+    Number.isFinite(options?.anchorOffsetYMm) ? (options?.anchorOffsetYMm as number) : 0,
+    0,
+    150
+  );
+  const layoutMode: A4LayoutMode =
+    options?.layoutMode ?? (options?.stripMode ? 'strip' : 'grid');
+  const stripMode = layoutMode === 'strip';
+  const requestedCopies =
+    layoutMode === 'repeat-columns'
+      ? Math.max(1, Math.min(100, Math.round(options?.copies ?? 2)))
+      : 1;
   const allowRotation = options?.allowRotation !== false;
   const availW = Math.max(1, sheetW - marginMm * 2);
   const availH = Math.max(1, sheetH - marginMm * 2);
@@ -253,7 +344,14 @@ export function computeA4SheetsLayout(
       sheetHeightMm: sheetH,
       marginMm,
       gapMm,
+      anchor,
+      anchorOffsetXMm,
+      anchorOffsetYMm,
+      layoutMode,
       stripMode,
+      copies: requestedCopies,
+      totalCopiesPrinted: requestedCopies,
+      spareCopies: 0,
       rotated90: false,
       cols: 1,
       rows: 1,
@@ -270,6 +368,316 @@ export function computeA4SheetsLayout(
 
   const maxW = Math.max(...inputs.map((i) => i.widthMm));
   const maxH = Math.max(...inputs.map((i) => i.heightMm));
+
+  // Step-and-repeat mode: group identical copies of the same sheet in each column (unrotated)
+  // or in each row (rotated 90°), giving completely straight cuts on both X and Y axes.
+  if (layoutMode === 'repeat-columns') {
+    const evalOrientation = (rot: boolean) => {
+      const cw = rot ? maxH : maxW;
+      const ch = rot ? maxW : maxH;
+      const cols = Math.max(1, Math.floor((availW + gapMm + 0.05) / (cw + gapMm)));
+      const rows = Math.max(1, Math.floor((availH + gapMm + 0.05) / (ch + gapMm)));
+      const fits = cw <= availW + 0.05 && ch <= availH + 0.05;
+      const groupSize = rot ? cols : rows;
+      const groupsPerSheet = rot ? rows : cols;
+      const groupsPerBookletSheet = Math.ceil(requestedCopies / groupSize);
+      const totalCopies = groupsPerBookletSheet * groupSize;
+      const spare = Math.max(0, totalCopies - requestedCopies);
+      const totalA4 = Math.ceil((inputs.length * groupsPerBookletSheet) / groupsPerSheet);
+      return { rot, cols, rows, fits, perSheet: cols * rows, totalA4, spare };
+    };
+
+    const optUnrot = evalOrientation(false);
+    const optCandidates = allowRotation ? [optUnrot, evalOrientation(true)] : [optUnrot];
+    optCandidates.sort((a, b) => {
+      if (a.fits !== b.fits) return a.fits ? -1 : 1;
+      if (a.totalA4 !== b.totalA4) return a.totalA4 - b.totalA4;
+      if (a.spare !== b.spare) return a.spare - b.spare;
+      if (a.perSheet !== b.perSheet) return b.perSheet - a.perSheet;
+      return a.rot ? 1 : -1;
+    });
+    const best = optCandidates[0];
+    const grid = {
+      rotated90: best.rot,
+      cols: best.cols,
+      rows: best.rows,
+    };
+    const a4Sheets: A4ComposedSheet[] = [];
+
+    if (!grid.rotated90) {
+      const copiesPerCol = Math.max(1, grid.rows);
+      const colsPerSheet = Math.ceil(requestedCopies / copiesPerCol);
+      const totalCopiesPrinted = colsPerSheet * copiesPerCol;
+      const spareCopies = Math.max(0, totalCopiesPrinted - requestedCopies);
+
+      interface ColGroup {
+        item: A4SheetCellInput;
+        arrIdx: number;
+        pw: number;
+        ph: number;
+        copyStart: number;
+        count: number;
+      }
+
+      const columnQueue: ColGroup[] = [];
+      for (let i = 0; i < inputs.length; i += 1) {
+        const item = inputs[i];
+        for (let c = 0; c < colsPerSheet; c += 1) {
+          columnQueue.push({
+            item,
+            arrIdx: i,
+            pw: item.widthMm,
+            ph: item.heightMm,
+            copyStart: c * copiesPerCol + 1,
+            count: copiesPerCol,
+          });
+        }
+      }
+
+      let cursor = 0;
+      while (cursor < columnQueue.length) {
+        const batch: ColGroup[] = [];
+        let groupW = 0;
+        let maxColH = 0;
+
+        while (cursor < columnQueue.length) {
+          const entry = columnQueue[cursor];
+          const nextW = batch.length === 0 ? entry.pw : groupW + gapMm + entry.pw;
+          if (batch.length > 0 && (batch.length >= grid.cols || nextW > availW + 0.05)) {
+            break;
+          }
+          batch.push(entry);
+          groupW = nextW;
+          const colH = entry.count * entry.ph + (entry.count - 1) * gapMm;
+          maxColH = Math.max(maxColH, colH);
+          cursor += 1;
+        }
+
+        const { startX, startY } = computeGroupOriginMm(
+          sheetW,
+          sheetH,
+          marginMm,
+          groupW,
+          maxColH,
+          anchor,
+          anchorOffsetXMm,
+          anchorOffsetYMm
+        );
+        const slots: A4PlacedSlot[] = [];
+        let x = startX;
+        let usedArea = 0;
+
+        for (const colEntry of batch) {
+          const colH = colEntry.count * colEntry.ph + (colEntry.count - 1) * gapMm;
+          let y = startY + (maxColH - colH) / 2;
+          for (let r = 0; r < colEntry.count; r += 1) {
+            slots.push({
+              sheetIndex: colEntry.item.sheetIndex,
+              sheetArrayIndex: colEntry.arrIdx,
+              copyIndex: colEntry.copyStart + r,
+              xMm: Number(x.toFixed(3)),
+              yMm: Number(y.toFixed(3)),
+              placedWidthMm: Number(colEntry.pw.toFixed(3)),
+              placedHeightMm: Number(colEntry.ph.toFixed(3)),
+              srcWidthMm: colEntry.item.widthMm,
+              srcHeightMm: colEntry.item.heightMm,
+              trimWidthMm: colEntry.item.trimWidthMm,
+              trimHeightMm: colEntry.item.trimHeightMm,
+              creepOffsetMm: colEntry.item.creepOffsetMm,
+              rotated90: false,
+            });
+            y += colEntry.ph + gapMm;
+            usedArea += colEntry.pw * colEntry.ph;
+          }
+          x += colEntry.pw + gapMm;
+        }
+
+        a4Sheets.push({
+          a4Index: a4Sheets.length + 1,
+          slots,
+          groupWidthMm: Number(groupW.toFixed(2)),
+          groupHeightMm: Number(maxColH.toFixed(2)),
+          usedAreaMm2: Number(usedArea.toFixed(1)),
+          hasStepEdge: false,
+          stepDeltaMm: 0,
+        });
+      }
+
+      const firstSheet = a4Sheets[0];
+      const printableArea = availW * availH;
+      const perSheetMax = Math.max(...a4Sheets.map((s) => s.slots.length));
+      const maxGroupW = Math.max(...a4Sheets.map((s) => s.groupWidthMm));
+      const maxGroupH = Math.max(...a4Sheets.map((s) => s.groupHeightMm));
+      const avgFill =
+        a4Sheets.reduce((sum, s) => sum + s.usedAreaMm2 / (sheetW * sheetH), 0) /
+        a4Sheets.length;
+
+      return {
+        sheetWidthMm: sheetW,
+        sheetHeightMm: sheetH,
+        marginMm,
+        gapMm,
+        anchor,
+        anchorOffsetXMm,
+        anchorOffsetYMm,
+        layoutMode: 'repeat-columns',
+        stripMode: false,
+        copies: requestedCopies,
+        totalCopiesPrinted,
+        spareCopies,
+        rotated90: false,
+        cols: grid.cols,
+        rows: grid.rows,
+        perSheetMax,
+        a4Sheets,
+        fillPercent: Number(
+          Math.min(100, (firstSheet.usedAreaMm2 / Math.max(1, printableArea)) * 100).toFixed(1)
+        ),
+        totalFillPercent: Number(Math.min(100, avgFill * 100).toFixed(1)),
+        unusedHorizontalMm: Number(Math.max(0, availW - maxGroupW).toFixed(1)),
+        unusedVerticalMm: Number(Math.max(0, availH - maxGroupH).toFixed(1)),
+        fitsInsideMargin: maxGroupW <= availW + 0.05 && maxGroupH <= availH + 0.05,
+        hasAnyStepEdge: false,
+      };
+    }
+
+    // Rotated 90°: variable Model 2 spread width becomes vertical height, so repeat identical
+    // copies of the same sheet horizontally within each row -> zero staircase on BOTH axes!
+    const copiesPerRow = Math.max(1, grid.cols);
+    const rowsPerSheet = Math.ceil(requestedCopies / copiesPerRow);
+    const totalCopiesPrinted = rowsPerSheet * copiesPerRow;
+    const spareCopies = Math.max(0, totalCopiesPrinted - requestedCopies);
+
+    interface RowGroup {
+      item: A4SheetCellInput;
+      arrIdx: number;
+      pw: number;
+      ph: number;
+      copyStart: number;
+      count: number;
+    }
+
+    const rowQueue: RowGroup[] = [];
+    for (let i = 0; i < inputs.length; i += 1) {
+      const item = inputs[i];
+      for (let r = 0; r < rowsPerSheet; r += 1) {
+        rowQueue.push({
+          item,
+          arrIdx: i,
+          pw: item.heightMm,
+          ph: item.widthMm,
+          copyStart: r * copiesPerRow + 1,
+          count: copiesPerRow,
+        });
+      }
+    }
+
+    let cursor = 0;
+    while (cursor < rowQueue.length) {
+      const batch: RowGroup[] = [];
+      let groupH = 0;
+      let maxRowW = 0;
+
+      while (cursor < rowQueue.length) {
+        const entry = rowQueue[cursor];
+        const nextH = batch.length === 0 ? entry.ph : groupH + gapMm + entry.ph;
+        if (batch.length > 0 && (batch.length >= grid.rows || nextH > availH + 0.05)) {
+          break;
+        }
+        batch.push(entry);
+        groupH = nextH;
+        const rowW = entry.count * entry.pw + (entry.count - 1) * gapMm;
+        maxRowW = Math.max(maxRowW, rowW);
+        cursor += 1;
+      }
+
+      const { startX, startY } = computeGroupOriginMm(
+        sheetW,
+        sheetH,
+        marginMm,
+        maxRowW,
+        groupH,
+        anchor,
+        anchorOffsetXMm,
+        anchorOffsetYMm
+      );
+      const slots: A4PlacedSlot[] = [];
+      let y = startY;
+      let usedArea = 0;
+
+      for (const rowEntry of batch) {
+        const rowW = rowEntry.count * rowEntry.pw + (rowEntry.count - 1) * gapMm;
+        let x = startX + (maxRowW - rowW) / 2;
+        for (let c = 0; c < rowEntry.count; c += 1) {
+          slots.push({
+            sheetIndex: rowEntry.item.sheetIndex,
+            sheetArrayIndex: rowEntry.arrIdx,
+            copyIndex: rowEntry.copyStart + c,
+            xMm: Number(x.toFixed(3)),
+            yMm: Number(y.toFixed(3)),
+            placedWidthMm: Number(rowEntry.pw.toFixed(3)),
+            placedHeightMm: Number(rowEntry.ph.toFixed(3)),
+            srcWidthMm: rowEntry.item.widthMm,
+            srcHeightMm: rowEntry.item.heightMm,
+            trimWidthMm: rowEntry.item.trimWidthMm,
+            trimHeightMm: rowEntry.item.trimHeightMm,
+            creepOffsetMm: rowEntry.item.creepOffsetMm,
+            rotated90: true,
+          });
+          x += rowEntry.pw + gapMm;
+          usedArea += rowEntry.pw * rowEntry.ph;
+        }
+        y += rowEntry.ph + gapMm;
+      }
+
+      a4Sheets.push({
+        a4Index: a4Sheets.length + 1,
+        slots,
+        groupWidthMm: Number(maxRowW.toFixed(2)),
+        groupHeightMm: Number(groupH.toFixed(2)),
+        usedAreaMm2: Number(usedArea.toFixed(1)),
+        hasStepEdge: false,
+        stepDeltaMm: 0,
+      });
+    }
+
+    const firstSheet = a4Sheets[0];
+    const printableArea = availW * availH;
+    const perSheetMax = Math.max(...a4Sheets.map((s) => s.slots.length));
+    const maxGroupW = Math.max(...a4Sheets.map((s) => s.groupWidthMm));
+    const maxGroupH = Math.max(...a4Sheets.map((s) => s.groupHeightMm));
+    const avgFill =
+      a4Sheets.reduce((sum, s) => sum + s.usedAreaMm2 / (sheetW * sheetH), 0) /
+      a4Sheets.length;
+
+    return {
+      sheetWidthMm: sheetW,
+      sheetHeightMm: sheetH,
+      marginMm,
+      gapMm,
+      anchor,
+      anchorOffsetXMm,
+      anchorOffsetYMm,
+      layoutMode: 'repeat-columns',
+      stripMode: false,
+      copies: requestedCopies,
+      totalCopiesPrinted,
+      spareCopies,
+      rotated90: true,
+      cols: grid.cols,
+      rows: grid.rows,
+      perSheetMax,
+      a4Sheets,
+      fillPercent: Number(
+        Math.min(100, (firstSheet.usedAreaMm2 / Math.max(1, printableArea)) * 100).toFixed(1)
+      ),
+      totalFillPercent: Number(Math.min(100, avgFill * 100).toFixed(1)),
+      unusedHorizontalMm: Number(Math.max(0, availW - maxGroupW).toFixed(1)),
+      unusedVerticalMm: Number(Math.max(0, availH - maxGroupH).toFixed(1)),
+      fitsInsideMargin: maxGroupW <= availW + 0.05 && maxGroupH <= availH + 0.05,
+      hasAnyStepEdge: false,
+    };
+  }
 
   // If stripMode is requested, prefer unrotated 1-row horizontal packing (zero staircase when heights match).
   if (stripMode) {
@@ -336,8 +744,16 @@ export function computeA4SheetsLayout(
         }
       }
 
-      const startX = Math.max(0, (sheetW - rowW) / 2);
-      const startY = Math.max(0, (sheetH - rowMaxH) / 2);
+      const { startX, startY } = computeGroupOriginMm(
+        sheetW,
+        sheetH,
+        marginMm,
+        rowW,
+        rowMaxH,
+        anchor,
+        anchorOffsetXMm,
+        anchorOffsetYMm
+      );
       let x = startX;
       let usedArea = 0;
       const heights = batch.map((b) => b.ph);
@@ -394,7 +810,14 @@ export function computeA4SheetsLayout(
       sheetHeightMm: sheetH,
       marginMm,
       gapMm,
+      anchor,
+      anchorOffsetXMm,
+      anchorOffsetYMm,
+      layoutMode: 'strip',
       stripMode: true,
+      copies: 1,
+      totalCopiesPrinted: 1,
+      spareCopies: 0,
       rotated90,
       cols: perSheetMax,
       rows: 1,
@@ -422,6 +845,21 @@ export function computeA4SheetsLayout(
   const a4Sheets: A4ComposedSheet[] = [];
   for (let start = 0; start < inputs.length; start += grid.perSheet) {
     const end = Math.min(inputs.length, start + grid.perSheet);
+    const batchCount = end - start;
+    const usedCols = Math.min(grid.cols, batchCount);
+    const usedRows = Math.ceil(batchCount / grid.cols);
+    const sheetGroupW = usedCols * grid.placedWidthMm + (usedCols - 1) * grid.gapMm;
+    const sheetGroupH = usedRows * grid.placedHeightMm + (usedRows - 1) * grid.gapMm;
+    const { startX: gridStartX, startY: gridStartY } = computeGroupOriginMm(
+      sheetW,
+      sheetH,
+      marginMm,
+      sheetGroupW,
+      sheetGroupH,
+      anchor,
+      anchorOffsetXMm,
+      anchorOffsetYMm
+    );
     const slots: A4PlacedSlot[] = [];
     let usedArea = 0;
     for (let i = start; i < end; i += 1) {
@@ -429,8 +867,8 @@ export function computeA4SheetsLayout(
       const slotIdx = i - start;
       const col = slotIdx % grid.cols;
       const row = Math.floor(slotIdx / grid.cols);
-      const cellX = grid.offsetXMm + col * (grid.placedWidthMm + grid.gapMm);
-      const cellY = grid.offsetYMm + row * (grid.placedHeightMm + grid.gapMm);
+      const cellX = gridStartX + col * (grid.placedWidthMm + grid.gapMm);
+      const cellY = gridStartY + row * (grid.placedHeightMm + grid.gapMm);
       const pw = grid.rotated90 ? item.heightMm : item.widthMm;
       const ph = grid.rotated90 ? item.widthMm : item.heightMm;
       // Center narrower Model 2 spread inside its uniform cell when not in strip mode
@@ -483,7 +921,14 @@ export function computeA4SheetsLayout(
     sheetHeightMm: sheetH,
     marginMm,
     gapMm,
+    anchor,
+    anchorOffsetXMm,
+    anchorOffsetYMm,
+    layoutMode: 'grid',
     stripMode: false,
+    copies: 1,
+    totalCopiesPrinted: 1,
+    spareCopies: 0,
     rotated90: grid.rotated90,
     cols: grid.cols,
     rows: grid.rows,
@@ -755,6 +1200,301 @@ function drawDuplexFeedAndRegistrationMarks(
   }
 }
 
+export interface A4SlotEdgeExposure {
+  hasLeft: boolean;
+  hasRight: boolean;
+  hasTop: boolean;
+  hasBottom: boolean;
+}
+
+/**
+ * Determines which trim edges of each placed slot touch a neighboring slot (internal shared seam).
+ * Used to suppress internal fold ticks and to keep outer-only bleed on exposed perimeter edges.
+ */
+export function computeSlotEdgeExposure(
+  trimRects: Array<{ tx1: number; ty1: number; tx2: number; ty2: number }>,
+  touchTol = 0.18,
+  minOverlap = 1.0
+): A4SlotEdgeExposure[] {
+  return trimRects.map((a, i) => {
+    let hasLeft = false;
+    let hasRight = false;
+    let hasTop = false;
+    let hasBottom = false;
+    for (let j = 0; j < trimRects.length; j += 1) {
+      if (i === j) continue;
+      const b = trimRects[j];
+      const overlapY = Math.min(a.ty2, b.ty2) - Math.max(a.ty1, b.ty1);
+      const overlapX = Math.min(a.tx2, b.tx2) - Math.max(a.tx1, b.tx1);
+      if (overlapY > minOverlap) {
+        if (Math.abs(b.tx2 - a.tx1) <= touchTol) hasLeft = true;
+        if (Math.abs(b.tx1 - a.tx2) <= touchTol) hasRight = true;
+      }
+      if (overlapX > minOverlap) {
+        if (Math.abs(b.ty2 - a.ty1) <= touchTol) hasTop = true;
+        if (Math.abs(b.ty1 - a.ty2) <= touchTol) hasBottom = true;
+      }
+    }
+    return { hasLeft, hasRight, hasTop, hasBottom };
+  });
+}
+
+/**
+ * Computes deduplicated cut line segments along shared/trim edges in shared-cut mode so each
+ * physical cut is rendered strictly once (no doubled toner density on touching seams).
+ */
+export function computeA4SharedCutInnerLines(params: {
+  slots: A4PlacedSlot[];
+  sheetWidthMm: number;
+  sheetHeightMm: number;
+  side: 'front' | 'back';
+  duplexFlip: 'short-edge' | 'long-edge';
+  slotBleedMm?: number;
+}): A4CutGuideSegmentMm[] {
+  const { slots, sheetWidthMm, sheetHeightMm, side, duplexFlip, slotBleedMm = 0 } = params;
+  if (slots.length === 0) return [];
+
+  const coordTol = 0.15;
+  const hitTol = 0.08;
+  const rects = slots.map((slot) => {
+    const pos =
+      side === 'back'
+        ? mirrorA4SlotForBack(slot, sheetWidthMm, sheetHeightMm, duplexFlip)
+        : { xMm: slot.xMm, yMm: slot.yMm };
+    return {
+      tx1: pos.xMm + slotBleedMm,
+      ty1: pos.yMm + slotBleedMm,
+      tx2: pos.xMm + slot.placedWidthMm - slotBleedMm,
+      ty2: pos.yMm + slot.placedHeightMm - slotBleedMm,
+    };
+  });
+
+  const dedupeCoords = (values: number[]): number[] => {
+    const sorted = [...values].sort((a, b) => a - b);
+    const out: number[] = [];
+    for (const v of sorted) {
+      if (out.length === 0 || Math.abs(v - out[out.length - 1]) > coordTol) {
+        out.push(v);
+      }
+    }
+    return out;
+  };
+
+  const mergeSpans = (spans: Array<[number, number]>): Array<[number, number]> => {
+    const sorted = spans.filter(([a, b]) => b - a >= 0.4).sort((a, b) => a[0] - b[0]);
+    const out: Array<[number, number]> = [];
+    for (const [a, b] of sorted) {
+      if (out.length === 0 || a > out[out.length - 1][1] + 0.05) {
+        out.push([a, b]);
+      } else {
+        out[out.length - 1][1] = Math.max(out[out.length - 1][1], b);
+      }
+    }
+    return out;
+  };
+
+  const segments: A4CutGuideSegmentMm[] = [];
+  const xs = dedupeCoords(rects.flatMap((r) => [r.tx1, r.tx2]));
+  const ys = dedupeCoords(rects.flatMap((r) => [r.ty1, r.ty2]));
+
+  for (const cx of xs) {
+    const spans: Array<[number, number]> = [];
+    for (const r of rects) {
+      if (Math.abs(r.tx1 - cx) <= hitTol || Math.abs(r.tx2 - cx) <= hitTol) {
+        spans.push([r.ty1, r.ty2]);
+      }
+    }
+    for (const [y1, y2] of mergeSpans(spans)) {
+      segments.push({
+        x1Mm: Number(cx.toFixed(3)),
+        y1Mm: Number(y1.toFixed(3)),
+        x2Mm: Number(cx.toFixed(3)),
+        y2Mm: Number(y2.toFixed(3)),
+      });
+    }
+  }
+
+  for (const cy of ys) {
+    const spans: Array<[number, number]> = [];
+    for (const r of rects) {
+      if (Math.abs(r.ty1 - cy) <= hitTol || Math.abs(r.ty2 - cy) <= hitTol) {
+        spans.push([r.tx1, r.tx2]);
+      }
+    }
+    for (const [x1, x2] of mergeSpans(spans)) {
+      segments.push({
+        x1Mm: Number(x1.toFixed(3)),
+        y1Mm: Number(cy.toFixed(3)),
+        x2Mm: Number(x2.toFixed(3)),
+        y2Mm: Number(cy.toFixed(3)),
+      });
+    }
+  }
+
+  return segments;
+}
+
+/**
+ * Computes deduplicated straight cut guide segments extending from each slot's trim line to the
+ * A4 printable-area boundary (`marginMm`) without ever crossing any slot's artwork/bleed box.
+ * Coordinates are top-down mm so both SVG preview and PDF export share identical geometry.
+ */
+export function computeA4ExtendedCutGuides(params: {
+  slots: A4PlacedSlot[];
+  sheetWidthMm: number;
+  sheetHeightMm: number;
+  marginMm: number;
+  bleedMm: number;
+  outerBleedMm?: number;
+  side: 'front' | 'back';
+  duplexFlip: 'short-edge' | 'long-edge';
+}): A4CutGuideSegmentMm[] {
+  const {
+    slots,
+    sheetWidthMm,
+    sheetHeightMm,
+    marginMm,
+    bleedMm,
+    outerBleedMm = 0,
+    side,
+    duplexFlip,
+  } = params;
+  if (slots.length === 0) return [];
+
+  const safeBleed = Math.max(0, bleedMm);
+  const safeOuterBleed = Math.max(0, outerBleedMm);
+  const breathGap = 0.4;
+  const minSegLen = 0.5;
+  const coordTol = 0.15;
+  const hitTol = 0.05;
+
+  const minBoundX = Math.max(0, marginMm);
+  const maxBoundX = Math.max(minBoundX, sheetWidthMm - marginMm);
+  const minBoundY = Math.max(0, marginMm);
+  const maxBoundY = Math.max(minBoundY, sheetHeightMm - marginMm);
+
+  const trimRects = slots.map((slot) => {
+    const pos =
+      side === 'back'
+        ? mirrorA4SlotForBack(slot, sheetWidthMm, sheetHeightMm, duplexFlip)
+        : { xMm: slot.xMm, yMm: slot.yMm };
+    return {
+      tx1: pos.xMm + safeBleed,
+      ty1: pos.yMm + safeBleed,
+      tx2: pos.xMm + slot.placedWidthMm - safeBleed,
+      ty2: pos.yMm + slot.placedHeightMm - safeBleed,
+    };
+  });
+  const exposures = safeOuterBleed > 0 ? computeSlotEdgeExposure(trimRects) : null;
+
+  const rects = trimRects.map((tr, idx) => {
+    const exp = exposures?.[idx];
+    const bx1 = safeOuterBleed > 0 ? tr.tx1 - (exp?.hasLeft ? 0 : safeOuterBleed) : tr.tx1 - safeBleed;
+    const by1 = safeOuterBleed > 0 ? tr.ty1 - (exp?.hasTop ? 0 : safeOuterBleed) : tr.ty1 - safeBleed;
+    const bx2 = safeOuterBleed > 0 ? tr.tx2 + (exp?.hasRight ? 0 : safeOuterBleed) : tr.tx2 + safeBleed;
+    const by2 = safeOuterBleed > 0 ? tr.ty2 + (exp?.hasBottom ? 0 : safeOuterBleed) : tr.ty2 + safeBleed;
+    return {
+      bx1,
+      by1,
+      bx2,
+      by2,
+      tx1: tr.tx1,
+      ty1: tr.ty1,
+      tx2: tr.tx2,
+      ty2: tr.ty2,
+    };
+  });
+
+  const dedupeCoords = (values: number[]): number[] => {
+    const sorted = [...values].sort((a, b) => a - b);
+    const out: number[] = [];
+    for (const v of sorted) {
+      if (out.length === 0 || Math.abs(v - out[out.length - 1]) > coordTol) {
+        out.push(v);
+      }
+    }
+    return out;
+  };
+
+  const subtractBlocked = (
+    lo: number,
+    hi: number,
+    blocked: Array<[number, number]>
+  ): Array<[number, number]> => {
+    if (hi - lo < minSegLen) return [];
+    const clipped = blocked
+      .map(([a, b]): [number, number] => [Math.max(lo, a), Math.min(hi, b)])
+      .filter(([a, b]) => b > a)
+      .sort((a, b) => a[0] - b[0]);
+
+    const merged: Array<[number, number]> = [];
+    for (const seg of clipped) {
+      if (merged.length === 0 || seg[0] > merged[merged.length - 1][1]) {
+        merged.push([seg[0], seg[1]]);
+      } else {
+        merged[merged.length - 1][1] = Math.max(merged[merged.length - 1][1], seg[1]);
+      }
+    }
+
+    const free: Array<[number, number]> = [];
+    let cursor = lo;
+    for (const [a, b] of merged) {
+      if (a - cursor >= minSegLen) {
+        free.push([cursor, a]);
+      }
+      cursor = Math.max(cursor, b);
+    }
+    if (hi - cursor >= minSegLen) {
+      free.push([cursor, hi]);
+    }
+    return free;
+  };
+
+  const cutXs = dedupeCoords(rects.flatMap((r) => [r.tx1, r.tx2]));
+  const cutYs = dedupeCoords(rects.flatMap((r) => [r.ty1, r.ty2]));
+  const segments: A4CutGuideSegmentMm[] = [];
+
+  for (const cx of cutXs) {
+    if (cx < minBoundX - hitTol || cx > maxBoundX + hitTol) continue;
+    const clampedX = Number(clampMmRange(cx, minBoundX, maxBoundX).toFixed(3));
+    const blocked: Array<[number, number]> = [];
+    for (const r of rects) {
+      if (cx >= r.bx1 - hitTol && cx <= r.bx2 + hitTol) {
+        blocked.push([r.by1 - breathGap, r.by2 + breathGap]);
+      }
+    }
+    for (const [y1, y2] of subtractBlocked(minBoundY, maxBoundY, blocked)) {
+      segments.push({
+        x1Mm: clampedX,
+        y1Mm: Number(y1.toFixed(3)),
+        x2Mm: clampedX,
+        y2Mm: Number(y2.toFixed(3)),
+      });
+    }
+  }
+
+  for (const cy of cutYs) {
+    if (cy < minBoundY - hitTol || cy > maxBoundY + hitTol) continue;
+    const clampedY = Number(clampMmRange(cy, minBoundY, maxBoundY).toFixed(3));
+    const blocked: Array<[number, number]> = [];
+    for (const r of rects) {
+      if (cy >= r.by1 - hitTol && cy <= r.by2 + hitTol) {
+        blocked.push([r.bx1 - breathGap, r.bx2 + breathGap]);
+      }
+    }
+    for (const [x1, x2] of subtractBlocked(minBoundX, maxBoundX, blocked)) {
+      segments.push({
+        x1Mm: Number(x1.toFixed(3)),
+        y1Mm: clampedY,
+        x2Mm: Number(x2.toFixed(3)),
+        y2Mm: clampedY,
+      });
+    }
+  }
+
+  return segments;
+}
+
 function drawCellPrintMarks(
   page: PDFPage,
   slotXPt: number,
@@ -765,7 +1505,13 @@ function drawCellPrintMarks(
   rotated90: boolean,
   cutLineStyle: CutLineStyle,
   cutLineWidthPt: number,
-  includeFoldMarks: boolean
+  includeFoldMarks: boolean,
+  skipCornerTicks: boolean,
+  options?: {
+    skipRectBorder?: boolean;
+    exposure?: A4SlotEdgeExposure;
+    outerBleedPt?: number;
+  }
 ): void {
   const trimX = slotXPt + bleedPt;
   const trimY = slotYPt + bleedPt;
@@ -774,9 +1520,14 @@ function drawCellPrintMarks(
   const cutColor = rgb(0.42, 0.42, 0.42);
   const foldColor = rgb(0.5, 0.5, 0.5);
   const safeWidth = Math.max(0.1, Math.min(1.2, cutLineWidthPt));
+  const exp = options?.exposure;
+  const extLeftPt = exp ? (exp.hasLeft ? 0 : (options?.outerBleedPt ?? bleedPt)) : bleedPt;
+  const extRightPt = exp ? (exp.hasRight ? 0 : (options?.outerBleedPt ?? bleedPt)) : bleedPt;
+  const extTopPt = exp ? (exp.hasTop ? 0 : (options?.outerBleedPt ?? bleedPt)) : bleedPt;
+  const extBottomPt = exp ? (exp.hasBottom ? 0 : (options?.outerBleedPt ?? bleedPt)) : bleedPt;
 
   if (cutLineStyle !== 'none') {
-    if (cutLineStyle !== 'corner-ticks') {
+    if (!options?.skipRectBorder && cutLineStyle !== 'corner-ticks') {
       const dashArray =
         cutLineStyle === 'dashed'
           ? [2.5, 2]
@@ -796,69 +1547,83 @@ function drawCellPrintMarks(
       });
     }
 
-    // Short crisp corner ticks just outside bleed boundary
-    const tick = 1.8 * MM_TO_PT;
-    const gap = 0.4 * MM_TO_PT;
-    const corners: Array<[number, number, number, number]> = [
-      [trimX, trimY, -1, -1],
-      [trimX + trimW, trimY, 1, -1],
-      [trimX, trimY + trimH, -1, 1],
-      [trimX + trimW, trimY + trimH, 1, 1],
-    ];
-    for (const [cx, cy, sx, sy] of corners) {
-      page.drawLine({
-        start: { x: cx + sx * (bleedPt + gap), y: cy },
-        end: { x: cx + sx * (bleedPt + gap + tick), y: cy },
-        thickness: safeWidth,
-        color: cutColor,
-        opacity: 0.85,
-      });
-      page.drawLine({
-        start: { x: cx, y: cy + sy * (bleedPt + gap) },
-        end: { x: cx, y: cy + sy * (bleedPt + gap + tick) },
-        thickness: safeWidth,
-        color: cutColor,
-        opacity: 0.85,
-      });
+    // Short crisp corner ticks just outside bleed boundary (skipped when extended guides are enabled)
+    if (!skipCornerTicks) {
+      const tick = 1.8 * MM_TO_PT;
+      const gap = 0.4 * MM_TO_PT;
+      const corners: Array<[number, number, number, number, number, number, boolean, boolean]> = [
+        [trimX, trimY, -1, -1, extLeftPt, extBottomPt, !exp?.hasLeft, !exp?.hasBottom],
+        [trimX + trimW, trimY, 1, -1, extRightPt, extBottomPt, !exp?.hasRight, !exp?.hasBottom],
+        [trimX, trimY + trimH, -1, 1, extLeftPt, extTopPt, !exp?.hasLeft, !exp?.hasTop],
+        [trimX + trimW, trimY + trimH, 1, 1, extRightPt, extTopPt, !exp?.hasRight, !exp?.hasTop],
+      ];
+      for (const [cx, cy, sx, sy, padX, padY, showX, showY] of corners) {
+        if (showX) {
+          page.drawLine({
+            start: { x: cx + sx * (padX + gap), y: cy },
+            end: { x: cx + sx * (padX + gap + tick), y: cy },
+            thickness: safeWidth,
+            color: cutColor,
+            opacity: 0.85,
+          });
+        }
+        if (showY) {
+          page.drawLine({
+            start: { x: cx, y: cy + sy * (padY + gap) },
+            end: { x: cx, y: cy + sy * (padY + gap + tick) },
+            thickness: safeWidth,
+            color: cutColor,
+            opacity: 0.85,
+          });
+        }
+      }
     }
   }
 
-  // Center fold/crease marks along the booklet spine
+  // Center fold/crease marks along the booklet spine (only on exposed outer edges to avoid touching neighbors)
   if (includeFoldMarks) {
     const foldLen = 2.0 * MM_TO_PT;
     const foldGap = 0.4 * MM_TO_PT;
     if (!rotated90) {
       const fx = trimX + trimW / 2;
-      page.drawLine({
-        start: { x: fx, y: trimY - bleedPt - foldGap },
-        end: { x: fx, y: trimY - bleedPt - foldGap - foldLen },
-        thickness: safeWidth,
-        color: foldColor,
-        opacity: 0.85,
-      });
-      page.drawLine({
-        start: { x: fx, y: trimY + trimH + bleedPt + foldGap },
-        end: { x: fx, y: trimY + trimH + bleedPt + foldGap + foldLen },
-        thickness: safeWidth,
-        color: foldColor,
-        opacity: 0.85,
-      });
+      if (!exp?.hasBottom) {
+        page.drawLine({
+          start: { x: fx, y: trimY - extBottomPt - foldGap },
+          end: { x: fx, y: trimY - extBottomPt - foldGap - foldLen },
+          thickness: safeWidth,
+          color: foldColor,
+          opacity: 0.85,
+        });
+      }
+      if (!exp?.hasTop) {
+        page.drawLine({
+          start: { x: fx, y: trimY + trimH + extTopPt + foldGap },
+          end: { x: fx, y: trimY + trimH + extTopPt + foldGap + foldLen },
+          thickness: safeWidth,
+          color: foldColor,
+          opacity: 0.85,
+        });
+      }
     } else {
       const fy = trimY + trimH / 2;
-      page.drawLine({
-        start: { x: trimX - bleedPt - foldGap, y: fy },
-        end: { x: trimX - bleedPt - foldGap - foldLen, y: fy },
-        thickness: safeWidth,
-        color: foldColor,
-        opacity: 0.85,
-      });
-      page.drawLine({
-        start: { x: trimX + trimW + bleedPt + foldGap, y: fy },
-        end: { x: trimX + trimW + bleedPt + foldGap + foldLen, y: fy },
-        thickness: safeWidth,
-        color: foldColor,
-        opacity: 0.85,
-      });
+      if (!exp?.hasLeft) {
+        page.drawLine({
+          start: { x: trimX - extLeftPt - foldGap, y: fy },
+          end: { x: trimX - extLeftPt - foldGap - foldLen, y: fy },
+          thickness: safeWidth,
+          color: foldColor,
+          opacity: 0.85,
+        });
+      }
+      if (!exp?.hasRight) {
+        page.drawLine({
+          start: { x: trimX + trimW + extRightPt + foldGap, y: fy },
+          end: { x: trimX + trimW + extRightPt + foldGap + foldLen, y: fy },
+          thickness: safeWidth,
+          color: foldColor,
+          opacity: 0.85,
+        });
+      }
     }
   }
 }
@@ -900,19 +1665,31 @@ export async function attachProjectAndApplyNup(
 
   if (shouldNup && srcDoc.getPageCount() >= 2) {
     const effCut = getEffectiveA4CutSettings(project.settings, {
+      nupCutMode: options.nupCutMode,
+      nupSharedCutInnerLine: options.nupSharedCutInnerLine,
+      nupSharedCutOuterBleed: options.nupSharedCutOuterBleed,
       cutLineStyle: options.includeCropMarks ? options.cutLineStyle : 'none',
       cutLineWidthPt: options.cutLineWidthPt,
+      cutLinesExtendToMargin: options.cutLinesExtendToMargin,
       printerMarginMm: options.printerMarginMm,
       nupGapMm: options.nupGapMm,
+      nupAnchor: options.nupAnchor,
+      nupAnchorOffsetXMm: options.nupAnchorOffsetXMm,
+      nupAnchorOffsetYMm: options.nupAnchorOffsetYMm,
       nupStripMode: options.nupStripMode,
+      nupLayoutMode: options.nupLayoutMode,
+      nupCopies: options.nupCopies,
       creepMode: options.creepMode,
     });
+    const isSharedCut = effCut.cutMode === 'shared-cut';
     const activeCutStyle: CutLineStyle = options.includeCropMarks
       ? effCut.cutLineStyle === 'none'
         ? 'dashed'
         : effCut.cutLineStyle
       : 'none';
+    const extendGuides = activeCutStyle !== 'none' && effCut.cutLinesExtendToMargin;
     const bleedMm = compositionMeta?.bleedMm ?? 0;
+    const outerBleedMm = isSharedCut && effCut.sharedCutOuterBleed ? bleedMm : 0;
 
     const pageCount = srcDoc.getPageCount();
     const sheetPairCount = Math.floor(pageCount / 2);
@@ -924,14 +1701,14 @@ export async function attachProjectAndApplyNup(
     const cellInputs: A4SheetCellInput[] = [];
     for (let i = 0; i < sheetPairCount; i += 1) {
       const sz = srcDoc.getPage(i * 2).getSize();
-      const widthMm = sz.width * PT_TO_MM;
-      const heightMm = sz.height * PT_TO_MM;
+      const srcW = sz.width * PT_TO_MM;
+      const srcH = sz.height * PT_TO_MM;
       const creepOffsetMm = impositionSheets[i]?.creepOffsetMm ?? 0;
       const trim = computeSheetTrimDimensions(project.settings, creepOffsetMm, effCut.creepMode);
       cellInputs.push({
         sheetIndex: i + 1,
-        widthMm,
-        heightMm,
+        widthMm: isSharedCut ? trim.sheetWidthMm : srcW,
+        heightMm: isSharedCut ? trim.sheetHeightMm : srcH,
         trimWidthMm: trim.sheetWidthMm,
         trimHeightMm: trim.sheetHeightMm,
         creepOffsetMm,
@@ -939,19 +1716,43 @@ export async function attachProjectAndApplyNup(
     }
 
     const plan = computeA4SheetsLayout(cellInputs, {
-      marginMm: effCut.printerMarginMm,
-      gapMm: effCut.nupGapMm,
+      marginMm: effCut.printerMarginMm + outerBleedMm,
+      gapMm: effCut.effectiveGapMm,
+      anchor: effCut.anchor,
+      anchorOffsetXMm: effCut.anchorOffsetXMm,
+      anchorOffsetYMm: effCut.anchorOffsetYMm,
+      layoutMode: effCut.layoutMode,
+      copies: effCut.copies,
       stripMode: effCut.stripMode,
       allowRotation: true,
     });
 
-    appliedSummary = `A4 ${plan.cols}x${plan.rows}${plan.rotated90 ? ' R90' : ''}${plan.stripMode ? ' STRIP' : ''}`;
+    const anchorCodeMap: Record<A4AnchorPosition, string> = {
+      center: '',
+      'top-left': 'TL',
+      'top-right': 'TR',
+      'bottom-left': 'BL',
+      'bottom-right': 'BR',
+    };
+    const anchorCode = anchorCodeMap[plan.anchor];
+    const anchorTag = anchorCode
+      ? ` ${anchorCode}${plan.anchorOffsetXMm || plan.anchorOffsetYMm ? `+${plan.anchorOffsetXMm}/${plan.anchorOffsetYMm}` : ''}`
+      : '';
+    const cutTag = isSharedCut ? (outerBleedMm > 0 ? ' 1CUT+OBL' : ' 1CUT') : '';
+    const layoutTag =
+      plan.layoutMode === 'repeat-columns'
+        ? ` REPEATx${plan.totalCopiesPrinted}`
+        : plan.stripMode
+          ? ' STRIP'
+          : '';
+    appliedSummary = `A4 ${plan.cols}x${plan.rows}${plan.rotated90 ? ' R90' : ''}${layoutTag}${cutTag}${anchorTag}`;
     const nupDoc = await PDFDocument.create();
     const labelFont = await nupDoc.embedFont(StandardFonts.Helvetica);
 
     const a4WPt = plan.sheetWidthMm * MM_TO_PT;
     const a4HPt = plan.sheetHeightMm * MM_TO_PT;
     const bleedPt = bleedMm * MM_TO_PT;
+    const outerBleedPt = outerBleedMm * MM_TO_PT;
 
     const embeddedPages = await nupDoc.embedPages(srcDoc.getPages());
 
@@ -960,37 +1761,84 @@ export async function attachProjectAndApplyNup(
       const dx = side === 'back' ? shiftXPt : 0;
       const dy = side === 'back' ? shiftYPt : 0;
 
-      for (const slot of sheetPlan.slots) {
+      const positioned = sheetPlan.slots.map((slot) => {
         const posMm =
           side === 'back'
             ? mirrorA4SlotForBack(slot, plan.sheetWidthMm, plan.sheetHeightMm, options.duplexFlip)
             : { xMm: slot.xMm, yMm: slot.yMm };
+        const insetMm = isSharedCut ? 0 : bleedMm;
+        return {
+          slot,
+          posMm,
+          tx1: posMm.xMm + insetMm,
+          ty1: posMm.yMm + insetMm,
+          tx2: posMm.xMm + slot.placedWidthMm - insetMm,
+          ty2: posMm.yMm + slot.placedHeightMm - insetMm,
+        };
+      });
+      const exposures = computeSlotEdgeExposure(positioned);
+
+      for (let slotIdx = 0; slotIdx < positioned.length; slotIdx += 1) {
+        const { slot, posMm } = positioned[slotIdx];
+        const exp = exposures[slotIdx];
 
         const slotWPt = slot.placedWidthMm * MM_TO_PT;
         const slotHPt = slot.placedHeightMm * MM_TO_PT;
-        const srcWPt = slot.srcWidthMm * MM_TO_PT;
-        const srcHPt = slot.srcHeightMm * MM_TO_PT;
         const slotX = posMm.xMm * MM_TO_PT + dx;
         // Convert top-down yMm to bottom-up PDF coordinates
         const slotY = a4HPt - (posMm.yMm + slot.placedHeightMm) * MM_TO_PT + dy;
 
         const embedded = embeddedPages[side === 'front' ? slot.sheetArrayIndex * 2 : slot.sheetArrayIndex * 2 + 1];
+        const embW = embedded.width;
+        const embH = embedded.height;
 
-        if (slot.rotated90) {
-          // 90deg CCW rotation places (0,0) at bottom-right of slot [slotX+srcH, slotY]
+        if (isSharedCut && outerBleedMm > 0) {
+          // Draw flush trim slots while clipping internal seams and preserving outer perimeter bleed
+          const extLPt = exp.hasLeft ? 0 : outerBleedPt;
+          const extRPt = exp.hasRight ? 0 : outerBleedPt;
+          const extTPt = exp.hasTop ? 0 : outerBleedPt;
+          const extBPt = exp.hasBottom ? 0 : outerBleedPt;
+          const srcDrawX = slotX - bleedPt;
+          const srcDrawY = slotY - bleedPt;
+
+          targetPage.pushOperators(
+            pushGraphicsState(),
+            rectangle(slotX - extLPt, slotY - extBPt, slotWPt + extLPt + extRPt, slotHPt + extTPt + extBPt),
+            clip(),
+            endPath()
+          );
+          if (slot.rotated90) {
+            targetPage.drawPage(embedded, {
+              x: srcDrawX + embH,
+              y: srcDrawY,
+              width: embW,
+              height: embH,
+              rotate: degrees(90),
+            });
+          } else {
+            targetPage.drawPage(embedded, {
+              x: srcDrawX,
+              y: srcDrawY,
+              width: embW,
+              height: embH,
+            });
+          }
+          targetPage.pushOperators(popGraphicsState());
+        } else if (slot.rotated90) {
+          // 90deg CCW rotation places (0,0) at bottom-right of slot [slotX+embH, slotY]
           targetPage.drawPage(embedded, {
-            x: slotX + srcHPt,
+            x: slotX + embH,
             y: slotY,
-            width: srcWPt,
-            height: srcHPt,
+            width: embW,
+            height: embH,
             rotate: degrees(90),
           });
         } else {
           targetPage.drawPage(embedded, {
             x: slotX,
             y: slotY,
-            width: srcWPt,
-            height: srcHPt,
+            width: embW,
+            height: embH,
           });
         }
 
@@ -1000,12 +1848,88 @@ export async function attachProjectAndApplyNup(
           slotY,
           slotWPt,
           slotHPt,
-          bleedPt,
+          isSharedCut ? 0 : bleedPt,
           slot.rotated90,
           activeCutStyle,
           effCut.cutLineWidthPt,
-          options.includeFoldMarks
+          options.includeFoldMarks,
+          extendGuides,
+          {
+            skipRectBorder: isSharedCut,
+            exposure: isSharedCut ? exp : undefined,
+            outerBleedPt: isSharedCut ? outerBleedPt : bleedPt,
+          }
         );
+      }
+
+      if (isSharedCut && effCut.sharedCutInnerLine && activeCutStyle !== 'none') {
+        const seamLines = computeA4SharedCutInnerLines({
+          slots: sheetPlan.slots,
+          sheetWidthMm: plan.sheetWidthMm,
+          sheetHeightMm: plan.sheetHeightMm,
+          side,
+          duplexFlip: options.duplexFlip,
+          slotBleedMm: 0,
+        });
+        const thinWidth = Math.max(0.1, Math.min(0.25, effCut.cutLineWidthPt));
+        const seamDash =
+          activeCutStyle === 'dashed'
+            ? [2, 2.2]
+            : activeCutStyle === 'dash-dot'
+              ? [3, 1.5, 0.6, 1.5]
+              : undefined;
+        for (const seg of seamLines) {
+          targetPage.drawLine({
+            start: {
+              x: seg.x1Mm * MM_TO_PT + dx,
+              y: a4HPt - seg.y1Mm * MM_TO_PT + dy,
+            },
+            end: {
+              x: seg.x2Mm * MM_TO_PT + dx,
+              y: a4HPt - seg.y2Mm * MM_TO_PT + dy,
+            },
+            thickness: thinWidth,
+            color: rgb(0.66, 0.66, 0.66),
+            ...(seamDash ? { dashArray: seamDash } : {}),
+            opacity: 0.55,
+          });
+        }
+      }
+
+      if (extendGuides) {
+        const guideSegments = computeA4ExtendedCutGuides({
+          slots: sheetPlan.slots,
+          sheetWidthMm: plan.sheetWidthMm,
+          sheetHeightMm: plan.sheetHeightMm,
+          marginMm: effCut.printerMarginMm,
+          bleedMm: isSharedCut ? 0 : bleedMm,
+          outerBleedMm,
+          side,
+          duplexFlip: options.duplexFlip,
+        });
+        const safeWidth = Math.max(0.1, Math.min(1.2, effCut.cutLineWidthPt));
+        const dashArray =
+          activeCutStyle === 'dashed'
+            ? [2.5, 2]
+            : activeCutStyle === 'dash-dot'
+              ? [4, 1.8, 0.8, 1.8]
+              : undefined;
+        for (const seg of guideSegments) {
+          targetPage.drawLine({
+            start: {
+              x: seg.x1Mm * MM_TO_PT + dx,
+              y: a4HPt - seg.y1Mm * MM_TO_PT + dy,
+            },
+            end: {
+              x: seg.x2Mm * MM_TO_PT + dx,
+              y: a4HPt - seg.y2Mm * MM_TO_PT + dy,
+            },
+            thickness: safeWidth,
+            color: rgb(0.42, 0.42, 0.42),
+            ...(dashArray ? { dashArray } : {}),
+            opacity: 0.85,
+          });
+        }
       }
 
       if (includeFeedMarks) {
@@ -1030,7 +1954,13 @@ export async function attachProjectAndApplyNup(
           side === 'back' && (shiftXPt !== 0 || shiftYPt !== 0)
             ? ` | dx=${clampShift(options.duplexOffsetXMm).toFixed(1)} dy=${clampShift(options.duplexOffsetYMm).toFixed(1)}mm`
             : '';
-        const slug = `A4 ${plan.stripMode ? 'STRIP' : `${plan.cols}x${plan.rows}`}${plan.rotated90 ? ' R90' : ''} | S${sheetPlan.a4Index}/${plan.a4Sheets.length} ${sideTag} | L:${firstNum}-${lastNum}/${sheetPairCount} | ${modeTag} | ${flipTag} | 100%${shiftInfo}`;
+        const slugLayout =
+          plan.layoutMode === 'repeat-columns'
+            ? `REPEATx${plan.totalCopiesPrinted}`
+            : plan.stripMode
+              ? 'STRIP'
+              : `${plan.cols}x${plan.rows}`;
+        const slug = `A4 ${slugLayout}${plan.rotated90 ? ' R90' : ''}${anchorTag} | S${sheetPlan.a4Index}/${plan.a4Sheets.length} ${sideTag} | L:${firstNum}-${lastNum}/${sheetPairCount} | ${modeTag} | ${flipTag} | 100%${shiftInfo}`;
         targetPage.drawText(slug, {
           x: Math.max(4, effCut.printerMarginMm) * MM_TO_PT,
           y: Math.max(2.5, Math.min(4.2, effCut.printerMarginMm * 0.5)) * MM_TO_PT,

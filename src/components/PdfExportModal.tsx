@@ -153,22 +153,29 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
       project.settings.sheetCount,
       project.settings.creepPerSheetMm
     );
-    const bleedMm = options.includeBleed ? project.settings.bleedMm : 0;
+    const isSharedCut = effCut.cutMode === 'shared-cut';
+    const baseBleedMm = options.includeBleed ? project.settings.bleedMm : 0;
+    const slotBleedMm = isSharedCut ? 0 : baseBleedMm;
+    const outerBleedMm = isSharedCut && effCut.sharedCutOuterBleed ? baseBleedMm : 0;
     const inputs = sheets.map((s) => {
       const trim = computeSheetTrimDimensions(project.settings, s.creepOffsetMm, effCut.creepMode);
       return {
         sheetIndex: s.sheetIndex,
-        widthMm: trim.sheetWidthMm + bleedMm * 2,
-        heightMm: trim.sheetHeightMm + bleedMm * 2,
+        widthMm: trim.sheetWidthMm + slotBleedMm * 2,
+        heightMm: trim.sheetHeightMm + slotBleedMm * 2,
         trimWidthMm: trim.sheetWidthMm,
         trimHeightMm: trim.sheetHeightMm,
         creepOffsetMm: s.creepOffsetMm,
       };
     });
     return computeA4SheetsLayout(inputs, {
-      marginMm: effCut.printerMarginMm,
-      gapMm: effCut.nupGapMm,
-      stripMode: effCut.stripMode,
+      marginMm: effCut.printerMarginMm + outerBleedMm,
+      gapMm: effCut.effectiveGapMm,
+      anchor: effCut.anchor,
+      anchorOffsetXMm: effCut.anchorOffsetXMm,
+      anchorOffsetYMm: effCut.anchorOffsetYMm,
+      layoutMode: effCut.layoutMode,
+      copies: effCut.copies,
       allowRotation: true,
     });
   }, [project.settings, options.includeBleed, effCut]);
@@ -198,6 +205,15 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
     sideFilter,
     embedProjectSource: embedSource,
     nupOnA4: useNupActive,
+    nupLayoutMode: effCut.layoutMode,
+    nupCopies: effCut.copies,
+    cutLinesExtendToMargin: effCut.cutLinesExtendToMargin,
+    nupAnchor: effCut.anchor,
+    nupAnchorOffsetXMm: effCut.anchorOffsetXMm,
+    nupAnchorOffsetYMm: effCut.anchorOffsetYMm,
+    nupCutMode: effCut.cutMode,
+    nupSharedCutInnerLine: effCut.sharedCutInnerLine,
+    nupSharedCutOuterBleed: effCut.sharedCutOuterBleed,
   });
 
   const handleGeneratePdf = async () => {
@@ -603,7 +619,13 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
                     </span>
                     <span className="text-[11px] font-mono-tabular text-[#6B6760] dark:text-[#9A9AA6]">
                       {useNupActive
-                        ? `${nupPlan.stripMode ? `1 ряд (до ${nupGrid.perSheet} разв./лист)` : `${nupGrid.cols}×${nupGrid.rows} = ${nupGrid.perSheet} разв./лист`}${nupGrid.rotated90 ? ' · 90°' : ''}${effCut.creepMode === 'trim-width' ? ' · Модель 2' : ''}`
+                        ? `${
+                            nupPlan.layoutMode === 'repeat-columns'
+                              ? `Копии в столбец ×${nupPlan.totalCopiesPrinted} (${nupGrid.perSheet} разв./лист)`
+                              : nupPlan.stripMode
+                                ? `1 ряд (до ${nupGrid.perSheet} разв./лист)`
+                                : `${nupGrid.cols}×${nupGrid.rows} = ${nupGrid.perSheet} разв./лист`
+                          }${nupGrid.rotated90 ? ' · 90°' : ''}${effCut.creepMode === 'trim-width' ? ' · Модель 2' : ''}`
                         : `${geom.sheetWidthMm.toFixed(0)}×${geom.sheetHeightMm.toFixed(0)} мм`}
                     </span>
                   </div>
@@ -980,7 +1002,13 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
                   <label className="flex items-start justify-between gap-3 pt-2 border-t border-[#E6E3DA] dark:border-[#222228] text-xs cursor-pointer">
                     <div className="space-y-0.5">
                       <span className="font-medium">
-                        Размещать на стандартных листах A4 ({nupGrid.cols}×{nupGrid.rows} = {nupGrid.perSheet} разв./лист{nupGrid.rotated90 ? ', поворот 90°' : ''})
+                        Размещать на стандартных листах A4 (
+                        {nupPlan.layoutMode === 'repeat-columns'
+                          ? `копии в столбец ×${nupPlan.totalCopiesPrinted}, ${nupGrid.perSheet} разв./лист`
+                          : nupPlan.stripMode
+                            ? `1 ряд, до ${nupGrid.perSheet} разв./лист`
+                            : `${nupGrid.cols}×${nupGrid.rows} = ${nupGrid.perSheet} разв./лист`}
+                        {nupGrid.rotated90 ? ', поворот 90°' : ''})
                       </span>
                       <div className="text-[11px] text-[#6B6760] dark:text-[#9A9AA6]">
                         {nupGrid.perSheet >= 2
@@ -1024,7 +1052,11 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
                 <div>
                   Размер страницы PDF:{' '}
                   {useNupActive
-                    ? `297.0 × 210.0 мм (A4 альбомный, ${nupGrid.perSheet} разв./лист${nupGrid.rotated90 ? ' · 90°' : ''})`
+                    ? `297.0 × 210.0 мм (A4 альбомный, ${
+                        nupPlan.layoutMode === 'repeat-columns'
+                          ? `копии ×${nupPlan.totalCopiesPrinted}, `
+                          : ''
+                      }${nupGrid.perSheet} разв./лист${nupGrid.rotated90 ? ' · 90°' : ''})`
                     : options.mode === 'duplex-imposed'
                       ? `${geom.pdfSheetWidthMm.toFixed(1)} × ${geom.pdfSheetHeightMm.toFixed(1)} мм`
                       : `${(geom.pageWidthMm + ((options.includeBleed ? project.settings.bleedMm : 0) + (options.includeCropMarks ? 8 : 0)) * 2).toFixed(1)} × ${(geom.pageHeightMm + ((options.includeBleed ? project.settings.bleedMm : 0) + (options.includeCropMarks ? 8 : 0)) * 2).toFixed(1)} мм`}

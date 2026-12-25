@@ -155,6 +155,9 @@ export const PAPER_TINTS: PaperTintPreset[] = [
 export type CutLineStyle = 'dashed' | 'dash-dot' | 'solid' | 'corner-ticks' | 'none';
 export type CreepMode = 'shift-content' | 'trim-width';
 export type A4ResizeStrategy = 'pad-margins' | 'reflow';
+export type A4LayoutMode = 'repeat-columns' | 'strip' | 'grid';
+export type A4AnchorPosition = 'center' | 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
+export type A4CutMode = 'shared-cut' | 'with-bleed';
 
 export interface BookletSettings {
   formatId: PaperFormatId;
@@ -173,9 +176,18 @@ export interface BookletSettings {
   showPageNumbers: boolean;
   cutLineStyle?: CutLineStyle; // Cut guide style on A4 sheets (default: 'dashed')
   cutLineWidthPt?: number; // Cut guide thickness in pt (0.1..1.2, default: 0.3)
+  cutLinesExtendToMargin?: boolean; // Extend cut guides from spreads to printable area boundary (default: true)
   printerMarginMm?: number; // Safe printer margin on A4 (0..25 mm, default: 8)
   nupGapMm?: number; // Gap between spreads on A4 (0..12 mm; 0 = flush / встык)
   nupStripMode?: boolean; // Pack variable-width spreads in one horizontal row on landscape A4 (no staircase)
+  nupLayoutMode?: A4LayoutMode; // 'repeat-columns' | 'strip' | 'grid' (takes precedence over nupStripMode)
+  nupCopies?: number; // Requested run copies (2..50) when nupLayoutMode === 'repeat-columns'
+  nupAnchor?: A4AnchorPosition; // Group placement inside A4 printable area (default: 'center')
+  nupAnchorOffsetXMm?: number; // Extra horizontal offset from corner anchor (0..200 mm, default: 0)
+  nupAnchorOffsetYMm?: number; // Extra vertical offset from corner anchor (0..150 mm, default: 0)
+  nupCutMode?: A4CutMode; // 'shared-cut' (default: 1 cut flush, no bleed/gap) | 'with-bleed' (2 cuts w/ bleed & gap)
+  nupSharedCutInnerLine?: boolean; // Draw single ultra-light deduplicated cut line along internal seams (default: false)
+  nupSharedCutOuterBleed?: boolean; // Keep bleedMm only on exposed outer block perimeter in shared-cut mode (default: false)
   resizeStrategy?: A4ResizeStrategy; // 'reflow' (default) | 'pad-margins' when resizing to fit A4
   headerText: string;
   footerText: string;
@@ -293,9 +305,18 @@ export interface PdfExportOptions {
   sideFilter?: PrintSideFilter;
   cutLineStyle?: CutLineStyle;
   cutLineWidthPt?: number;
+  cutLinesExtendToMargin?: boolean;
   printerMarginMm?: number;
   nupGapMm?: number;
   nupStripMode?: boolean;
+  nupLayoutMode?: A4LayoutMode;
+  nupCopies?: number;
+  nupAnchor?: A4AnchorPosition;
+  nupAnchorOffsetXMm?: number;
+  nupAnchorOffsetYMm?: number;
+  nupCutMode?: A4CutMode;
+  nupSharedCutInnerLine?: boolean;
+  nupSharedCutOuterBleed?: boolean;
   creepMode?: CreepMode;
 }
 

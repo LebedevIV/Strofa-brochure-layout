@@ -20,8 +20,9 @@ Use this skill to move a finished chapbook safely from screen layout to double-s
    - `"vector"` (default, sharpest Cyrillic TTF text, compact files) — note if handwritten web fonts are used on any page (vector mode substitutes Liberation Serif Italic).
    - `"raster"` (300/450/600 DPI) when 100% pixel-identical handwritten or display webfonts are required.
 3. Call `get_imposition_plan` with `{ includeBleed: true }` to confirm:
-   - Saddle-stitch sheet order, centerfold, and creep offsets (also displayed live in mm in the editor's **«Поля и вылет»** mode).
+   - Saddle-stitch sheet order, centerfold, and creep offsets (default **Model 2 `trim-width`** narrows inner spreads instead of shifting text; resize default is **`reflow`**; live mm margins also appear in the editor's **«Поля и вылет»** mode).
    - How many spreads fit per landscape A4 sheet (`a4DuplexPlan`: A9 = 9/A4, A8 = 4/A4, A7 = 2/A4 rotated 90°, A6 = 1/A4 centered).
+   - Cutting & placement defaults in `A4FitStudioPanel`: **`nupCutMode: "shared-cut"`** (flush zero-gap single cut, saved `bleedMm`/`nupGapMm` preserved for switching back to `"with-bleed"`), optional **`nupSharedCutInnerLine`** (deduplicated ultra-thin seam line, default `false`), optional **`nupSharedCutOuterBleed`** (outer-perimeter bleed only via PDF clip, default `false`), **`cutLinesExtendToMargin: true`** (guides reach A4 printable bounds without crossing artwork/bleed), **`nupAnchor: "center"`** (or corner anchor defaulting to `"bottom-left"` `0/0` mm with mirrored back), and layout modes **`repeat-columns`** (identical copies per column/row, zero staircase), **`strip`** (default for 1 copy), and **`grid`**.
 
 ## 2. Two-Step Calibration for Manual Duplex A4 Printing
 Before printing the entire booklet stack:

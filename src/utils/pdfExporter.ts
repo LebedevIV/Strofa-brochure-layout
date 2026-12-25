@@ -230,15 +230,29 @@ export async function exportChapbookToPdf(
   // shared cut/fold/feed marks are drawn once directly on the A4 sheet by pdf-lib for maximum yield.
   const isNupMode = Boolean(options.nupOnA4);
   const effCut = getEffectiveA4CutSettings(settings, {
+    nupCutMode: options.nupCutMode,
+    nupSharedCutInnerLine: options.nupSharedCutInnerLine,
+    nupSharedCutOuterBleed: options.nupSharedCutOuterBleed,
     cutLineStyle: options.cutLineStyle,
     cutLineWidthPt: options.cutLineWidthPt,
+    cutLinesExtendToMargin: options.cutLinesExtendToMargin,
     printerMarginMm: options.printerMarginMm,
     nupGapMm: options.nupGapMm,
     nupStripMode: options.nupStripMode,
+    nupLayoutMode: options.nupLayoutMode,
+    nupCopies: options.nupCopies,
+    nupAnchor: options.nupAnchor,
+    nupAnchorOffsetXMm: options.nupAnchorOffsetXMm,
+    nupAnchorOffsetYMm: options.nupAnchorOffsetYMm,
     creepMode: options.creepMode,
   });
+  // In 'shared-cut' without outer bleed, suppress bleed at source render time without altering settings.bleedMm.
+  const duplexBleedMm =
+    isNupMode && effCut.cutMode === 'shared-cut' && !effCut.sharedCutOuterBleed
+      ? 0
+      : bleedMm;
   const geom = computePrintGeometry(settings, {
-    includeBleed: options.includeBleed,
+    includeBleed: duplexBleedMm > 0,
     includeCropMarks: isNupMode ? false : options.includeCropMarks,
   });
 
@@ -249,8 +263,8 @@ export async function exportChapbookToPdf(
     sheets[0]?.creepOffsetMm ?? 0,
     effCut.creepMode
   );
-  const firstPdfW = firstSheetTrim.sheetWidthMm + (bleedMm + geom.cropMarginMm) * 2;
-  const firstPdfH = firstSheetTrim.sheetHeightMm + (bleedMm + geom.cropMarginMm) * 2;
+  const firstPdfW = firstSheetTrim.sheetWidthMm + (duplexBleedMm + geom.cropMarginMm) * 2;
+  const firstPdfH = firstSheetTrim.sheetHeightMm + (duplexBleedMm + geom.cropMarginMm) * 2;
   const firstOrientation = firstPdfW >= firstPdfH ? 'landscape' : 'portrait';
 
   const doc = new jsPDF({
@@ -265,15 +279,15 @@ export async function exportChapbookToPdf(
   }
 
   const pageMap = new Map(pages.map((p) => [p.pageNumber, p]));
-  const trimX = geom.cropMarginMm + bleedMm;
-  const trimY = geom.cropMarginMm + bleedMm;
+  const trimX = geom.cropMarginMm + duplexBleedMm;
+  const trimY = geom.cropMarginMm + duplexBleedMm;
 
   let sideCounter = 0;
 
   for (const sheet of sheets) {
     const sheetTrim = computeSheetTrimDimensions(settings, sheet.creepOffsetMm, effCut.creepMode);
-    const pdfW = sheetTrim.sheetWidthMm + (bleedMm + geom.cropMarginMm) * 2;
-    const pdfH = sheetTrim.sheetHeightMm + (bleedMm + geom.cropMarginMm) * 2;
+    const pdfW = sheetTrim.sheetWidthMm + (duplexBleedMm + geom.cropMarginMm) * 2;
+    const pdfH = sheetTrim.sheetHeightMm + (duplexBleedMm + geom.cropMarginMm) * 2;
     const orientation = pdfW >= pdfH ? 'landscape' : 'portrait';
     const sides: Array<{
       kind: 'front' | 'back';
@@ -327,7 +341,7 @@ export async function exportChapbookToPdf(
           trimX,
           trimY,
           side: 'left',
-          bleedMm,
+          bleedMm: duplexBleedMm,
           creepShiftMm: sheetTrim.contentCreepShiftMm,
           overridePageWidthMm: sheetTrim.pageWidthMm,
           overridePageHeightMm: sheetTrim.pageHeightMm,
@@ -337,7 +351,7 @@ export async function exportChapbookToPdf(
           trimX: trimX + sheetTrim.pageWidthMm,
           trimY,
           side: 'right',
-          bleedMm,
+          bleedMm: duplexBleedMm,
           creepShiftMm: sheetTrim.contentCreepShiftMm,
           overridePageWidthMm: sheetTrim.pageWidthMm,
           overridePageHeightMm: sheetTrim.pageHeightMm,
@@ -351,7 +365,7 @@ export async function exportChapbookToPdf(
         const leftCanvas = await renderChapbookPageToCanvasAsync(leftPage, settings, {
           pxPerMm,
           side: 'left',
-          bleedMm,
+          bleedMm: duplexBleedMm,
           creepShiftMm: sheetTrim.contentCreepShiftMm,
           overridePageWidthMm: sheetTrim.pageWidthMm,
           overridePageHeightMm: sheetTrim.pageHeightMm,
@@ -359,7 +373,7 @@ export async function exportChapbookToPdf(
         const rightCanvas = await renderChapbookPageToCanvasAsync(rightPage, settings, {
           pxPerMm,
           side: 'right',
-          bleedMm,
+          bleedMm: duplexBleedMm,
           creepShiftMm: sheetTrim.contentCreepShiftMm,
           overridePageWidthMm: sheetTrim.pageWidthMm,
           overridePageHeightMm: sheetTrim.pageHeightMm,
@@ -375,8 +389,8 @@ export async function exportChapbookToPdf(
         }
 
         const finalCanvas = sideInfo.rotate180 ? rotateCanvas180(spreadCanvas) : spreadCanvas;
-        const spreadImgW = sheetTrim.sheetWidthMm + bleedMm * 2;
-        const spreadImgH = sheetTrim.sheetHeightMm + bleedMm * 2;
+        const spreadImgW = sheetTrim.sheetWidthMm + duplexBleedMm * 2;
+        const spreadImgH = sheetTrim.sheetHeightMm + duplexBleedMm * 2;
 
         doc.addImage(
           finalCanvas.toDataURL('image/png'),
@@ -391,7 +405,7 @@ export async function exportChapbookToPdf(
       }
 
       if (!isNupMode && (options.includeCropMarks || options.includeFoldMarks)) {
-        drawVectorPrintMarks(doc, trimX, trimY, sheetTrim.sheetWidthMm, sheetTrim.sheetHeightMm, bleedMm, {
+        drawVectorPrintMarks(doc, trimX, trimY, sheetTrim.sheetWidthMm, sheetTrim.sheetHeightMm, duplexBleedMm, {
           cropMarks: options.includeCropMarks,
           foldMarks: options.includeFoldMarks,
           cutLineStyle: effCut.cutLineStyle,
@@ -417,7 +431,7 @@ export async function exportChapbookToPdf(
   }
   const rawBytes = new Uint8Array(doc.output('arraybuffer'));
   const finalBytes = await attachProjectAndApplyNup(rawBytes, project, options, {
-    bleedMm,
+    bleedMm: duplexBleedMm,
     trimWidthMm: geom.sheetWidthMm,
     trimHeightMm: geom.sheetHeightMm,
   });

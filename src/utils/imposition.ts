@@ -1,4 +1,7 @@
 import type {
+  A4AnchorPosition,
+  A4CutMode,
+  A4LayoutMode,
   A4ResizeStrategy,
   BookletSettings,
   BookletSpread,
@@ -93,27 +96,74 @@ export function isValidCutLineStyle(value: unknown): value is CutLineStyle {
   );
 }
 
+export function isValidA4LayoutMode(value: unknown): value is A4LayoutMode {
+  return value === 'repeat-columns' || value === 'strip' || value === 'grid';
+}
+
+export function isValidA4AnchorPosition(value: unknown): value is A4AnchorPosition {
+  return (
+    value === 'center' ||
+    value === 'top-left' ||
+    value === 'top-right' ||
+    value === 'bottom-left' ||
+    value === 'bottom-right'
+  );
+}
+
+export function isValidA4CutMode(value: unknown): value is A4CutMode {
+  return value === 'shared-cut' || value === 'with-bleed';
+}
+
 export interface EffectiveA4CutSettings {
+  cutMode: A4CutMode;
+  sharedCutInnerLine: boolean;
+  sharedCutOuterBleed: boolean;
   cutLineStyle: CutLineStyle;
   cutLineWidthPt: number;
+  cutLinesExtendToMargin: boolean;
   printerMarginMm: number;
-  nupGapMm: number;
+  nupGapMm: number; // Saved gap (used in 'with-bleed')
+  effectiveGapMm: number; // 0 in 'shared-cut', nupGapMm in 'with-bleed'
+  layoutMode: A4LayoutMode;
+  copies: number;
   stripMode: boolean;
+  anchor: A4AnchorPosition;
+  anchorOffsetXMm: number;
+  anchorOffsetYMm: number;
   creepMode: CreepMode;
 }
 
 export function getEffectiveA4CutSettings(
   settings: BookletSettings,
   overrides?: {
+    nupCutMode?: A4CutMode;
+    nupSharedCutInnerLine?: boolean;
+    nupSharedCutOuterBleed?: boolean;
     cutLineStyle?: CutLineStyle;
     cutLineWidthPt?: number;
+    cutLinesExtendToMargin?: boolean;
     printerMarginMm?: number;
     nupGapMm?: number;
     nupStripMode?: boolean;
+    nupLayoutMode?: A4LayoutMode;
+    nupCopies?: number;
+    nupAnchor?: A4AnchorPosition;
+    nupAnchorOffsetXMm?: number;
+    nupAnchorOffsetYMm?: number;
     creepMode?: CreepMode;
   }
 ): EffectiveA4CutSettings {
   const creepMode = overrides?.creepMode ?? getEffectiveCreepMode(settings);
+  const rawCutMode = overrides?.nupCutMode ?? settings.nupCutMode;
+  const cutMode: A4CutMode = isValidA4CutMode(rawCutMode) ? rawCutMode : 'shared-cut';
+  const sharedCutInnerLine =
+    overrides?.nupSharedCutInnerLine !== undefined
+      ? Boolean(overrides.nupSharedCutInnerLine)
+      : Boolean(settings.nupSharedCutInnerLine);
+  const sharedCutOuterBleed =
+    overrides?.nupSharedCutOuterBleed !== undefined
+      ? Boolean(overrides.nupSharedCutOuterBleed)
+      : Boolean(settings.nupSharedCutOuterBleed);
   const rawStyle = overrides?.cutLineStyle ?? settings.cutLineStyle;
   const cutLineStyle: CutLineStyle = isValidCutLineStyle(rawStyle)
     ? rawStyle
@@ -123,6 +173,12 @@ export function getEffectiveA4CutSettings(
   const cutLineWidthPt = Number(
     clampNumber(overrides?.cutLineWidthPt ?? settings.cutLineWidthPt ?? 0.3, 0.1, 1.2).toFixed(2)
   );
+  const cutLinesExtendToMargin =
+    overrides?.cutLinesExtendToMargin !== undefined
+      ? Boolean(overrides.cutLinesExtendToMargin)
+      : settings.cutLinesExtendToMargin !== undefined
+        ? Boolean(settings.cutLinesExtendToMargin)
+        : true;
   const printerMarginMm = Number(
     clampNumber(overrides?.printerMarginMm ?? settings.printerMarginMm ?? 8, 0, 25).toFixed(1)
   );
@@ -130,19 +186,52 @@ export function getEffectiveA4CutSettings(
   const nupGapMm = Number(
     clampNumber(overrides?.nupGapMm ?? settings.nupGapMm ?? defaultGap, 0, 12).toFixed(1)
   );
-  const stripMode =
-    overrides?.nupStripMode !== undefined
-      ? Boolean(overrides.nupStripMode)
-      : settings.nupStripMode !== undefined
-        ? Boolean(settings.nupStripMode)
-        : creepMode === 'trim-width';
+  const effectiveGapMm = cutMode === 'shared-cut' ? 0 : nupGapMm;
+
+  let layoutMode: A4LayoutMode;
+  if (isValidA4LayoutMode(overrides?.nupLayoutMode)) {
+    layoutMode = overrides.nupLayoutMode;
+  } else if (overrides?.nupStripMode !== undefined) {
+    layoutMode = overrides.nupStripMode ? 'strip' : 'grid';
+  } else if (isValidA4LayoutMode(settings.nupLayoutMode)) {
+    layoutMode = settings.nupLayoutMode;
+  } else if (settings.nupStripMode !== undefined) {
+    layoutMode = settings.nupStripMode ? 'strip' : 'grid';
+  } else {
+    layoutMode = creepMode === 'trim-width' ? 'strip' : 'grid';
+  }
+
+  const rawCopies = overrides?.nupCopies ?? settings.nupCopies;
+  const copies =
+    layoutMode === 'repeat-columns'
+      ? Math.round(clampNumber(rawCopies ?? 2, 1, 100))
+      : 1;
+
+  const rawAnchor = overrides?.nupAnchor ?? settings.nupAnchor;
+  const anchor: A4AnchorPosition = isValidA4AnchorPosition(rawAnchor) ? rawAnchor : 'center';
+  const anchorOffsetXMm = Number(
+    clampNumber(overrides?.nupAnchorOffsetXMm ?? settings.nupAnchorOffsetXMm ?? 0, 0, 200).toFixed(1)
+  );
+  const anchorOffsetYMm = Number(
+    clampNumber(overrides?.nupAnchorOffsetYMm ?? settings.nupAnchorOffsetYMm ?? 0, 0, 150).toFixed(1)
+  );
 
   return {
+    cutMode,
+    sharedCutInnerLine,
+    sharedCutOuterBleed,
     cutLineStyle,
     cutLineWidthPt,
+    cutLinesExtendToMargin,
     printerMarginMm,
     nupGapMm,
-    stripMode,
+    effectiveGapMm,
+    layoutMode,
+    copies,
+    stripMode: layoutMode === 'strip',
+    anchor,
+    anchorOffsetXMm,
+    anchorOffsetYMm,
     creepMode,
   };
 }
@@ -666,16 +755,34 @@ export function sanitizeImportedChapbookProject<T extends {
       ? safe.settings.resizeStrategy
       : undefined;
 
+  const safeLayoutMode: A4LayoutMode | undefined = isValidA4LayoutMode(
+    safe.settings.nupLayoutMode
+  )
+    ? safe.settings.nupLayoutMode
+    : undefined;
+  const safeAnchor: A4AnchorPosition | undefined = isValidA4AnchorPosition(safe.settings.nupAnchor)
+    ? safe.settings.nupAnchor
+    : undefined;
+  const safeCutMode: A4CutMode | undefined = isValidA4CutMode(safe.settings.nupCutMode)
+    ? safe.settings.nupCutMode
+    : undefined;
+
+  const { nupCutMode: _rawCutMode, ...baseSettings } = safe.settings;
+  void _rawCutMode;
+
   return {
     ...safe,
     settings: {
-      ...safe.settings,
+      ...baseSettings,
       paperTint: safePaperTint,
       defaultTextColor: safeDefaultTextColor,
       ...(safeCreepMode ? { creepMode: safeCreepMode } : {}),
       ...(safeCutLineStyle ? { cutLineStyle: safeCutLineStyle } : {}),
       ...(typeof safe.settings.cutLineWidthPt === 'number'
         ? { cutLineWidthPt: Number(clampNumber(safe.settings.cutLineWidthPt, 0.1, 1.2).toFixed(2)) }
+        : {}),
+      ...(typeof safe.settings.cutLinesExtendToMargin === 'boolean'
+        ? { cutLinesExtendToMargin: safe.settings.cutLinesExtendToMargin }
         : {}),
       ...(typeof safe.settings.printerMarginMm === 'number'
         ? { printerMarginMm: Number(clampNumber(safe.settings.printerMarginMm, 0, 25).toFixed(1)) }
@@ -685,6 +792,26 @@ export function sanitizeImportedChapbookProject<T extends {
         : {}),
       ...(typeof safe.settings.nupStripMode === 'boolean'
         ? { nupStripMode: safe.settings.nupStripMode }
+        : {}),
+      ...(safeLayoutMode ? { nupLayoutMode: safeLayoutMode } : {}),
+      ...(typeof safe.settings.nupCopies === 'number' && Number.isFinite(safe.settings.nupCopies)
+        ? { nupCopies: Math.round(clampNumber(safe.settings.nupCopies, 1, 100)) }
+        : {}),
+      ...(safeAnchor ? { nupAnchor: safeAnchor } : {}),
+      ...(typeof safe.settings.nupAnchorOffsetXMm === 'number' &&
+      Number.isFinite(safe.settings.nupAnchorOffsetXMm)
+        ? { nupAnchorOffsetXMm: Number(clampNumber(safe.settings.nupAnchorOffsetXMm, 0, 200).toFixed(1)) }
+        : {}),
+      ...(typeof safe.settings.nupAnchorOffsetYMm === 'number' &&
+      Number.isFinite(safe.settings.nupAnchorOffsetYMm)
+        ? { nupAnchorOffsetYMm: Number(clampNumber(safe.settings.nupAnchorOffsetYMm, 0, 150).toFixed(1)) }
+        : {}),
+      ...(safeCutMode ? { nupCutMode: safeCutMode } : {}),
+      ...(typeof safe.settings.nupSharedCutInnerLine === 'boolean'
+        ? { nupSharedCutInnerLine: safe.settings.nupSharedCutInnerLine }
+        : {}),
+      ...(typeof safe.settings.nupSharedCutOuterBleed === 'boolean'
+        ? { nupSharedCutOuterBleed: safe.settings.nupSharedCutOuterBleed }
         : {}),
       ...(safeResizeStrategy ? { resizeStrategy: safeResizeStrategy } : {}),
     },

@@ -11,6 +11,9 @@ import {
   Scissors,
 } from 'lucide-react';
 import type {
+  A4AnchorPosition,
+  A4CutMode,
+  A4LayoutMode,
   A4ResizeStrategy,
   BookletSettings,
   ChapbookPage,
@@ -27,7 +30,10 @@ import {
 import {
   A4_LANDSCAPE_MM,
   computeA4AutoFitTarget,
+  computeA4ExtendedCutGuides,
+  computeA4SharedCutInnerLines,
   computeA4SheetsLayout,
+  computeSlotEdgeExposure,
   mirrorA4SlotForBack,
   type A4SheetCellInput,
 } from '../utils/pdfProjectArchive';
@@ -45,6 +51,18 @@ const CUT_LINE_OPTIONS: Array<{ id: CutLineStyle; label: string }> = [
   { id: 'solid', label: 'Сплошная' },
   { id: 'corner-ticks', label: 'Только углы' },
   { id: 'none', label: 'Нет' },
+];
+
+const A4_CORNER_OPTIONS: Array<{
+  id: Exclude<A4AnchorPosition, 'center'>;
+  glyph: string;
+  label: string;
+  mirrorText: string;
+}> = [
+  { id: 'top-left', glyph: '↖', label: 'Верх-лево', mirrorText: '↗ правый верхний угол' },
+  { id: 'top-right', glyph: '↗', label: 'Верх-право', mirrorText: '↖ левый верхний угол' },
+  { id: 'bottom-left', glyph: '↙', label: 'Низ-лево', mirrorText: '↘ правый нижний угол' },
+  { id: 'bottom-right', glyph: '↘', label: 'Низ-право', mirrorText: '↙ левый нижний угол' },
 ];
 
 export const A4FitStudioPanel: React.FC<A4FitStudioPanelProps> = ({
@@ -113,6 +131,9 @@ export const A4FitStudioPanel: React.FC<A4FitStudioPanelProps> = ({
   );
 
   const bleedMm = settings.bleedMm > 0 ? settings.bleedMm : 0;
+  const isSharedCut = effCut.cutMode === 'shared-cut';
+  const slotBleedMm = isSharedCut ? 0 : bleedMm;
+  const outerBleedMm = isSharedCut && effCut.sharedCutOuterBleed ? bleedMm : 0;
 
   const cellInputs = useMemo<A4SheetCellInput[]>(() => {
     return sheets.map((sheet) => {
@@ -123,24 +144,38 @@ export const A4FitStudioPanel: React.FC<A4FitStudioPanelProps> = ({
       );
       return {
         sheetIndex: sheet.sheetIndex,
-        widthMm: Number((trim.sheetWidthMm + bleedMm * 2).toFixed(2)),
-        heightMm: Number((trim.sheetHeightMm + bleedMm * 2).toFixed(2)),
+        widthMm: Number((trim.sheetWidthMm + slotBleedMm * 2).toFixed(2)),
+        heightMm: Number((trim.sheetHeightMm + slotBleedMm * 2).toFixed(2)),
         trimWidthMm: trim.sheetWidthMm,
         trimHeightMm: trim.sheetHeightMm,
         creepOffsetMm: sheet.creepOffsetMm,
       };
     });
-  }, [sheets, previewSettings, effCut.creepMode, bleedMm]);
+  }, [sheets, previewSettings, effCut.creepMode, slotBleedMm]);
 
   const plan = useMemo(
     () =>
       computeA4SheetsLayout(cellInputs, {
-        marginMm: effCut.printerMarginMm,
-        gapMm: effCut.nupGapMm,
-        stripMode: effCut.stripMode,
+        marginMm: effCut.printerMarginMm + outerBleedMm,
+        gapMm: effCut.effectiveGapMm,
+        anchor: effCut.anchor,
+        anchorOffsetXMm: effCut.anchorOffsetXMm,
+        anchorOffsetYMm: effCut.anchorOffsetYMm,
+        layoutMode: effCut.layoutMode,
+        copies: effCut.copies,
         allowRotation: true,
       }),
-    [cellInputs, effCut.printerMarginMm, effCut.nupGapMm, effCut.stripMode]
+    [
+      cellInputs,
+      effCut.printerMarginMm,
+      outerBleedMm,
+      effCut.effectiveGapMm,
+      effCut.anchor,
+      effCut.anchorOffsetXMm,
+      effCut.anchorOffsetYMm,
+      effCut.layoutMode,
+      effCut.copies,
+    ]
   );
 
   useEffect(() => {
@@ -150,6 +185,84 @@ export const A4FitStudioPanel: React.FC<A4FitStudioPanelProps> = ({
   }, [plan.a4Sheets.length, previewSheetIdx]);
 
   const activeA4 = plan.a4Sheets[previewSheetIdx] || plan.a4Sheets[0];
+
+  const previewPositioned = useMemo(() => {
+    if (!activeA4) return [];
+    const items = activeA4.slots.map((slot) => {
+      const pos =
+        previewSide === 'back'
+          ? mirrorA4SlotForBack(slot, plan.sheetWidthMm, plan.sheetHeightMm, 'short-edge')
+          : { xMm: slot.xMm, yMm: slot.yMm };
+      return {
+        slot,
+        pos,
+        tx1: pos.xMm + slotBleedMm,
+        ty1: pos.yMm + slotBleedMm,
+        tx2: pos.xMm + slot.placedWidthMm - slotBleedMm,
+        ty2: pos.yMm + slot.placedHeightMm - slotBleedMm,
+      };
+    });
+    const exposures = computeSlotEdgeExposure(items);
+    return items.map((item, idx) => ({ ...item, exp: exposures[idx] }));
+  }, [activeA4, previewSide, plan.sheetWidthMm, plan.sheetHeightMm, slotBleedMm]);
+
+  const extendedGuides = useMemo(
+    () =>
+      activeA4 && effCut.cutLineStyle !== 'none' && effCut.cutLinesExtendToMargin
+        ? computeA4ExtendedCutGuides({
+            slots: activeA4.slots,
+            sheetWidthMm: plan.sheetWidthMm,
+            sheetHeightMm: plan.sheetHeightMm,
+            marginMm: effCut.printerMarginMm,
+            bleedMm: slotBleedMm,
+            outerBleedMm,
+            side: previewSide,
+            duplexFlip: 'short-edge',
+          })
+        : [],
+    [
+      activeA4,
+      effCut.cutLineStyle,
+      effCut.cutLinesExtendToMargin,
+      effCut.printerMarginMm,
+      plan.sheetWidthMm,
+      plan.sheetHeightMm,
+      slotBleedMm,
+      outerBleedMm,
+      previewSide,
+    ]
+  );
+
+  const sharedInnerLines = useMemo(
+    () =>
+      activeA4 &&
+      isSharedCut &&
+      effCut.sharedCutInnerLine &&
+      effCut.cutLineStyle !== 'none'
+        ? computeA4SharedCutInnerLines({
+            slots: activeA4.slots,
+            sheetWidthMm: plan.sheetWidthMm,
+            sheetHeightMm: plan.sheetHeightMm,
+            side: previewSide,
+            duplexFlip: 'short-edge',
+            slotBleedMm: 0,
+          })
+        : [],
+    [
+      activeA4,
+      isSharedCut,
+      effCut.sharedCutInnerLine,
+      effCut.cutLineStyle,
+      plan.sheetWidthMm,
+      plan.sheetHeightMm,
+      previewSide,
+    ]
+  );
+
+  const activeCornerMeta = useMemo(
+    () => A4_CORNER_OPTIONS.find((opt) => opt.id === effCut.anchor) ?? null,
+    [effCut.anchor]
+  );
 
   const isDirty =
     Math.abs(draftWidthMm - settings.sheetWidthMm) > 0.05 ||
@@ -175,9 +288,9 @@ export const A4FitStudioPanel: React.FC<A4FitStudioPanelProps> = ({
     const target = computeA4AutoFitTarget({
       baseSheetWidthMm: draftWidthMm,
       baseSheetHeightMm: draftHeightMm,
-      bleedMm,
-      marginMm: effCut.printerMarginMm,
-      gapMm: effCut.nupGapMm,
+      bleedMm: slotBleedMm,
+      marginMm: effCut.printerMarginMm + outerBleedMm,
+      gapMm: effCut.effectiveGapMm,
       cols: plan.cols,
       rows: plan.rows,
       rotated90: plan.rotated90,
@@ -223,15 +336,27 @@ export const A4FitStudioPanel: React.FC<A4FitStudioPanelProps> = ({
     if (mode === 'trim-width') {
       onUpdateSettings({
         creepMode: 'trim-width',
-        nupStripMode: true,
+        nupLayoutMode: effCut.layoutMode === 'repeat-columns' ? 'repeat-columns' : 'strip',
+        nupStripMode: effCut.layoutMode !== 'repeat-columns',
         nupGapMm: settings.nupGapMm === undefined ? 0 : settings.nupGapMm,
       });
     } else {
       onUpdateSettings({
         creepMode: 'shift-content',
+        nupLayoutMode: effCut.layoutMode === 'repeat-columns' ? 'repeat-columns' : 'grid',
         nupStripMode: false,
       });
     }
+  };
+
+  const handleLayoutModeChange = (nextMode: A4LayoutMode) => {
+    onUpdateSettings({
+      nupLayoutMode: nextMode,
+      nupStripMode: nextMode === 'strip',
+      ...(nextMode === 'repeat-columns'
+        ? { nupCopies: Math.max(2, settings.nupCopies ?? (plan.rotated90 ? 2 : 2)) }
+        : {}),
+    });
   };
 
   const dashAttr =
@@ -382,35 +507,30 @@ export const A4FitStudioPanel: React.FC<A4FitStudioPanelProps> = ({
               />
 
               {/* Placed Spreads */}
-              {activeA4?.slots.map((slot) => {
-                const pos =
-                  previewSide === 'back'
-                    ? mirrorA4SlotForBack(
-                        slot,
-                        plan.sheetWidthMm,
-                        plan.sheetHeightMm,
-                        'short-edge'
-                      )
-                    : { xMm: slot.xMm, yMm: slot.yMm };
-                const tx = pos.xMm + bleedMm;
-                const ty = pos.yMm + bleedMm;
-                const tw = Math.max(2, slot.placedWidthMm - bleedMm * 2);
-                const th = Math.max(2, slot.placedHeightMm - bleedMm * 2);
+              {previewPositioned.map(({ slot, pos, exp }, slotIdx) => {
+                const tx = pos.xMm + slotBleedMm;
+                const ty = pos.yMm + slotBleedMm;
+                const tw = Math.max(2, slot.placedWidthMm - slotBleedMm * 2);
+                const th = Math.max(2, slot.placedHeightMm - slotBleedMm * 2);
                 const foldX = tx + tw / 2;
                 const foldY = ty + th / 2;
                 const isWidest = slot.sheetIndex === 1;
                 const cornerLen = 2.6;
                 const cornerGap = 0.7;
+                const extL = isSharedCut ? (exp.hasLeft ? 0 : outerBleedMm) : slotBleedMm;
+                const extR = isSharedCut ? (exp.hasRight ? 0 : outerBleedMm) : slotBleedMm;
+                const extT = isSharedCut ? (exp.hasTop ? 0 : outerBleedMm) : slotBleedMm;
+                const extB = isSharedCut ? (exp.hasBottom ? 0 : outerBleedMm) : slotBleedMm;
 
                 return (
-                  <g key={slot.sheetIndex}>
-                    {/* Bleed outer fill */}
-                    {bleedMm > 0 && (
+                  <g key={`${slot.sheetIndex}-${slot.copyIndex ?? 0}-${slotIdx}`}>
+                    {/* Bleed outer fill (full around slot in 'with-bleed', outer perimeter only in 'shared-cut'+outerBleed) */}
+                    {(extL > 0 || extR > 0 || extT > 0 || extB > 0) && (
                       <rect
-                        x={pos.xMm}
-                        y={pos.yMm}
-                        width={slot.placedWidthMm}
-                        height={slot.placedHeightMm}
+                        x={tx - extL}
+                        y={ty - extT}
+                        width={tw + extL + extR}
+                        height={th + extT + extB}
                         fill={isWidest ? '#C85A32' : '#7C8794'}
                         fillOpacity="0.16"
                       />
@@ -422,32 +542,52 @@ export const A4FitStudioPanel: React.FC<A4FitStudioPanelProps> = ({
                       width={tw}
                       height={th}
                       fill={isWidest ? '#FDF3EE' : '#F4F1E8'}
+                      stroke={isSharedCut && !effCut.sharedCutInnerLine ? '#CFC9BA' : 'none'}
+                      strokeWidth={isSharedCut && !effCut.sharedCutInnerLine ? '0.2' : undefined}
                     />
 
-                    {/* Custom Cut Lines */}
-                    {effCut.cutLineStyle !== 'none' && effCut.cutLineStyle !== 'corner-ticks' && (
-                      <rect
-                        x={tx}
-                        y={ty}
-                        width={tw}
-                        height={th}
-                        fill="none"
-                        stroke="#444444"
-                        strokeWidth={previewStrokeMm}
-                        strokeDasharray={dashAttr}
-                      />
-                    )}
+                    {/* Custom Cut Lines (per-slot only in 'with-bleed'; shared-cut uses deduplicated seam overlay) */}
+                    {!isSharedCut &&
+                      effCut.cutLineStyle !== 'none' &&
+                      effCut.cutLineStyle !== 'corner-ticks' && (
+                        <rect
+                          x={tx}
+                          y={ty}
+                          width={tw}
+                          height={th}
+                          fill="none"
+                          stroke="#444444"
+                          strokeWidth={previewStrokeMm}
+                          strokeDasharray={dashAttr}
+                        />
+                      )}
 
-                    {effCut.cutLineStyle !== 'none' && (
+                    {effCut.cutLineStyle !== 'none' && !effCut.cutLinesExtendToMargin && (
                       <g stroke="#333333" strokeWidth={previewStrokeMm}>
-                        <line x1={tx - bleedMm - cornerGap - cornerLen} y1={ty} x2={tx - bleedMm - cornerGap} y2={ty} />
-                        <line x1={tx} y1={ty - bleedMm - cornerGap - cornerLen} x2={tx} y2={ty - bleedMm - cornerGap} />
-                        <line x1={tx + tw + bleedMm + cornerGap} y1={ty} x2={tx + tw + bleedMm + cornerGap + cornerLen} y2={ty} />
-                        <line x1={tx + tw} y1={ty - bleedMm - cornerGap - cornerLen} x2={tx + tw} y2={ty - bleedMm - cornerGap} />
-                        <line x1={tx - bleedMm - cornerGap - cornerLen} y1={ty + th} x2={tx - bleedMm - cornerGap} y2={ty + th} />
-                        <line x1={tx} y1={ty + th + bleedMm + cornerGap} x2={tx} y2={ty + th + bleedMm + cornerGap + cornerLen} />
-                        <line x1={tx + tw + bleedMm + cornerGap} y1={ty + th} x2={tx + tw + bleedMm + cornerGap + cornerLen} y2={ty + th} />
-                        <line x1={tx + tw} y1={ty + th + bleedMm + cornerGap} x2={tx + tw} y2={ty + th + bleedMm + cornerGap + cornerLen} />
+                        {(!isSharedCut || !exp.hasLeft) && (
+                          <>
+                            <line x1={tx - extL - cornerGap - cornerLen} y1={ty} x2={tx - extL - cornerGap} y2={ty} />
+                            <line x1={tx - extL - cornerGap - cornerLen} y1={ty + th} x2={tx - extL - cornerGap} y2={ty + th} />
+                          </>
+                        )}
+                        {(!isSharedCut || !exp.hasRight) && (
+                          <>
+                            <line x1={tx + tw + extR + cornerGap} y1={ty} x2={tx + tw + extR + cornerGap + cornerLen} y2={ty} />
+                            <line x1={tx + tw + extR + cornerGap} y1={ty + th} x2={tx + tw + extR + cornerGap + cornerLen} y2={ty + th} />
+                          </>
+                        )}
+                        {(!isSharedCut || !exp.hasTop) && (
+                          <>
+                            <line x1={tx} y1={ty - extT - cornerGap - cornerLen} x2={tx} y2={ty - extT - cornerGap} />
+                            <line x1={tx + tw} y1={ty - extT - cornerGap - cornerLen} x2={tx + tw} y2={ty - extT - cornerGap} />
+                          </>
+                        )}
+                        {(!isSharedCut || !exp.hasBottom) && (
+                          <>
+                            <line x1={tx} y1={ty + th + extB + cornerGap} x2={tx} y2={ty + th + extB + cornerGap + cornerLen} />
+                            <line x1={tx + tw} y1={ty + th + extB + cornerGap} x2={tx + tw} y2={ty + th + extB + cornerGap + cornerLen} />
+                          </>
+                        )}
                       </g>
                     )}
 
@@ -477,43 +617,108 @@ export const A4FitStudioPanel: React.FC<A4FitStudioPanelProps> = ({
                     )}
 
                     {/* Sheet index & trim dimensions label */}
-                    <text
-                      x={tx + tw / 2}
-                      y={ty + th / 2 - 2.2}
-                      textAnchor="middle"
-                      fontSize="5.6"
-                      fontWeight="700"
-                      fill={isWidest ? '#9E3E1C' : '#33312C'}
-                      fontFamily="sans-serif"
-                    >
-                      Лист {slot.sheetIndex}
-                      {isWidest ? ' ★' : ''}
-                    </text>
-                    <text
-                      x={tx + tw / 2}
-                      y={ty + th / 2 + 4.0}
-                      textAnchor="middle"
-                      fontSize="4.2"
-                      fill="#625E55"
-                      fontFamily="monospace"
-                    >
-                      {slot.trimWidthMm.toFixed(1)}×{slot.trimHeightMm.toFixed(0)} мм
-                    </text>
-                    {slot.rotated90 && (
-                      <text
-                        x={tx + tw / 2}
-                        y={ty + th / 2 + 8.6}
-                        textAnchor="middle"
-                        fontSize="3.4"
-                        fill="#7D796F"
-                        fontFamily="sans-serif"
-                      >
-                        поворот 90°
-                      </text>
-                    )}
+                    {(() => {
+                      const cellFill = isWidest ? '#FDF3EE' : '#F4F1E8';
+                      return (
+                        <g
+                          style={{ paintOrder: 'stroke' }}
+                          stroke={cellFill}
+                          strokeWidth="2.4"
+                          strokeLinejoin="round"
+                        >
+                          <text
+                            x={tx + tw / 2}
+                            y={ty + th / 2 - (slot.copyIndex !== undefined ? 4.4 : 2.4)}
+                            textAnchor="middle"
+                            fontSize="5.4"
+                            fontWeight="700"
+                            fill={isWidest ? '#9E3E1C' : '#33312C'}
+                            fontFamily="sans-serif"
+                          >
+                            Лист {slot.sheetIndex}
+                            {isWidest ? ' ★' : ''}
+                          </text>
+                          {slot.copyIndex !== undefined && (
+                            <text
+                              x={tx + tw / 2}
+                              y={ty + th / 2 + 0.8}
+                              textAnchor="middle"
+                              fontSize="3.8"
+                              fontWeight="600"
+                              fill={isWidest ? '#B4532A' : '#55524B'}
+                              fontFamily="sans-serif"
+                            >
+                              экз. {slot.copyIndex}
+                            </text>
+                          )}
+                          <text
+                            x={tx + tw / 2}
+                            y={ty + th / 2 + (slot.copyIndex !== undefined ? 5.9 : 4.2)}
+                            textAnchor="middle"
+                            fontSize="4.1"
+                            fill="#625E55"
+                            fontFamily="monospace"
+                          >
+                            {slot.trimWidthMm.toFixed(1)}×{slot.trimHeightMm.toFixed(0)} мм
+                          </text>
+                          {slot.rotated90 && (
+                            <text
+                              x={tx + tw / 2}
+                              y={ty + th / 2 + (slot.copyIndex !== undefined ? 10.6 : 9.0)}
+                              textAnchor="middle"
+                              fontSize="3.4"
+                              fill="#7D796F"
+                              fontFamily="sans-serif"
+                            >
+                              поворот 90°
+                            </text>
+                          )}
+                        </g>
+                      );
+                    })()}
                   </g>
                 );
               })}
+
+              {/* Optional ultra-light deduplicated seam lines inside shared-cut block */}
+              {sharedInnerLines.length > 0 && (
+                <g
+                  stroke="#8A8A8A"
+                  strokeWidth={Math.max(0.18, Math.min(0.28, effCut.cutLineWidthPt * 0.65))}
+                  strokeDasharray={effCut.cutLineStyle === 'solid' ? undefined : '1.8 2.0'}
+                  opacity="0.55"
+                >
+                  {sharedInnerLines.map((seg, idx) => (
+                    <line
+                      key={idx}
+                      x1={seg.x1Mm}
+                      y1={seg.y1Mm}
+                      x2={seg.x2Mm}
+                      y2={seg.y2Mm}
+                    />
+                  ))}
+                </g>
+              )}
+
+              {/* Extended cut guide lines reaching A4 printable boundary */}
+              {extendedGuides.length > 0 && (
+                <g
+                  stroke="#3A3A3A"
+                  strokeWidth={previewStrokeMm}
+                  strokeDasharray={dashAttr}
+                  opacity="0.9"
+                >
+                  {extendedGuides.map((seg, idx) => (
+                    <line
+                      key={idx}
+                      x1={seg.x1Mm}
+                      y1={seg.y1Mm}
+                      x2={seg.x2Mm}
+                      y2={seg.y2Mm}
+                    />
+                  ))}
+                </g>
+              )}
 
               {/* Small orientation footer */}
               <text
@@ -524,7 +729,17 @@ export const A4FitStudioPanel: React.FC<A4FitStudioPanelProps> = ({
                 fill="#6C6A64"
                 fontFamily="monospace"
               >
-                A4 альбомный 297×210 мм · поле {effCut.printerMarginMm} мм · зазор {effCut.nupGapMm} мм · {previewSide === 'front' ? 'ЛИЦО' : 'ОБОРОТ (зеркало кор. края)'}
+                A4 альбомный 297×210 мм · поле {effCut.printerMarginMm} мм ·{' '}
+                {isSharedCut
+                  ? outerBleedMm > 0
+                    ? `1 рез (вылет ${outerBleedMm} мм снаружи)`
+                    : '1 рез (встык)'
+                  : `зазор ${effCut.effectiveGapMm} мм`}{' '}
+                ·{' '}
+                {activeCornerMeta
+                  ? `${activeCornerMeta.glyph}${effCut.anchorOffsetXMm || effCut.anchorOffsetYMm ? ` +${effCut.anchorOffsetXMm}/${effCut.anchorOffsetYMm} мм` : ''}`
+                  : 'по центру'}{' '}
+                · {previewSide === 'front' ? 'ЛИЦО' : 'ОБОРОТ (зеркало кор. края)'}
               </text>
             </svg>
           </div>
@@ -546,13 +761,20 @@ export const A4FitStudioPanel: React.FC<A4FitStudioPanelProps> = ({
             <span>
               Режим:{' '}
               <strong className="text-[#171717] dark:text-[#EDEDEA]">
-                {plan.stripMode
-                  ? plan.hasAnyStepEdge
-                    ? `1 ряд встык (шаг ${activeA4?.stepDeltaMm ?? 0} мм при 90°)`
-                    : '1 ряд встык — без лесенки'
-                  : `сетка ${plan.cols}×${plan.rows}`}
+                {plan.layoutMode === 'repeat-columns'
+                  ? `${plan.rotated90 ? 'копии в ряд (90°)' : 'копии в столбец'} ×${plan.totalCopiesPrinted} — без лесенки`
+                  : plan.stripMode
+                    ? plan.hasAnyStepEdge
+                      ? `1 ряд встык (шаг ${activeA4?.stepDeltaMm ?? 0} мм при 90°)`
+                      : '1 ряд встык — без лесенки'
+                    : `сетка ${plan.cols}×${plan.rows}`}
               </strong>
             </span>
+            {plan.layoutMode === 'repeat-columns' && plan.spareCopies > 0 && (
+              <span className="text-[#8F3B1B] dark:text-[#F09A7A]">
+                Для ровной раскладки: {plan.totalCopiesPrinted} экз. ({plan.spareCopies} зап.)
+              </span>
+            )}
             {!plan.fitsInsideMargin && (
               <span className="inline-flex items-center gap-1 text-[#C43E2F] dark:text-[#F07163] font-medium">
                 <AlertTriangle className="w-3.5 h-3.5" />
@@ -561,11 +783,34 @@ export const A4FitStudioPanel: React.FC<A4FitStudioPanelProps> = ({
             )}
           </div>
 
-          {effCut.nupGapMm === 0 && (bleedMm > 0 || hasDarkOrFullBleed) && (
+          {isSharedCut && hasDarkOrFullBleed && (
+            <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg border border-[#C85A32]/30 bg-[#C85A32]/8 text-[11px] text-[#8F3B1B] dark:text-[#F09A7A]">
+              <div className="flex items-start gap-2 min-w-0 flex-1">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                <span>
+                  В проекте есть цветные фоны или иллюстрации «в обрез». В режиме <strong>«Один рез»</strong> люфт принтера или ножа (0.5–1 мм) может оставить тонкую белую щель или край соседней страницы.
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateSettings({
+                    nupCutMode: 'with-bleed',
+                    nupGapMm: effCut.nupGapMm > 0 ? effCut.nupGapMm : 2,
+                  })
+                }
+                className="shrink-0 px-2.5 py-1 rounded-md border border-[#C85A32] text-[#9E3E1C] dark:text-[#F09A7A] hover:bg-[#C85A32]/12 font-medium transition-colors cursor-pointer"
+              >
+                Переключить на рез с вылетом
+              </button>
+            </div>
+          )}
+
+          {!isSharedCut && effCut.effectiveGapMm === 0 && (bleedMm > 0 || hasDarkOrFullBleed) && (
             <div className="flex items-start gap-2 p-2.5 rounded-lg border border-[#C85A32]/30 bg-[#C85A32]/8 text-[11px] text-[#8F3B1B] dark:text-[#F09A7A]">
               <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
               <span>
-                При зазоре <strong>0 мм (встык)</strong> и цветных фонах / вылетах малейший люфт принтера или ножа (0.5–1 мм) может перенести полоску чужого цвета на соседний разворот. Для обложек «в обрез» безопаснее зазор 2–4 мм.
+                При зазоре <strong>0 мм</strong> и цветных фонах / вылетах малейший люфт принтера или ножа (0.5–1 мм) может перенести полоску чужого цвета на соседний разворот. Для обложек «в обрез» безопаснее зазор 2–4 мм.
               </span>
             </div>
           )}
@@ -630,20 +875,111 @@ export const A4FitStudioPanel: React.FC<A4FitStudioPanelProps> = ({
               </button>
             </div>
 
-            <div className="space-y-1 pt-0.5">
-              <label className="flex items-center gap-2 text-xs text-[#4A4741] dark:text-[#B8B8C2] cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={effCut.stripMode}
-                  onChange={(e) => onUpdateSettings({ nupStripMode: e.target.checked })}
-                  className="accent-[#C85A32]"
-                />
-                <span>Укладывать в 1 ряд по горизонтали на A4 (без лесенки)</span>
-              </label>
-              <p className="pl-5 text-[10.5px] leading-snug text-[#6B6760] dark:text-[#8E8E98]">
-                {effCut.creepMode === 'trim-width'
-                  ? 'Актуально именно для Модели 2: в 1 ряд — без лесенки; если снять — плотнее сетка (экономия бумаги, но возможен шаг между рядами).'
-                  : 'В Модели 1 все листы одинаковой ширины — обычная сетка тоже без лесенки.'}
+            <div className="space-y-2 pt-1">
+              <span className="block text-[11px] font-medium text-[#5C5952] dark:text-[#A0A0AC]">
+                Раскладка на A4
+              </span>
+              <div className="grid grid-cols-3 gap-1.5" role="radiogroup" aria-label="Раскладка на A4">
+                {(
+                  [
+                    {
+                      id: 'repeat-columns' as const,
+                      title: 'Копии в столбец',
+                      sub: 'Тираж · 0 лесенок',
+                    },
+                    {
+                      id: 'strip' as const,
+                      title: '1 ряд встык',
+                      sub: '1 экз. · без лесенки',
+                    },
+                    {
+                      id: 'grid' as const,
+                      title: 'Плотнее сеткой',
+                      sub: '1 экз. · экономно',
+                    },
+                  ]
+                ).map((item) => {
+                  const active = effCut.layoutMode === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() => handleLayoutModeChange(item.id)}
+                      className={`px-2 py-1.5 rounded-lg border text-left transition-colors cursor-pointer ${
+                        active
+                          ? 'border-[#C85A32] bg-[#C85A32]/10'
+                          : 'border-[#DDD9CE] dark:border-[#272732] hover:border-[#C5BFB2]'
+                      }`}
+                    >
+                      <div className="text-[11px] font-semibold leading-tight text-[#171717] dark:text-[#EDEDEA]">
+                        {item.title}
+                      </div>
+                      <div className="text-[9.5px] leading-tight text-[#6B6760] dark:text-[#9696A4] mt-0.5">
+                        {item.sub}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {effCut.layoutMode === 'repeat-columns' && (
+                <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-2 rounded-lg border border-[#E6E3DA] dark:border-[#25252E] bg-[#FAF9F6] dark:bg-[#17171D]">
+                  <label
+                    htmlFor="a4-repeat-copies"
+                    className="text-[11px] font-medium text-[#3C3A35] dark:text-[#D4D4DC]"
+                  >
+                    Тираж (экз.)
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    {[2, 3, 4, 6].map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => onUpdateSettings({ nupCopies: preset })}
+                        className={`px-2 py-0.5 text-[11px] font-mono-tabular rounded border cursor-pointer ${
+                          effCut.copies === preset
+                            ? 'border-[#C85A32] bg-[#C85A32] text-white font-medium'
+                            : 'border-[#D4CFC2] dark:border-[#2E2E38] text-[#5C5952] dark:text-[#A4A4B0] hover:border-[#C85A32]'
+                        }`}
+                      >
+                        {preset}
+                      </button>
+                    ))}
+                    <input
+                      id="a4-repeat-copies"
+                      type="number"
+                      aria-label="Количество экземпляров тиража"
+                      min={2}
+                      max={50}
+                      step={1}
+                      value={effCut.copies}
+                      onChange={(e) =>
+                        onUpdateSettings({
+                          nupCopies: Math.round(
+                            clampNumber(parseInt(e.target.value, 10) || 2, 2, 50)
+                          ),
+                        })
+                      }
+                      className="w-12 h-7 px-1.5 text-xs font-mono-tabular text-right rounded border border-[#D4CFC2] dark:border-[#2E2E38] bg-white dark:bg-[#131317]"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <p className="text-[10.5px] leading-snug text-[#6B6760] dark:text-[#8E8E98]">
+                {effCut.layoutMode === 'repeat-columns'
+                  ? plan.rotated90
+                    ? 'При повороте 90° (например, A7) одинаковые копии одного листа ставятся рядом — ровный рез по обеим осям.'
+                    : 'Одинаковые копии каждого листа ложатся в свой столбец: ровный рез и по X, и по Y при полном заполнении A4.'
+                  : effCut.layoutMode === 'strip'
+                    ? effCut.creepMode === 'trim-width'
+                      ? 'Пробный экземпляр в 1 ряд — без лесенки по высоте в Модели 2.'
+                      : 'В Модели 1 все листы одинаковой ширины — обычная сетка тоже без лесенки.'
+                    : effCut.creepMode === 'trim-width'
+                      ? 'Максимум экономии для 1 экз., но между рядами возможен небольшой шаг.'
+                      : 'Стандартная 2D-сетка: в Модели 1 без лесенки и с максимальным заполнением.'}
               </p>
             </div>
           </div>
@@ -866,6 +1202,82 @@ export const A4FitStudioPanel: React.FC<A4FitStudioPanelProps> = ({
               <span>Линии реза и поля принтера</span>
             </div>
 
+            {/* Cut Mode: Shared Single Cut vs Double Cut with Bleed */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2 text-[11px] text-[#5C5952] dark:text-[#A0A0AC]">
+                <span>Резка стыков на A4</span>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {(
+                  [
+                    {
+                      id: 'shared-cut' as A4CutMode,
+                      title: 'Один рез (встык)',
+                      desc: 'Без зазора и вылета',
+                    },
+                    {
+                      id: 'with-bleed' as A4CutMode,
+                      title: 'С вылетом',
+                      desc: 'Двойной рез + зазор',
+                    },
+                  ] as const
+                ).map((opt) => {
+                  const active = effCut.cutMode === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => onUpdateSettings({ nupCutMode: opt.id })}
+                      className={`text-left px-2.5 py-2 rounded-lg border transition-colors cursor-pointer ${
+                        active
+                          ? 'border-[#C85A32] bg-[#C85A32]/10 text-[#9E3E1C] dark:text-[#F09A7A]'
+                          : 'border-[#D4CFC2] dark:border-[#2E2E38] bg-[#FAF9F6] dark:bg-[#18181F] text-[#5C5952] dark:text-[#A0A0AC] hover:border-[#B5B0A4]'
+                      }`}
+                    >
+                      <div className="text-[11px] font-semibold leading-tight">{opt.title}</div>
+                      <div className="text-[10px] opacity-80 leading-tight mt-0.5">{opt.desc}</div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {isSharedCut && (
+                <div className="space-y-1.5 pt-0.5">
+                  <label className="flex items-center gap-2 text-[11px] cursor-pointer text-[#4B4842] dark:text-[#C8C8D2] select-none">
+                    <input
+                      type="checkbox"
+                      checked={effCut.sharedCutInnerLine}
+                      onChange={(e) =>
+                        onUpdateSettings({ nupSharedCutInnerLine: e.target.checked })
+                      }
+                      className="rounded border-[#C8C2B4] accent-[#C85A32]"
+                    />
+                    <span>Едва заметная линия по внутренним швам</span>
+                  </label>
+                  <label
+                    className={`flex items-center gap-2 text-[11px] select-none ${
+                      bleedMm <= 0
+                        ? 'opacity-45 cursor-not-allowed text-[#7D796F]'
+                        : 'cursor-pointer text-[#4B4842] dark:text-[#C8C8D2]'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={effCut.sharedCutOuterBleed && bleedMm > 0}
+                      disabled={bleedMm <= 0}
+                      onChange={(e) =>
+                        onUpdateSettings({ nupSharedCutOuterBleed: e.target.checked })
+                      }
+                      className="rounded border-[#C8C2B4] accent-[#C85A32]"
+                    />
+                    <span>
+                      Оставлять вылет ({bleedMm} мм) по внешнему периметру блока
+                    </span>
+                  </label>
+                </div>
+              )}
+            </div>
+
             <div className="grid grid-cols-2 gap-2.5">
               <div className="flex flex-col gap-1 text-[11px] text-[#5C5952] dark:text-[#A0A0AC]">
                 <label htmlFor="a4-printer-margin-mm" className="leading-4">
@@ -889,16 +1301,24 @@ export const A4FitStudioPanel: React.FC<A4FitStudioPanelProps> = ({
                 />
               </div>
 
-              <div className="flex flex-col gap-1 text-[11px] text-[#5C5952] dark:text-[#A0A0AC]">
+              <div
+                className={`flex flex-col gap-1 text-[11px] text-[#5C5952] dark:text-[#A0A0AC] ${
+                  isSharedCut ? 'opacity-50' : ''
+                }`}
+              >
                 <div className="flex items-center justify-between gap-1 leading-4">
                   <label htmlFor="a4-cut-gap-mm">Зазор (мм)</label>
-                  <button
-                    type="button"
-                    onClick={() => onUpdateSettings({ nupGapMm: 0 })}
-                    className="text-[10.5px] leading-4 text-[#C85A32] dark:text-[#F08860] hover:underline cursor-pointer"
-                  >
-                    Встык 0
-                  </button>
+                  {isSharedCut ? (
+                    <span className="text-[10px] leading-4 text-[#7D796F]">Встык</span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onUpdateSettings({ nupGapMm: 0 })}
+                      className="text-[10.5px] leading-4 text-[#C85A32] dark:text-[#F08860] hover:underline cursor-pointer"
+                    >
+                      Встык 0
+                    </button>
+                  )}
                 </div>
                 <input
                   id="a4-cut-gap-mm"
@@ -906,7 +1326,8 @@ export const A4FitStudioPanel: React.FC<A4FitStudioPanelProps> = ({
                   min={0}
                   max={12}
                   step={0.5}
-                  value={effCut.nupGapMm}
+                  disabled={isSharedCut}
+                  value={isSharedCut ? 0 : effCut.nupGapMm}
                   onChange={(e) =>
                     onUpdateSettings({
                       nupGapMm: Number(
@@ -914,7 +1335,7 @@ export const A4FitStudioPanel: React.FC<A4FitStudioPanelProps> = ({
                       ),
                     })
                   }
-                  className="w-full h-8 px-2 text-xs font-mono-tabular rounded-lg border border-[#D4CFC2] dark:border-[#2E2E38] bg-[#FAF9F6] dark:bg-[#18181F]"
+                  className="w-full h-8 px-2 text-xs font-mono-tabular rounded-lg border border-[#D4CFC2] dark:border-[#2E2E38] bg-[#FAF9F6] dark:bg-[#18181F] disabled:cursor-not-allowed"
                 />
               </div>
             </div>
@@ -961,6 +1382,149 @@ export const A4FitStudioPanel: React.FC<A4FitStudioPanelProps> = ({
                   className="w-full h-8 px-2 text-xs font-mono-tabular rounded-lg border border-[#D4CFC2] dark:border-[#2E2E38] bg-[#FAF9F6] dark:bg-[#18181F]"
                 />
               </div>
+            </div>
+
+            <label
+              className={`flex items-center gap-2 text-[11px] select-none ${
+                effCut.cutLineStyle === 'none'
+                  ? 'opacity-45 cursor-not-allowed text-[#7D796F]'
+                  : 'cursor-pointer text-[#4B4842] dark:text-[#C8C8D2]'
+              }`}
+            >
+              <input
+                type="checkbox"
+                checked={effCut.cutLinesExtendToMargin}
+                disabled={effCut.cutLineStyle === 'none'}
+                onChange={(e) =>
+                  onUpdateSettings({ cutLinesExtendToMargin: e.target.checked })
+                }
+                className="rounded border-[#C8C2B4] accent-[#C85A32]"
+              />
+              <span>Направляющие реза до границ области печати</span>
+            </label>
+
+            {/* Position on A4 (Center vs Corner Anchor) */}
+            <div className="pt-2.5 border-t border-[#EAE6DC]/80 dark:border-[#22222B] space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold text-[#2E2C28] dark:text-[#DCDCE2]">
+                  Позиция на A4
+                </span>
+                <div className="inline-flex rounded-md border border-[#D4CFC2] dark:border-[#2E2E38] overflow-hidden text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => onUpdateSettings({ nupAnchor: 'center' })}
+                    className={`px-2.5 py-1 transition-colors cursor-pointer ${
+                      effCut.anchor === 'center'
+                        ? 'bg-[#C85A32] text-white font-medium'
+                        : 'bg-[#FAF9F6] dark:bg-[#18181F] text-[#5C5952] dark:text-[#A0A0AC] hover:text-[#171717] dark:hover:text-[#EDEDEA]'
+                    }`}
+                  >
+                    По центру
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateSettings({
+                        nupAnchor:
+                          effCut.anchor === 'center' ? 'bottom-left' : effCut.anchor,
+                      })
+                    }
+                    className={`px-2.5 py-1 border-l border-[#D4CFC2] dark:border-[#2E2E38] transition-colors cursor-pointer ${
+                      effCut.anchor !== 'center'
+                        ? 'bg-[#C85A32] text-white font-medium'
+                        : 'bg-[#FAF9F6] dark:bg-[#18181F] text-[#5C5952] dark:text-[#A0A0AC] hover:text-[#171717] dark:hover:text-[#EDEDEA]'
+                    }`}
+                  >
+                    К углу
+                  </button>
+                </div>
+              </div>
+
+              {effCut.anchor !== 'center' && (
+                <div className="space-y-2">
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {A4_CORNER_OPTIONS.map((corner) => {
+                      const active = effCut.anchor === corner.id;
+                      return (
+                        <button
+                          key={corner.id}
+                          type="button"
+                          onClick={() => onUpdateSettings({ nupAnchor: corner.id })}
+                          className={`flex items-center justify-center gap-1.5 px-2 py-1.5 text-[11px] rounded-md border transition-colors cursor-pointer ${
+                            active
+                              ? 'border-[#C85A32] bg-[#C85A32]/10 text-[#9E3E1C] dark:text-[#F09A7A] font-medium'
+                              : 'border-[#D4CFC2] dark:border-[#2E2E38] bg-[#FAF9F6] dark:bg-[#18181F] text-[#5C5952] dark:text-[#A0A0AC] hover:border-[#B5B0A4]'
+                          }`}
+                        >
+                          <span aria-hidden="true">{corner.glyph}</span>
+                          <span>{corner.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div className="flex flex-col gap-1 text-[11px] text-[#5C5952] dark:text-[#A0A0AC]">
+                      <label htmlFor="a4-anchor-offset-x" className="leading-4">
+                        Отступ X (мм)
+                      </label>
+                      <input
+                        id="a4-anchor-offset-x"
+                        type="number"
+                        min={0}
+                        max={200}
+                        step={0.5}
+                        value={effCut.anchorOffsetXMm}
+                        onChange={(e) =>
+                          onUpdateSettings({
+                            nupAnchorOffsetXMm: Number(
+                              clampNumber(parseFloat(e.target.value) || 0, 0, 200).toFixed(1)
+                            ),
+                          })
+                        }
+                        className="w-full h-8 px-2 text-xs font-mono-tabular rounded-lg border border-[#D4CFC2] dark:border-[#2E2E38] bg-[#FAF9F6] dark:bg-[#18181F]"
+                      />
+                    </div>
+
+                    <div className="flex flex-col gap-1 text-[11px] text-[#5C5952] dark:text-[#A0A0AC]">
+                      <label htmlFor="a4-anchor-offset-y" className="leading-4">
+                        Отступ Y (мм)
+                      </label>
+                      <input
+                        id="a4-anchor-offset-y"
+                        type="number"
+                        min={0}
+                        max={150}
+                        step={0.5}
+                        value={effCut.anchorOffsetYMm}
+                        onChange={(e) =>
+                          onUpdateSettings({
+                            nupAnchorOffsetYMm: Number(
+                              clampNumber(parseFloat(e.target.value) || 0, 0, 150).toFixed(1)
+                            ),
+                          })
+                        }
+                        className="w-full h-8 px-2 text-xs font-mono-tabular rounded-lg border border-[#D4CFC2] dark:border-[#2E2E38] bg-[#FAF9F6] dark:bg-[#18181F]"
+                      />
+                    </div>
+                  </div>
+
+                  {activeCornerMeta && (
+                    <p className="text-[10.5px] leading-4 text-[#6B6760] dark:text-[#9A9AA6]">
+                      Оборот (кор. край): {activeCornerMeta.mirrorText} — совмещение лицо/оборот сохраняется.
+                    </p>
+                  )}
+
+                  {effCut.printerMarginMm < 5 && (
+                    <div className="flex items-start gap-1.5 p-2 rounded-lg border border-[#C85A32]/30 bg-[#C85A32]/8 text-[10.5px] leading-4 text-[#8F3B1B] dark:text-[#F09A7A]">
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                      <span>
+                        При полях меньше 5 мм домашние принтеры могут обрезать край блока из-за асимметричных механических полей.
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         </div>
