@@ -49,6 +49,10 @@ function metaContentSignature(project: ChapbookProject): string {
   });
 }
 
+export function hasProjectMetaChanged(prev: ChapbookProject, next: ChapbookProject): boolean {
+  return metaContentSignature(prev) !== metaContentSignature(next);
+}
+
 export function addDirtyPagesToSyncMeta(
   meta: MirrorSyncMeta | undefined,
   pageNumbers: number[],

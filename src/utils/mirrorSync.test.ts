@@ -5,6 +5,7 @@ import { computeUpsertedRecentProjects, type RecentProjectEntry } from './recent
 import {
   addDirtyPagesToSyncMeta,
   clearSyncedFromMeta,
+  hasProjectMetaChanged,
   planMirrorSync,
 } from './mirrorSync';
 
@@ -116,6 +117,25 @@ test('planMirrorSync merges edits on different pages automatically and flags sam
   assert.equal(plan.conflicts.length, 1);
   assert.equal(plan.conflicts[0].pageNumber, 6);
   assert.equal(plan.conflicts[0].remoteUpdatedBy, 'Другое устройство');
+});
+
+test('hasProjectMetaChanged detects subtitle, title, author, and settings edits accurately', () => {
+  const base = createEmptyChapbookProject('Книга', 'Автор', 2, 'u1', 'Автор');
+  const same = structuredClone(base);
+  same.updatedAtMs = base.updatedAtMs + 5000;
+  assert.equal(hasProjectMetaChanged(base, same), false);
+
+  const subChanged = structuredClone(base);
+  subChanged.subtitle = 'Новый подзаголовок';
+  assert.equal(hasProjectMetaChanged(base, subChanged), true);
+
+  const authorChanged = structuredClone(base);
+  authorChanged.author = 'Другой автор';
+  assert.equal(hasProjectMetaChanged(base, authorChanged), true);
+
+  const settingsChanged = structuredClone(base);
+  settingsChanged.settings.bleedMm = base.settings.bleedMm + 1;
+  assert.equal(hasProjectMetaChanged(base, settingsChanged), true);
 });
 
 test('addDirtyPagesToSyncMeta and clearSyncedFromMeta maintain precise dirty sets', () => {

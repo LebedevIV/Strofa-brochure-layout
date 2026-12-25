@@ -82,6 +82,7 @@ import {
 import {
   addDirtyPagesToSyncMeta,
   clearSyncedFromMeta,
+  hasProjectMetaChanged,
   planMirrorSync,
 } from './utils/mirrorSync';
 import { requestPersistentStorage } from './utils/localDb';
@@ -228,6 +229,8 @@ function StudioApp() {
   const [showStartScreen, setShowStartScreen] = useState<boolean>(initialSession.showStartScreen);
   const [hasActiveProject, setHasActiveProject] = useState<boolean>(initialSession.hasActiveProject);
   const [currentProjectIsDemo, setCurrentProjectIsDemo] = useState<boolean>(initialSession.isDemo);
+  const currentProjectIsDemoRef = useRef<boolean>(currentProjectIsDemo);
+  currentProjectIsDemoRef.current = currentProjectIsDemo;
   const [recentProjects, setRecentProjects] = useState<RecentProjectEntry[]>(
     initialSession.recentProjects
   );
@@ -239,6 +242,8 @@ function StudioApp() {
   const [history, setHistory] = useState<HistoryState<ChapbookProject>>(() =>
     createHistoryState(initialSession.project)
   );
+  const historyRef = useRef<HistoryState<ChapbookProject>>(history);
+  historyRef.current = history;
   const project = history.present;
   const currentProjectRef = useRef<ChapbookProject>(project);
   currentProjectRef.current = project;
@@ -433,22 +438,37 @@ function StudioApp() {
   }, []);
 
   // Local draft auto-save + recent projects index (IndexedDB primary, localStorage fallback)
+  const localDraftTimerRef = useRef<number | null>(null);
+
+  const persistCurrentLocalDraftNow = useCallback(() => {
+    if (!hasActiveProjectRef.current) return;
+    const latestProj = currentProjectRef.current;
+    userMutatedRecentRef.current = true;
+    void requestPersistentStorage();
+    void persistActiveDraftToIdb(latestProj);
+    const next = computeUpsertedRecentProjects(recentProjectsRef.current, latestProj, {
+      isDemo: currentProjectIsDemoRef.current,
+      updatedAtMs: latestProj.updatedAtMs || Date.now(),
+    });
+    recentProjectsRef.current = next;
+    setRecentProjects(next);
+    void persistRecentProjectsToIdb(next);
+  }, []);
+
   useEffect(() => {
     if (!hasActiveProject) return;
     const timer = window.setTimeout(() => {
-      userMutatedRecentRef.current = true;
-      void requestPersistentStorage();
-      void persistActiveDraftToIdb(project);
-      const next = computeUpsertedRecentProjects(recentProjectsRef.current, project, {
-        isDemo: currentProjectIsDemo,
-        updatedAtMs: project.updatedAtMs || Date.now(),
-      });
-      recentProjectsRef.current = next;
-      setRecentProjects(next);
-      void persistRecentProjectsToIdb(next);
+      localDraftTimerRef.current = null;
+      persistCurrentLocalDraftNow();
     }, 500);
-    return () => window.clearTimeout(timer);
-  }, [project, hasActiveProject, currentProjectIsDemo]);
+    localDraftTimerRef.current = timer;
+    return () => {
+      window.clearTimeout(timer);
+      if (localDraftTimerRef.current === timer) {
+        localDraftTimerRef.current = null;
+      }
+    };
+  }, [project, hasActiveProject, currentProjectIsDemo, persistCurrentLocalDraftNow]);
 
   const handleToggleAutoOpenLastProject = useCallback((enabled: boolean) => {
     const saved = saveStartupPrefs({ autoOpenLastProject: enabled });
@@ -575,7 +595,15 @@ function StudioApp() {
 
   // Live Firestore real-time subscription & bidirectional IndexedDB mirror helpers
   const pendingPageTimersRef = useRef<Map<number, number>>(new Map());
+  const pendingPagePayloadsRef = useRef<
+    Map<number, { cloudId: string; localProjectId: string; uid: string; page: ChapbookPage }>
+  >(new Map());
   const pendingMetaTimerRef = useRef<number | null>(null);
+  const pendingMetaPayloadRef = useRef<{
+    cloudId: string;
+    uid: string;
+    project: ChapbookProject;
+  } | null>(null);
   const currentUidRef = useRef<string | null>(null);
   currentUidRef.current = user?.uid ?? null;
   const reconcilingIdRef = useRef<string | null>(null);
@@ -1016,10 +1044,17 @@ function StudioApp() {
       if (!activeCloudId || !user) return;
       const existingTimer = pendingPageTimersRef.current.get(updatedPage.pageNumber);
       if (existingTimer) window.clearTimeout(existingTimer);
+      pendingPagePayloadsRef.current.set(updatedPage.pageNumber, {
+        cloudId: activeCloudId,
+        localProjectId,
+        uid: user.uid,
+        page: updatedPage,
+      });
       setSyncStatus('Сохранение изменений…');
 
       const timerId = window.setTimeout(async () => {
         pendingPageTimersRef.current.delete(updatedPage.pageNumber);
+        pendingPagePayloadsRef.current.delete(updatedPage.pageNumber);
         try {
           await saveCloudPage(activeCloudId, updatedPage, user.uid);
           clearMirrorDirty(localProjectId, [updatedPage.pageNumber], false);
@@ -1040,10 +1075,16 @@ function StudioApp() {
       markMirrorDirty(nextProj.id, [], true);
       if (!activeCloudId || !user) return;
       if (pendingMetaTimerRef.current) window.clearTimeout(pendingMetaTimerRef.current);
+      pendingMetaPayloadRef.current = {
+        cloudId: activeCloudId,
+        uid: user.uid,
+        project: nextProj,
+      };
       setSyncStatus('Сохранение настроек…');
 
       pendingMetaTimerRef.current = window.setTimeout(async () => {
         pendingMetaTimerRef.current = null;
+        pendingMetaPayloadRef.current = null;
         try {
           await updateCloudProjectFields(
             activeCloudId,
@@ -1066,13 +1107,79 @@ function StudioApp() {
     [activeCloudId, user, markMirrorDirty, clearMirrorDirty]
   );
 
+  // Flush any pending local/cloud debounced writes when the tab hides or closes
+  const flushPendingSaves = useCallback(() => {
+    if (localDraftTimerRef.current !== null) {
+      window.clearTimeout(localDraftTimerRef.current);
+      localDraftTimerRef.current = null;
+      persistCurrentLocalDraftNow();
+    }
+
+    if (pendingMetaTimerRef.current !== null && pendingMetaPayloadRef.current) {
+      const { cloudId, uid, project: metaProj } = pendingMetaPayloadRef.current;
+      window.clearTimeout(pendingMetaTimerRef.current);
+      pendingMetaTimerRef.current = null;
+      pendingMetaPayloadRef.current = null;
+      if (currentUidRef.current === uid) {
+        void updateCloudProjectFields(
+          cloudId,
+          {
+            title: metaProj.title,
+            subtitle: metaProj.subtitle,
+            author: metaProj.author,
+            settings: metaProj.settings,
+          },
+          uid
+        )
+          .then(() => {
+            clearMirrorDirty(metaProj.id, [], true);
+            setSyncStatus('Сохранено в облаке');
+          })
+          .catch(() => {
+            setSyncStatus('Офлайн — изменения сохранены локально');
+          });
+      }
+    }
+
+    if (pendingPageTimersRef.current.size > 0) {
+      const entries = Array.from(pendingPagePayloadsRef.current.entries());
+      for (const timerId of pendingPageTimersRef.current.values()) {
+        window.clearTimeout(timerId);
+      }
+      pendingPageTimersRef.current.clear();
+      pendingPagePayloadsRef.current.clear();
+      for (const [pageNumber, entry] of entries) {
+        if (currentUidRef.current !== entry.uid) continue;
+        void saveCloudPage(entry.cloudId, entry.page, entry.uid)
+          .then(() => {
+            clearMirrorDirty(entry.localProjectId, [pageNumber], false);
+            setSyncStatus('Сохранено в облаке');
+          })
+          .catch(() => {
+            setSyncStatus('Офлайн — изменения сохранены локально');
+          });
+      }
+    }
+  }, [persistCurrentLocalDraftNow, clearMirrorDirty]);
+
+  useEffect(() => {
+    const onPageHide = () => flushPendingSaves();
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushPendingSaves();
+      }
+    };
+    window.addEventListener('pagehide', onPageHide);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.removeEventListener('pagehide', onPageHide);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [flushPendingSaves]);
+
   const syncProjectDiffToCloud = useCallback(
     (prevProj: ChapbookProject, nextProj: ChapbookProject) => {
-      const metaChanged =
-        prevProj.title !== nextProj.title ||
-        prevProj.author !== nextProj.author ||
-        JSON.stringify(prevProj.settings) !== JSON.stringify(nextProj.settings);
-      if (metaChanged) {
+      if (hasProjectMetaChanged(prevProj, nextProj)) {
         scheduleCloudMetaSave(nextProj);
       }
       if (prevProj.pages.length !== nextProj.pages.length) {
@@ -1104,25 +1211,25 @@ function StudioApp() {
 
   // Undo / Redo Actions + Keyboard Shortcuts (Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y)
   const handleUndo = useCallback(() => {
-    setHistory((prevHist) => {
-      if (prevHist.past.length === 0) return prevHist;
-      const nextHist = undoHistory(prevHist);
-      lastEditMetaRef.current = { key: '', atMs: 0 };
-      syncProjectDiffToCloud(prevHist.present, nextHist.present);
-      setActivePageNumber((curr) => Math.min(curr, nextHist.present.pages.length));
-      return nextHist;
-    });
+    const prevHist = historyRef.current;
+    if (prevHist.past.length === 0) return;
+    const nextHist = undoHistory(prevHist);
+    historyRef.current = nextHist;
+    lastEditMetaRef.current = { key: '', atMs: 0 };
+    setHistory(nextHist);
+    setActivePageNumber((curr) => Math.min(curr, nextHist.present.pages.length));
+    syncProjectDiffToCloud(prevHist.present, nextHist.present);
   }, [syncProjectDiffToCloud]);
 
   const handleRedo = useCallback(() => {
-    setHistory((prevHist) => {
-      if (prevHist.future.length === 0) return prevHist;
-      const nextHist = redoHistory(prevHist);
-      lastEditMetaRef.current = { key: '', atMs: 0 };
-      syncProjectDiffToCloud(prevHist.present, nextHist.present);
-      setActivePageNumber((curr) => Math.min(curr, nextHist.present.pages.length));
-      return nextHist;
-    });
+    const prevHist = historyRef.current;
+    if (prevHist.future.length === 0) return;
+    const nextHist = redoHistory(prevHist);
+    historyRef.current = nextHist;
+    lastEditMetaRef.current = { key: '', atMs: 0 };
+    setHistory(nextHist);
+    setActivePageNumber((curr) => Math.min(curr, nextHist.present.pages.length));
+    syncProjectDiffToCloud(prevHist.present, nextHist.present);
   }, [syncProjectDiffToCloud]);
 
   useEffect(() => {
@@ -1168,6 +1275,7 @@ function StudioApp() {
       if (existingTimer) {
         window.clearTimeout(existingTimer);
         pendingPageTimersRef.current.delete(conflict.pageNumber);
+        pendingPagePayloadsRef.current.delete(conflict.pageNumber);
       }
       updateProjectWithHistory((prev) => ({
         ...prev,
