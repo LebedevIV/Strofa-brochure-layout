@@ -319,24 +319,66 @@ export interface ManuscriptBlock {
   raw: string;
 }
 
+const DEFAULT_BREAK_DELIMITER = '---';
 const EXPLICIT_SEPARATOR_LINE_RE = /^[ \t]*(?:-{3,}|\*{3,}|={3,}|\f)[ \t]*$/;
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export function normalizeBreakDelimiter(raw?: string | null): string {
+  const trimmed = (raw ?? '').trim().slice(0, 32);
+  return trimmed.length > 0 ? trimmed : DEFAULT_BREAK_DELIMITER;
+}
+
+function isCustomDelimiter(raw?: string | null): string | null {
+  const trimmed = (raw ?? '').trim().slice(0, 32);
+  if (!trimmed || trimmed === DEFAULT_BREAK_DELIMITER) return null;
+  return trimmed;
+}
+
+function buildSeparatorLineRegex(rawDelimiter?: string | null): {
+  lineRe: RegExp;
+  splitRe: RegExp;
+  testRe: RegExp;
+  custom: string | null;
+} {
+  const custom = isCustomDelimiter(rawDelimiter);
+  if (custom) {
+    const esc = escapeRegExp(custom);
+    return {
+      lineRe: new RegExp(`^[ \\t]*${esc}[ \\t]*$`),
+      splitRe: new RegExp(`(?:^|\\n)[ \\t]*${esc}[ \\t]*(?=\\n|$)`, 'g'),
+      testRe: new RegExp(`(?:^|\\n)[ \\t]*${esc}[ \\t]*(?:\\n|$)`),
+      custom,
+    };
+  }
+  return {
+    lineRe: EXPLICIT_SEPARATOR_LINE_RE,
+    splitRe: /(?:^|\n)[ \t]*(?:-{3,}|\*{3,}|={3,}|\f)[ \t]*(?=\n|$)/g,
+    testRe: /(?:^|\n)[ \t]*(?:-{3,}|\*{3,}|={3,}|\f)[ \t]*(?:\n|$)/,
+    custom: null,
+  };
+}
+
 /**
- * Inserts an explicit page-break separator (`\n\n---\n\n`) at the current cursor/selection
- * while keeping surrounding blank lines tidy.
+ * Inserts an explicit page-break separator (default `\n\n---\n\n` or custom delimiter)
+ * at the current cursor/selection while keeping surrounding blank lines tidy.
  */
 export function insertPageBreakAtCursor(
   rawText: string,
   selectionStart: number,
-  selectionEnd: number = selectionStart
+  selectionEnd: number = selectionStart,
+  delimiter?: string | null
 ): { nextText: string; nextCursor: number } {
   const safeStart = Math.max(0, Math.min(rawText.length, selectionStart));
   const safeEnd = Math.max(safeStart, Math.min(rawText.length, selectionEnd));
+  const sep = normalizeBreakDelimiter(delimiter);
 
   const before = rawText.slice(0, safeStart).replace(/[ \t\n]+$/, '');
   const after = rawText.slice(safeEnd).replace(/^[ \t\n]+/, '');
 
-  const prefix = before.length > 0 ? `${before}\n\n---\n\n` : '---\n\n';
+  const prefix = before.length > 0 ? `${before}\n\n${sep}\n\n` : `${sep}\n\n`;
   const nextText = `${prefix}${after}`;
   return {
     nextText,
@@ -345,16 +387,17 @@ export function insertPageBreakAtCursor(
 }
 
 /**
- * Removes an explicit page-break separator (`---`, `***`, `===`, `\f`) located on the
- * current line or immediately adjacent (within one blank line) to the cursor, joining
- * the neighboring poems back into a single page.
+ * Removes an explicit page-break separator located on the current line or immediately
+ * adjacent (within one blank line) to the cursor, joining neighboring poems back together.
  */
 export function removePageBreakNearCursor(
   rawText: string,
-  cursorPos: number
+  cursorPos: number,
+  delimiter?: string | null
 ): { nextText: string; nextCursor: number; removed: boolean } {
   if (!rawText) return { nextText: rawText, nextCursor: 0, removed: false };
   const safeCursor = Math.max(0, Math.min(rawText.length, cursorPos));
+  const { lineRe } = buildSeparatorLineRegex(delimiter);
 
   const lines: Array<{ start: number; end: number; text: string }> = [];
   let pos = 0;
@@ -372,14 +415,14 @@ export function removePageBreakNearCursor(
   if (currentLineIdx < 0) currentLineIdx = lines.length - 1;
 
   const isSep = (idx: number) =>
-    idx >= 0 && idx < lines.length && EXPLICIT_SEPARATOR_LINE_RE.test(lines[idx].text);
+    idx >= 0 && idx < lines.length && lineRe.test(lines[idx].text);
 
   let targetIdx = -1;
   if (isSep(currentLineIdx)) {
     targetIdx = currentLineIdx;
   } else {
     // Check nearest separator separated only by empty lines above or below
-    for (let dir of [-1, 1]) {
+    for (const dir of [-1, 1]) {
       let idx = currentLineIdx + dir;
       while (idx >= 0 && idx < lines.length && lines[idx].text.trim() === '') {
         idx += dir;
@@ -406,16 +449,19 @@ export function removePageBreakNearCursor(
 }
 
 /**
- * Splits a manuscript into explicit `---`-delimited blocks with exact character ranges.
- * When the raw text has no explicit `---` separators yet, computes blocks using the same
- * fallback rules as `parseBulkPoemsFromText` (headings or triple newlines) so preview cards
- * always match final page layout.
+ * Splits a manuscript into blocks with exact character ranges.
+ * - When a custom non-default delimiter is provided (e.g. `///`, `###`, `PAGE`),
+ *   splits strictly on standalone lines matching that escaped delimiter whenever present.
+ * - Otherwise preserves default behavior (`---`, `***`, `===`, `\f`, Markdown headings, triple newlines).
  */
-export function parseManuscriptBlocksWithRanges(rawText: string): ManuscriptBlock[] {
+export function parseManuscriptBlocksWithRanges(
+  rawText: string,
+  delimiter?: string | null
+): ManuscriptBlock[] {
   if (!rawText.trim()) return [];
   const normalized = rawText.replace(/\r\n?/g, '\n');
 
-  const sepRegex = /(?:^|\n)[ \t]*(?:-{3,}|\*{3,}|={3,}|\f)[ \t]*(?=\n|$)/g;
+  const { splitRe, testRe, custom } = buildSeparatorLineRegex(delimiter);
   const headingRegex = /(?:^|\n)(?=#{1,3}\s+)/g;
   const tripleNlRegex = /\n{3,}/g;
 
@@ -440,27 +486,34 @@ export function parseManuscriptBlocksWithRanges(rawText: string): ManuscriptBloc
   };
 
   let rawRanges: Array<{ start: number; end: number }>;
-  const hasExplicit = /(?:^|\n)[ \t]*(?:-{3,}|\*{3,}|={3,}|\f)[ \t]*(?:\n|$)/.test(normalized);
+  const hasExplicit = testRe.test(normalized);
   if (hasExplicit) {
-    const outerRanges = findSplitRanges(sepRegex, normalized);
-    rawRanges = [];
-    for (const outer of outerRanges) {
-      const chunk = normalized.slice(outer.start, outer.end);
-      if (chunk.includes('\n#')) {
-        const sub = findSplitRanges(new RegExp(headingRegex.source, 'g'), chunk);
-        if (sub.length > 0) {
-          for (const s of sub) {
-            rawRanges.push({ start: outer.start + s.start, end: outer.start + s.end });
+    const outerRanges = findSplitRanges(splitRe, normalized);
+    if (custom) {
+      rawRanges = outerRanges;
+    } else {
+      rawRanges = [];
+      for (const outer of outerRanges) {
+        const chunk = normalized.slice(outer.start, outer.end);
+        if (chunk.includes('\n#')) {
+          const sub = findSplitRanges(new RegExp(headingRegex.source, 'g'), chunk);
+          if (sub.length > 0) {
+            for (const s of sub) {
+              rawRanges.push({ start: outer.start + s.start, end: outer.start + s.end });
+            }
+            continue;
           }
-          continue;
         }
+        rawRanges.push(outer);
       }
-      rawRanges.push(outer);
     }
-  } else if (/^#{1,3}\s+/m.test(normalized)) {
+  } else if (!custom && /^#{1,3}\s+/m.test(normalized)) {
     rawRanges = findSplitRanges(headingRegex, normalized);
-  } else {
+  } else if (!custom) {
     rawRanges = findSplitRanges(tripleNlRegex, normalized);
+  } else {
+    // Custom delimiter specified, not yet found in text: keep as single block
+    rawRanges = [{ start: 0, end: normalized.length }];
   }
 
   const blocks: ManuscriptBlock[] = [];
@@ -495,30 +548,32 @@ export function findActiveManuscriptBlockIndex(
 }
 
 /**
- * Normalizes a manuscript to explicit `---` separators so clicking "Объединить" or
- * "Разделить" between preview cards edits cleanly and deterministically.
+ * Normalizes a manuscript to explicit separators (default `---` or custom delimiter).
  */
-export function normalizeManuscriptSeparators(rawText: string): string {
-  const blocks = parseManuscriptBlocksWithRanges(rawText);
+export function normalizeManuscriptSeparators(rawText: string, delimiter?: string | null): string {
+  const blocks = parseManuscriptBlocksWithRanges(rawText, delimiter);
   if (blocks.length === 0) return '';
-  return blocks.map((b) => b.raw).join('\n\n---\n\n');
+  return blocks.map((b) => b.raw).join(`\n\n${normalizeBreakDelimiter(delimiter)}\n\n`);
 }
 
 /**
- * Merges block at `blockIndex` with the previous block (index - 1) using explicit `---` separators.
+ * Merges block at `blockIndex` with the previous block (index - 1) using explicit separators.
  */
 export function mergeManuscriptBlockWithPrevious(
   rawText: string,
-  blockIndex: number
+  blockIndex: number,
+  delimiter?: string | null
 ): { nextText: string; merged: boolean } {
-  const blocks = parseManuscriptBlocksWithRanges(rawText);
+  const blocks = parseManuscriptBlocksWithRanges(rawText, delimiter);
   if (blockIndex <= 0 || blockIndex >= blocks.length) {
     return { nextText: rawText, merged: false };
   }
+  const custom = isCustomDelimiter(delimiter);
+  const sep = normalizeBreakDelimiter(delimiter);
   const raws = blocks.map((b) => b.raw);
-  // Demote leading Markdown headings (# / ## / ###) in the absorbed block so auto-heading splitting
-  // inside explicit `---` chunks does not immediately split the two merged poems back apart.
-  const absorbed = raws[blockIndex].replace(/^(#{1,3})\s+/gm, '');
+  // Demote leading Markdown headings (# / ## / ###) only in default mode so auto-heading splitting
+  // inside default `---` chunks does not immediately split the two merged poems back apart.
+  const absorbed = custom ? raws[blockIndex] : raws[blockIndex].replace(/^(#{1,3})\s+/gm, '');
   const mergedChunk = `${raws[blockIndex - 1]}\n\n${absorbed}`;
   const nextRaws = [
     ...raws.slice(0, blockIndex - 1),
@@ -526,7 +581,7 @@ export function mergeManuscriptBlockWithPrevious(
     ...raws.slice(blockIndex + 1),
   ];
   return {
-    nextText: nextRaws.join('\n\n---\n\n'),
+    nextText: nextRaws.join(`\n\n${sep}\n\n`),
     merged: true,
   };
 }

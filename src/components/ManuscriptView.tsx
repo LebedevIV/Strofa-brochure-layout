@@ -19,6 +19,7 @@ import {
   findActiveManuscriptBlockIndex,
   insertPageBreakAtCursor,
   mergeManuscriptBlockWithPrevious,
+  normalizeBreakDelimiter,
   parseManuscriptBlocksWithRanges,
   removePageBreakNearCursor,
   serializeProjectPoemsToManuscript,
@@ -68,6 +69,29 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [readingFile, setReadingFile] = useState<boolean>(false);
+  const [delimiterInput, setDelimiterInput] = useState<string>(() => {
+    try {
+      const saved = window.localStorage.getItem('strofa_manuscript_delimiter_v1');
+      return saved ? saved.slice(0, 32) : '---';
+    } catch {
+      return '---';
+    }
+  });
+  const activeDelimiter = useMemo(() => normalizeBreakDelimiter(delimiterInput), [delimiterInput]);
+
+  const handleDelimiterChange = (nextRaw: string) => {
+    const safe = nextRaw.slice(0, 32);
+    setDelimiterInput(safe);
+    try {
+      if (safe.trim()) {
+        window.localStorage.setItem('strofa_manuscript_delimiter_v1', safe);
+      } else {
+        window.localStorage.removeItem('strofa_manuscript_delimiter_v1');
+      }
+    } catch {
+      // Ignore storage quota / privacy mode errors
+    }
+  };
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -127,7 +151,10 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
     }
   }, [project, initialText, initialFilename]);
 
-  const blocks = useMemo(() => parseManuscriptBlocksWithRanges(rawText), [rawText]);
+  const blocks = useMemo(
+    () => parseManuscriptBlocksWithRanges(rawText, activeDelimiter),
+    [rawText, activeDelimiter]
+  );
   const activeBlockIndex = useMemo(
     () => findActiveManuscriptBlockIndex(blocks, cursorPos),
     [blocks, cursorPos]
@@ -242,7 +269,7 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
     const start = el ? el.selectionStart : cursorPos;
     const end = el ? el.selectionEnd : cursorPos;
     const scrollTop = el ? el.scrollTop : null;
-    const res = insertPageBreakAtCursor(rawText, start, end);
+    const res = insertPageBreakAtCursor(rawText, start, end, activeDelimiter);
     lastTypeTimeRef.current = 0;
     commitText(res.nextText, {
       coalesce: false,
@@ -250,7 +277,7 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
       restoreScrollTop: scrollTop,
       refocus: true,
     });
-    setStatusMessage('Вставлен разрыв страницы (---).');
+    setStatusMessage(`Вставлен разрыв страницы (${activeDelimiter}).`);
     window.setTimeout(() => setStatusMessage(null), 2000);
   };
 
@@ -258,9 +285,9 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
     const el = textareaRef.current;
     const pos = el ? el.selectionStart : cursorPos;
     const scrollTop = el ? el.scrollTop : null;
-    const res = removePageBreakNearCursor(rawText, pos);
+    const res = removePageBreakNearCursor(rawText, pos, activeDelimiter);
     if (!res.removed) {
-      setStatusMessage('Рядом с курсором нет разделителя ---.');
+      setStatusMessage(`Рядом с курсором нет разделителя ${activeDelimiter}.`);
       window.setTimeout(() => setStatusMessage(null), 2400);
       return;
     }
@@ -276,7 +303,7 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
   };
 
   const handleMergeBlock = (blockIndex: number) => {
-    const res = mergeManuscriptBlockWithPrevious(rawText, blockIndex);
+    const res = mergeManuscriptBlockWithPrevious(rawText, blockIndex, activeDelimiter);
     if (!res.merged) return;
     lastTypeTimeRef.current = 0;
     commitText(res.nextText, { coalesce: false });
@@ -416,18 +443,31 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
         className="hidden"
       />
 
-      {/* Mobile Compact Single-Row Toolbar (< md) */}
-      <div className="md:hidden shrink-0 px-3 py-2 border-b border-[#DDD9CE] dark:border-[#222228] bg-[#FAF9F6] dark:bg-[#101014] flex items-center justify-between gap-1.5 relative">
-        <div className="flex items-center gap-1.5 min-w-0">
+      {/* Mobile Compact Single-Row Toolbar (< md): Break, Remove Break, Undo, Redo always visible */}
+      <div className="md:hidden shrink-0 px-2.5 py-2 border-b border-[#DDD9CE] dark:border-[#222228] bg-[#FAF9F6] dark:bg-[#101014] flex items-center justify-between gap-1.5 relative">
+        <div className="flex items-center gap-1 min-w-0">
           <button
             type="button"
             onMouseDown={(e) => e.preventDefault()}
             onClick={handleInsertBreak}
-            title="Вставить разрыв страницы в позиции курсора"
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-[#C85A32]/50 bg-[#C85A32]/10 text-[#A63F1E] dark:text-[#F49A74] active:bg-[#C85A32]/20 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            title={`Вставить разрыв страницы (${activeDelimiter}) в позиции курсора`}
+            aria-label="Разрыв страницы"
+            className="inline-flex items-center gap-1 px-2 py-1.5 text-[11px] font-medium rounded-lg border border-[#C85A32]/50 bg-[#C85A32]/10 text-[#A63F1E] dark:text-[#F49A74] active:bg-[#C85A32]/20 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Scissors className="w-3.5 h-3.5 shrink-0" />
             <span>Разрыв</span>
+          </button>
+
+          <button
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={handleRemoveBreak}
+            title={`Убрать ближайший разделитель ${activeDelimiter} и объединить тексты`}
+            aria-label="Убрать разрыв"
+            className="inline-flex items-center gap-1 px-2 py-1.5 text-[11px] font-medium rounded-lg border border-[#DDD9CE] dark:border-[#2A2A33] text-[#4A4741] dark:text-[#C5C5CE] active:bg-black/5 dark:active:bg-white/10 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Merge className="w-3.5 h-3.5 shrink-0" />
+            <span>Убрать</span>
           </button>
 
           <div className="flex items-center rounded-lg border border-[#DDD9CE] dark:border-[#2A2A33] overflow-hidden shrink-0">
@@ -436,8 +476,8 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
               onMouseDown={(e) => e.preventDefault()}
               onClick={handleUndo}
               disabled={!canUndo}
-              title="Отменить правку рукописи"
-              aria-label="Отменить правку рукописи"
+              title="Отменить действие"
+              aria-label="Отменить действие"
               className="p-1.5 disabled:opacity-35 cursor-pointer"
             >
               <Undo2 className="w-3.5 h-3.5" />
@@ -447,8 +487,8 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
               onMouseDown={(e) => e.preventDefault()}
               onClick={handleRedo}
               disabled={!canRedo}
-              title="Повторить правку рукописи"
-              aria-label="Повторить правку рукописи"
+              title="Вернуть действие"
+              aria-label="Вернуть действие"
               className="p-1.5 border-l border-[#DDD9CE] dark:border-[#2A2A33] disabled:opacity-35 cursor-pointer"
             >
               <Redo2 className="w-3.5 h-3.5" />
@@ -463,14 +503,14 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
               aria-expanded={mobileMenuOpen}
               aria-haspopup="menu"
               aria-label="Дополнительные действия с рукописью"
-              className={`inline-flex items-center gap-1 px-2 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap cursor-pointer ${
+              className={`inline-flex items-center gap-1 px-1.5 py-1.5 text-[11px] font-medium rounded-lg border transition-colors whitespace-nowrap cursor-pointer ${
                 mobileMenuOpen
                   ? 'border-[#C85A32] bg-[#C85A32]/10 text-[#C85A32] dark:text-[#F49A74]'
                   : 'border-[#DDD9CE] dark:border-[#2A2A33] text-[#4A4741] dark:text-[#C5C5CE]'
               }`}
             >
               <MoreHorizontal className="w-3.5 h-3.5" />
-              <span>Ещё</span>
+              <span className="hidden min-[440px]:inline">Ещё</span>
             </button>
 
             {mobileMenuOpen && (
@@ -506,21 +546,22 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
                   <span>Собрать текст из страниц сборника</span>
                 </button>
 
-                <button
-                  type="button"
-                  role="menuitem"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    handleRemoveBreak();
-                  }}
-                  className="w-full flex items-center gap-2.5 px-3 py-2 text-xs rounded-lg hover:bg-black/5 dark:hover:bg-white/5 text-left cursor-pointer"
-                >
-                  <Merge className="w-4 h-4 text-[#6B6760] dark:text-[#9A9AA6] shrink-0" />
-                  <span>Убрать разрыв у курсора</span>
-                </button>
-
                 <div className="my-1 border-t border-[#E5E2D8] dark:border-[#24242E]" />
+
+                <div className="px-3 py-1.5 space-y-1.5">
+                  <label className="block text-[11px] text-[#6B6760] dark:text-[#9A9AA6]">
+                    Разделитель страниц (на отдельной строке)
+                  </label>
+                  <input
+                    type="text"
+                    aria-label="Символы-разделители страниц"
+                    value={delimiterInput}
+                    onChange={(e) => handleDelimiterChange(e.target.value)}
+                    maxLength={32}
+                    placeholder="---"
+                    className="w-full px-2.5 py-1.5 text-xs font-mono-tabular rounded-lg border border-[#DDD9CE] dark:border-[#2A2A33] bg-white dark:bg-[#191922] text-[#171717] dark:text-[#EDEDEA] focus:outline-none focus:border-[#C85A32]"
+                  />
+                </div>
 
                 <div className="px-3 py-1.5 space-y-1.5">
                   <label className="block text-[11px] text-[#6B6760] dark:text-[#9A9AA6]">
@@ -560,10 +601,12 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
           type="button"
           disabled={blocks.length === 0}
           onClick={() => applyToBooklet(false)}
-          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg bg-[#C85A32] text-white active:bg-[#B24B26] disabled:opacity-45 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          aria-label={`Применить в макет (${blocks.length})`}
+          className="inline-flex items-center gap-1 px-2 py-1.5 text-[11px] font-medium rounded-lg bg-[#C85A32] text-white active:bg-[#B24B26] disabled:opacity-45 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
           {isDirty ? <ArrowUpToLine className="w-3.5 h-3.5 shrink-0" /> : <Check className="w-3.5 h-3.5 shrink-0" />}
-          <span>В макет ({blocks.length})</span>
+          <span className="hidden min-[380px]:inline">В макет</span>
+          <span>({blocks.length})</span>
         </button>
       </div>
 
@@ -596,7 +639,7 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
             type="button"
             onMouseDown={(e) => e.preventDefault()}
             onClick={handleInsertBreak}
-            title="Вставить разрыв страницы в позиции курсора (Ctrl+Enter)"
+            title={`Вставить разрыв страницы (${activeDelimiter}) в позиции курсора (Ctrl+Enter)`}
             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-[#C85A32]/50 bg-[#C85A32]/10 text-[#A63F1E] dark:text-[#F49A74] hover:bg-[#C85A32]/18 transition-colors cursor-pointer"
           >
             <Scissors className="w-3.5 h-3.5" />
@@ -608,12 +651,28 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
             type="button"
             onMouseDown={(e) => e.preventDefault()}
             onClick={handleRemoveBreak}
-            title="Убрать ближайший разделитель --- и объединить тексты"
+            title={`Убрать ближайший разделитель ${activeDelimiter} и объединить тексты`}
             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded-lg border border-[#DDD9CE] dark:border-[#2A2A33] text-[#4A4741] dark:text-[#C5C5CE] hover:border-[#C85A32] transition-colors cursor-pointer"
           >
             <Merge className="w-3.5 h-3.5" />
             <span>Убрать разрыв</span>
           </button>
+
+          <label
+            className="inline-flex items-center gap-1.5 text-xs text-[#6B6760] dark:text-[#9A9AA6]"
+            title="Последовательность символов на отдельной строке, по которой текст автоматически разбивается на страницы"
+          >
+            <span className="hidden xl:inline">Делить по:</span>
+            <input
+              type="text"
+              aria-label="Символы-разделители страниц"
+              value={delimiterInput}
+              onChange={(e) => handleDelimiterChange(e.target.value)}
+              maxLength={32}
+              placeholder="---"
+              className="w-20 px-2 py-1.5 font-mono-tabular text-xs rounded-lg border border-[#DDD9CE] dark:border-[#2A2A33] bg-white dark:bg-[#16161D] text-[#171717] dark:text-[#EDEDEA] focus:outline-none focus:border-[#C85A32]"
+            />
+          </label>
 
           <div className="flex items-center rounded-lg border border-[#DDD9CE] dark:border-[#2A2A33] overflow-hidden">
             <button
@@ -750,7 +809,7 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
                 <span className="text-[#2E7D6B] dark:text-[#66C7AF]">{statusMessage}</span>
               ) : (
                 <>
-                  Разделитель <code className="font-mono-tabular">---</code> задаёт точную границу страниц ·{' '}
+                  Разделитель <code className="font-mono-tabular">{activeDelimiter}</code> задаёт точную границу страниц ·{' '}
                   {activeBlockIndex >= 0
                     ? `курсор на стр. ${insertStartPage + activeBlockIndex}`
                     : 'пусто'}

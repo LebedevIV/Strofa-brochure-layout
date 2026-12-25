@@ -1916,8 +1916,8 @@ function StudioApp() {
     mobileLabel: string;
     icon: React.ComponentType<{ className?: string }>;
   }> = [
-    { id: 'editor', label: 'Редактор', mobileLabel: 'Редактор', icon: BookOpen },
     { id: 'manuscript', label: 'Рукопись', mobileLabel: 'Текст', icon: FileText },
+    { id: 'editor', label: 'Редактор', mobileLabel: 'Редактор', icon: BookOpen },
     { id: 'imposition', label: 'Спуск полос', mobileLabel: 'Спуск', icon: Layers },
     { id: 'preview3d', label: '3D-буклет', mobileLabel: '3D', icon: Box },
     { id: 'projects', label: 'Проекты', mobileLabel: 'Проекты', icon: FolderKanban },

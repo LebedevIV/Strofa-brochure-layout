@@ -86,3 +86,27 @@ test('serializeProjectPoemsToManuscript round-trips interior poem pages with tit
   assert.equal(parsed[0].footerNote, '2026');
   assert.equal(parsed[1].title, 'Вечер');
 });
+
+test('custom page-break delimiter safely escapes regex chars and works across split/insert/remove/merge', () => {
+  const raw = 'Первая\nСтрока 1\n\n***[разрыв]***\n\n# Вторая\nСтрока 2\n\n***[разрыв]***\n\nТретья\nСтрока 3';
+  const blocks = parseManuscriptBlocksWithRanges(raw, '***[разрыв]***');
+  assert.equal(blocks.length, 3);
+  assert.equal(blocks[1].poem.title, 'Вторая');
+
+  // When custom delimiter is NOT in text, do not auto-split by headings or triple blank lines
+  const noMatch = '# Один\nСтрока\n\n\n\n# Два\nСтрока';
+  assert.equal(parseManuscriptBlocksWithRanges(noMatch, '///').length, 1);
+
+  // Insert & remove custom delimiter
+  const ins = insertPageBreakAtCursor('Часть А\nЧасть Б', 7, 7, '///');
+  assert.equal(ins.nextText, 'Часть А\n\n///\n\nЧасть Б');
+  const rem = removePageBreakNearCursor(ins.nextText, ins.nextText.indexOf('///') + 1, '///');
+  assert.equal(rem.removed, true);
+  assert.equal(rem.nextText, 'Часть А\n\nЧасть Б');
+
+  // Merge using custom delimiter preserves custom separator
+  const merged = mergeManuscriptBlockWithPrevious(raw, 1, '***[разрыв]***');
+  assert.equal(merged.merged, true);
+  assert.ok(merged.nextText.includes('***[разрыв]***'));
+  assert.equal(parseManuscriptBlocksWithRanges(merged.nextText, '***[разрыв]***').length, 2);
+});
