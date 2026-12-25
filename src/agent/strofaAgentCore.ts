@@ -2,9 +2,14 @@ import {
   CHAPBOOK_FONTS,
   PAPER_FORMATS,
   PAPER_TINTS,
+  type A4AnchorPosition,
+  type A4CutMode,
+  type A4LayoutMode,
   type BookletSettings,
   type ChapbookPage,
   type ChapbookProject,
+  type CreepMode,
+  type CutLineStyle,
   type DuplexMethod,
   type DuplexPageOrder,
   type PageKind,
@@ -17,6 +22,8 @@ import {
 import {
   calculateSaddleStitchImposition,
   computePrintGeometry,
+  computeSheetTrimDimensions,
+  getEffectiveA4CutSettings,
   getRecommendedSettingsForFormat,
   sanitizePageStyle,
 } from '../utils/imposition';
@@ -25,7 +32,10 @@ import {
   parseBulkPoemsFromText,
 } from '../utils/bulkImport';
 import { runPreflightChecks } from '../utils/preflight';
-import { computeNupGrid } from '../utils/pdfProjectArchive';
+import {
+  computeA4SheetsLayout,
+  type A4SheetCellInput,
+} from '../utils/pdfProjectArchive';
 import {
   AGENT_TOOL_DEFINITIONS,
   buildAgentManifest,
@@ -138,6 +148,11 @@ export interface AgentStateSnapshot {
     totalPages: number;
     bleedMm: number;
     maxCreepMm: number;
+    creepMode: CreepMode;
+    nupCutMode: A4CutMode;
+    nupLayoutMode: A4LayoutMode;
+    nupCopies: number;
+    nupAnchor: A4AnchorPosition;
     updatedAtMs: number;
   };
 }
@@ -157,6 +172,7 @@ function summarizeProject(host: StrofaAgentHost): AgentStateSnapshot {
   const project = host.getProject();
   const ui = host.getUiState();
   const geom = computePrintGeometry(project.settings);
+  const effCut = getEffectiveA4CutSettings(project.settings);
   const maxCreepMm = Math.max(
     0,
     (project.settings.sheetCount - 1) * project.settings.creepPerSheetMm
@@ -193,6 +209,11 @@ function summarizeProject(host: StrofaAgentHost): AgentStateSnapshot {
       totalPages: project.pages.length,
       bleedMm: project.settings.bleedMm,
       maxCreepMm: Number(maxCreepMm.toFixed(2)),
+      creepMode: effCut.creepMode,
+      nupCutMode: effCut.cutMode,
+      nupLayoutMode: effCut.layoutMode,
+      nupCopies: effCut.copies,
+      nupAnchor: effCut.anchor,
       updatedAtMs: project.updatedAtMs,
     },
   };
@@ -316,15 +337,39 @@ export function createStrofaAgentController(host: StrofaAgentHost): StrofaAgentC
             project.settings.sheetCount,
             project.settings.creepPerSheetMm
           );
-          const geom = computePrintGeometry(project.settings);
+          const effCut = getEffectiveA4CutSettings(project.settings);
+          const isSharedCut = effCut.cutMode === 'shared-cut';
           const bleed = includeBleed ? project.settings.bleedMm : 0;
-          const cellWidthMm = geom.sheetWidthMm + bleed * 2;
-          const cellHeightMm = geom.sheetHeightMm + bleed * 2;
-          const a4Grid = computeNupGrid(cellWidthMm, cellHeightMm, {
-            marginMm: 8,
-            gapMm: 3,
+          const outerBleedMm = isSharedCut && effCut.sharedCutOuterBleed ? bleed : 0;
+
+          const cellInputs: A4SheetCellInput[] = sheets.map((s) => {
+            const trim = computeSheetTrimDimensions(
+              project.settings,
+              s.creepOffsetMm,
+              effCut.creepMode
+            );
+            return {
+              sheetIndex: s.sheetIndex,
+              widthMm: isSharedCut ? trim.sheetWidthMm : trim.sheetWidthMm + bleed * 2,
+              heightMm: isSharedCut ? trim.sheetHeightMm : trim.sheetHeightMm + bleed * 2,
+              trimWidthMm: trim.sheetWidthMm,
+              trimHeightMm: trim.sheetHeightMm,
+              creepOffsetMm: s.creepOffsetMm,
+            };
+          });
+
+          const plan = computeA4SheetsLayout(cellInputs, {
+            marginMm: effCut.printerMarginMm + outerBleedMm,
+            gapMm: effCut.effectiveGapMm,
+            anchor: effCut.anchor,
+            anchorOffsetXMm: effCut.anchorOffsetXMm,
+            anchorOffsetYMm: effCut.anchorOffsetYMm,
+            layoutMode: effCut.layoutMode,
+            copies: effCut.copies,
+            stripMode: effCut.stripMode,
             allowRotation: true,
           });
+
           return {
             ok: true,
             tool: toolName,
@@ -333,11 +378,29 @@ export function createStrofaAgentController(host: StrofaAgentHost): StrofaAgentC
               totalPages: project.pages.length,
               sheets,
               a4DuplexPlan: {
-                fitsPerA4Sheet: a4Grid.perSheet,
-                cols: a4Grid.cols,
-                rows: a4Grid.rows,
-                rotated90: a4Grid.rotated90,
-                a4SheetsNeeded: Math.max(1, Math.ceil(sheets.length / Math.max(1, a4Grid.perSheet))),
+                fitsPerA4Sheet: plan.perSheetMax,
+                cols: plan.cols,
+                rows: plan.rows,
+                rotated90: plan.rotated90,
+                a4SheetsNeeded: plan.a4Sheets.length,
+                creepMode: effCut.creepMode,
+                cutMode: effCut.cutMode,
+                sharedCutInnerLine: effCut.sharedCutInnerLine,
+                sharedCutOuterBleed: effCut.sharedCutOuterBleed,
+                cutLineStyle: effCut.cutLineStyle,
+                cutLineWidthPt: effCut.cutLineWidthPt,
+                cutLinesExtendToMargin: effCut.cutLinesExtendToMargin,
+                printerMarginMm: effCut.printerMarginMm,
+                gapMm: effCut.effectiveGapMm,
+                layoutMode: effCut.layoutMode,
+                copies: effCut.copies,
+                totalCopiesPrinted: plan.totalCopiesPrinted,
+                spareCopies: plan.spareCopies,
+                anchor: plan.anchor,
+                anchorOffsetXMm: plan.anchorOffsetXMm,
+                anchorOffsetYMm: plan.anchorOffsetYMm,
+                fillPercent: plan.fillPercent,
+                hasAnyStepEdge: plan.hasAnyStepEdge,
               },
             },
           };
@@ -631,6 +694,32 @@ export function createStrofaAgentController(host: StrofaAgentHost): StrofaAgentC
             duplexOffsetXMm: typeof args.duplexOffsetXMm === 'number' ? args.duplexOffsetXMm : 0,
             duplexOffsetYMm: typeof args.duplexOffsetYMm === 'number' ? args.duplexOffsetYMm : 0,
             sideFilter: (args.sideFilter as PrintSideFilter) || 'all',
+            // Only pass A4 layout/cutting overrides when explicitly specified so saved project settings apply otherwise.
+            ...(args.creepMode !== undefined ? { creepMode: args.creepMode as CreepMode } : {}),
+            ...(typeof args.printerMarginMm === 'number' ? { printerMarginMm: args.printerMarginMm } : {}),
+            ...(typeof args.nupGapMm === 'number' ? { nupGapMm: args.nupGapMm } : {}),
+            ...(typeof args.nupStripMode === 'boolean' ? { nupStripMode: args.nupStripMode } : {}),
+            ...(args.nupLayoutMode !== undefined ? { nupLayoutMode: args.nupLayoutMode as A4LayoutMode } : {}),
+            ...(typeof args.nupCopies === 'number' ? { nupCopies: args.nupCopies } : {}),
+            ...(args.nupCutMode !== undefined ? { nupCutMode: args.nupCutMode as A4CutMode } : {}),
+            ...(typeof args.nupSharedCutInnerLine === 'boolean'
+              ? { nupSharedCutInnerLine: args.nupSharedCutInnerLine }
+              : {}),
+            ...(typeof args.nupSharedCutOuterBleed === 'boolean'
+              ? { nupSharedCutOuterBleed: args.nupSharedCutOuterBleed }
+              : {}),
+            ...(args.cutLineStyle !== undefined ? { cutLineStyle: args.cutLineStyle as CutLineStyle } : {}),
+            ...(typeof args.cutLineWidthPt === 'number' ? { cutLineWidthPt: args.cutLineWidthPt } : {}),
+            ...(typeof args.cutLinesExtendToMargin === 'boolean'
+              ? { cutLinesExtendToMargin: args.cutLinesExtendToMargin }
+              : {}),
+            ...(args.nupAnchor !== undefined ? { nupAnchor: args.nupAnchor as A4AnchorPosition } : {}),
+            ...(typeof args.nupAnchorOffsetXMm === 'number'
+              ? { nupAnchorOffsetXMm: args.nupAnchorOffsetXMm }
+              : {}),
+            ...(typeof args.nupAnchorOffsetYMm === 'number'
+              ? { nupAnchorOffsetYMm: args.nupAnchorOffsetYMm }
+              : {}),
           };
           const outcome = await host.exportFile({ format, download, pdfOptions });
           return { ok: true, tool: toolName, result: outcome };

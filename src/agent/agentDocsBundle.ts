@@ -18,7 +18,7 @@ export function buildLlmsTxtContent(): string {
 > Client-side WYSIWYG poetry micro-booklet studio (Start Screen launcher with deduplicated recents in IndexedDB, bidirectional IndexedDB ↔ Firestore offline-first mirror sync with multi-tab persistent cache, 3-state theme, always-visible offline HTML copy export, GitHub Pages hosting in docs/, Manuscript long-text break editor with cursor preservation, live mm margin/bleed guides, finished page sizes A5–A9, saddle-stitch imposition with Model 2 trim-width creep and reflow resize, A4 duplex N-up printing with repeat-columns/strip/grid, default shared-cut flush mode (optional outer-only bleed and deduplicated seam line), extended cut guides to printable margin, center/corner anchor, feed/registration marks and X/Y calibration, direct print, Smart PDF with embedded source, Word \`.docx\`, and illustrated Help).
 
 ## For AI Agents & Automation
-Strofa is designed to be human-first in the UI and natively controllable by AI agents through a single validated command layer (\`strofa.agent.v1\` v1.1.0, 19 tools).
+Strofa is designed to be human-first in the UI and natively controllable by AI agents through a single validated command layer (\`strofa.agent.v1\` v1.2.0, 19 tools).
 
 - [Agent Tool JSON Schema](/agent-tools.json): Complete machine-readable specification of all tools, JSON Schemas, safety guarantees, and transports (also mirrored at \`./agent-tools.json\` on GitHub Pages).
 - [AGENTS.md](/agent/AGENTS.md): Project architecture invariants, format definitions, test commands, and security boundaries (AAIF standard).

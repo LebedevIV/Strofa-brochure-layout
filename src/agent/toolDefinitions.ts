@@ -1,4 +1,4 @@
-export const STROFA_AGENT_API_VERSION = '1.1.0';
+export const STROFA_AGENT_API_VERSION = '1.2.0';
 export const STROFA_AGENT_PROTOCOL = 'strofa.agent.v1';
 
 export type AgentToolCategory = 'read' | 'edit' | 'navigate' | 'export';
@@ -52,7 +52,7 @@ export const AGENT_TOOL_DEFINITIONS: readonly AgentToolDefinition[] = [
     title: 'Сводка текущего проекта',
     category: 'read',
     description:
-      'Returns metadata, geometry (page size, sheet size, bleed, creep), page counts, active view, Undo/Redo state, and read-only offline/cloud mirror sync status.',
+      'Returns metadata, geometry (page size, sheet size, bleed, creep, active A4 cut/layout/anchor defaults), page counts, active view, Undo/Redo state, and read-only offline/cloud mirror sync status.',
     readOnly: true,
     usesUndoHistory: false,
     inputSchema: {
@@ -115,7 +115,7 @@ export const AGENT_TOOL_DEFINITIONS: readonly AgentToolDefinition[] = [
     title: 'План спуска полос и раскладки на A4',
     category: 'read',
     description:
-      'Returns the saddle-stitch sheet imposition (front/back pairs, creep offset, centerfold) and A4 duplex N-up grid metrics.',
+      'Returns the saddle-stitch sheet imposition (front/back pairs, creep offset, centerfold) and live A4 duplex N-up layout metrics matching the active creepMode, nupCutMode, layoutMode, copies, printerMarginMm, and anchor settings.',
     readOnly: true,
     usesUndoHistory: false,
     inputSchema: {
@@ -123,7 +123,7 @@ export const AGENT_TOOL_DEFINITIONS: readonly AgentToolDefinition[] = [
       properties: {
         includeBleed: {
           type: 'boolean',
-          description: 'Include bleed allowance in A4 N-up grid calculation (default true).',
+          description: 'Include bleed allowance when applicable (used in with-bleed mode or shared-cut outer bleed; default true).',
         },
       },
       additionalProperties: false,
@@ -382,7 +382,7 @@ export const AGENT_TOOL_DEFINITIONS: readonly AgentToolDefinition[] = [
     title: 'Общие настройки макета и полей',
     category: 'edit',
     description:
-      'Updates booklet-wide typography, margins (mm), bleed, creep, header/footer text, or paper tint through Undo/Redo.',
+      'Updates booklet-wide typography, margins (mm), bleed, creep (Model 2 trim-width / Model 1 shift-content), A4 resize strategy, cutting mode (shared-cut / with-bleed), cut guides, layout mode (repeat-columns / strip / grid), anchor, header/footer text, or paper tint through Undo/Redo.',
     readOnly: false,
     usesUndoHistory: true,
     inputSchema: {
@@ -392,8 +392,48 @@ export const AGENT_TOOL_DEFINITIONS: readonly AgentToolDefinition[] = [
         marginBottomMm: { type: 'number', description: 'Bottom margin in mm.', minimum: 2, maximum: 50 },
         marginInnerMm: { type: 'number', description: 'Inner (spine) margin in mm.', minimum: 2, maximum: 50 },
         marginOuterMm: { type: 'number', description: 'Outer edge margin in mm.', minimum: 2, maximum: 50 },
-        bleedMm: { type: 'number', description: 'Bleed allowance in mm.', minimum: 0, maximum: 10 },
+        bleedMm: { type: 'number', description: 'Bleed allowance in mm (preserved across shared-cut toggles).', minimum: 0, maximum: 10 },
         creepPerSheetMm: { type: 'number', description: 'Creep/shingling offset per sheet in mm.', minimum: 0, maximum: 2 },
+        creepMode: {
+          type: 'string',
+          description: 'Creep compensation model: trim-width (Model 2, default) narrows inner sheets; shift-content (Model 1) shifts text inward.',
+          enum: ['trim-width', 'shift-content'],
+        },
+        resizeStrategy: {
+          type: 'string',
+          description: 'Strategy when adapting spreads to fit A4: reflow (default) or pad-margins.',
+          enum: ['reflow', 'pad-margins'],
+        },
+        printerMarginMm: { type: 'number', description: 'Safe non-printable printer margin on A4 in mm (0..25, default 8).', minimum: 0, maximum: 25 },
+        nupGapMm: { type: 'number', description: 'Saved gap between spreads on A4 in with-bleed mode (0..12 mm).', minimum: 0, maximum: 12 },
+        nupStripMode: { type: 'boolean', description: 'Legacy alias for single-row strip layout (use nupLayoutMode when possible).' },
+        nupLayoutMode: {
+          type: 'string',
+          description: 'A4 packing mode: repeat-columns (identical copies per column/row, zero staircase), strip (1 horizontal row, default for 1 copy), or grid.',
+          enum: ['repeat-columns', 'strip', 'grid'],
+        },
+        nupCopies: { type: 'integer', description: 'Requested run copies when nupLayoutMode is repeat-columns (1..100).', minimum: 1, maximum: 100 },
+        nupCutMode: {
+          type: 'string',
+          description: 'A4 cutting mode: shared-cut (default, flush zero-gap single cut) or with-bleed (bleed + gap, two cuts).',
+          enum: ['shared-cut', 'with-bleed'],
+        },
+        nupSharedCutInnerLine: { type: 'boolean', description: 'Draw a single deduplicated ultra-thin cut line along internal seams in shared-cut mode (default false).' },
+        nupSharedCutOuterBleed: { type: 'boolean', description: 'Keep bleed only along the outer perimeter of the block in shared-cut mode (default false).' },
+        cutLineStyle: {
+          type: 'string',
+          description: 'Cut guide style on A4 sheets.',
+          enum: ['dashed', 'dash-dot', 'solid', 'corner-ticks', 'none'],
+        },
+        cutLineWidthPt: { type: 'number', description: 'Cut guide stroke thickness in pt (0.1..1.2, default 0.3).', minimum: 0.1, maximum: 1.2 },
+        cutLinesExtendToMargin: { type: 'boolean', description: 'Extend cut guides from block corners to A4 printable margin (default true).' },
+        nupAnchor: {
+          type: 'string',
+          description: 'Placement of the spread block inside the A4 printable area (mirrored on backs).',
+          enum: ['center', 'top-left', 'top-right', 'bottom-left', 'bottom-right'],
+        },
+        nupAnchorOffsetXMm: { type: 'number', description: 'Extra horizontal offset from corner anchor in mm (0..200, default 0).', minimum: 0, maximum: 200 },
+        nupAnchorOffsetYMm: { type: 'number', description: 'Extra vertical offset from corner anchor in mm (0..150, default 0).', minimum: 0, maximum: 150 },
         defaultFont: { type: 'string', description: 'Default font family.', maxLength: 64 },
         defaultFontSizePt: { type: 'number', description: 'Default body font size in pt.', minimum: 3.5, maximum: 24 },
         defaultLineHeight: { type: 'number', description: 'Default line height multiplier.', minimum: 1.0, maximum: 2.5 },
@@ -608,6 +648,83 @@ export const AGENT_TOOL_DEFINITIONS: readonly AgentToolDefinition[] = [
           description: 'Output all sides, only fronts, only backs, or a single calibration test sheet.',
           enum: ['all', 'fronts', 'backs', 'test-sheet'],
         },
+        creepMode: {
+          type: 'string',
+          description: 'Optional override for creep compensation model (defaults to project setting).',
+          enum: ['trim-width', 'shift-content'],
+        },
+        printerMarginMm: {
+          type: 'number',
+          description: 'Optional safe A4 printer margin override in mm (0..25).',
+          minimum: 0,
+          maximum: 25,
+        },
+        nupGapMm: {
+          type: 'number',
+          description: 'Optional inter-spread gap override in with-bleed mode (0..12 mm).',
+          minimum: 0,
+          maximum: 12,
+        },
+        nupStripMode: {
+          type: 'boolean',
+          description: 'Optional legacy alias for single-row strip layout.',
+        },
+        nupLayoutMode: {
+          type: 'string',
+          description: 'Optional A4 packing mode override (repeat-columns, strip, or grid).',
+          enum: ['repeat-columns', 'strip', 'grid'],
+        },
+        nupCopies: {
+          type: 'integer',
+          description: 'Optional run copies override when nupLayoutMode is repeat-columns (1..100).',
+          minimum: 1,
+          maximum: 100,
+        },
+        nupCutMode: {
+          type: 'string',
+          description: 'Optional cutting mode override: shared-cut (flush single cut) or with-bleed.',
+          enum: ['shared-cut', 'with-bleed'],
+        },
+        nupSharedCutInnerLine: {
+          type: 'boolean',
+          description: 'Optional override to draw a single deduplicated seam line in shared-cut mode.',
+        },
+        nupSharedCutOuterBleed: {
+          type: 'boolean',
+          description: 'Optional override to keep bleed only on the outer block perimeter in shared-cut mode.',
+        },
+        cutLineStyle: {
+          type: 'string',
+          description: 'Optional A4 cut guide style override.',
+          enum: ['dashed', 'dash-dot', 'solid', 'corner-ticks', 'none'],
+        },
+        cutLineWidthPt: {
+          type: 'number',
+          description: 'Optional cut guide stroke width override in pt (0.1..1.2).',
+          minimum: 0.1,
+          maximum: 1.2,
+        },
+        cutLinesExtendToMargin: {
+          type: 'boolean',
+          description: 'Optional override to extend cut guides to the A4 printable margin.',
+        },
+        nupAnchor: {
+          type: 'string',
+          description: 'Optional block placement anchor override inside the A4 printable area.',
+          enum: ['center', 'top-left', 'top-right', 'bottom-left', 'bottom-right'],
+        },
+        nupAnchorOffsetXMm: {
+          type: 'number',
+          description: 'Optional horizontal offset from corner anchor in mm (0..200).',
+          minimum: 0,
+          maximum: 200,
+        },
+        nupAnchorOffsetYMm: {
+          type: 'number',
+          description: 'Optional vertical offset from corner anchor in mm (0..150).',
+          minimum: 0,
+          maximum: 150,
+        },
       },
       required: ['format'],
       additionalProperties: false,
@@ -802,7 +919,7 @@ export function buildAgentManifest(): AgentManifest {
     version: STROFA_AGENT_API_VERSION,
     name: 'Strofa Poetry Chapbook Studio',
     description:
-      'Client-side WYSIWYG poetry micro-booklet studio (A5–A9 page-first formats, Manuscript break editor, live mm margin/bleed guides, IndexedDB ↔ Firestore offline-first mirror sync, saddle-stitch imposition, A4 duplex N-up with feed/registration marks and X/Y calibration, direct print, Smart PDF, Word .docx, GitHub Pages hosting, and self-contained HTML export).',
+      'Client-side WYSIWYG poetry micro-booklet studio (A5–A9 page-first formats, Manuscript break editor, live mm margin/bleed guides, IndexedDB ↔ Firestore offline-first mirror sync, saddle-stitch imposition with Model 2 trim-width creep and reflow resize, A4 duplex N-up with repeat-columns/strip/grid, shared-cut flush mode, extended cut guides to printable margin, center/corner anchor, feed/registration marks and X/Y calibration, direct print, Smart PDF, Word .docx, GitHub Pages hosting, and self-contained HTML export).',
     transports: {
       webmcp: ['document.modelContext.registerTool', 'navigator.modelContext.registerTool'],
       windowGlobal: 'window.strofa',

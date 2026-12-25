@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import type { WorkspaceTab } from '../types/chapbook';
+import type { PdfExportOptions, WorkspaceTab } from '../types/chapbook';
 import { createSeedChapbookProject } from '../data/defaultChapbook';
 import { resizePagesForSheetCount } from '../utils/imposition';
 import {
@@ -30,6 +30,7 @@ function createMockHost() {
   const past: typeof project[] = [];
   const future: typeof project[] = [];
   const snapshots: string[] = [];
+  let lastExportOptions: PdfExportOptions | null = null;
 
   const push = (next: typeof project) => {
     past.push(project);
@@ -102,22 +103,25 @@ function createMockHost() {
       if (typeof params.pageNumber === 'number') activePageNumber = params.pageNumber;
       if (params.theme) isDark = params.theme === 'dark';
     },
-    exportFile: async ({ format, download, pdfOptions }) => ({
-      format,
-      filename: `mock.${format === 'docx' ? 'docx' : format === 'json' ? 'json' : 'pdf'}`,
-      sizeBytes: 1234,
-      downloaded: download,
-      notes: pdfOptions.nupOnA4 ? `nup=${pdfOptions.sideFilter}` : 'raw',
-    }),
+    exportFile: async ({ format, download, pdfOptions }) => {
+      lastExportOptions = pdfOptions;
+      return {
+        format,
+        filename: `mock.${format === 'docx' ? 'docx' : format === 'json' ? 'json' : 'pdf'}`,
+        sizeBytes: 1234,
+        downloaded: download,
+        notes: pdfOptions.nupOnA4 ? `nup=${pdfOptions.sideFilter}` : 'raw',
+      };
+    },
   };
 
-  return { host, snapshots, getProject: () => project };
+  return { host, snapshots, getProject: () => project, getLastExportOptions: () => lastExportOptions };
 }
 
 test('agent manifest defines 19 unique validated tools with strict safety guarantees', () => {
   const manifest = buildAgentManifest();
   assert.equal(manifest.protocol, STROFA_AGENT_PROTOCOL);
-  assert.equal(manifest.version, '1.1.0');
+  assert.equal(manifest.version, '1.2.0');
   assert.equal(manifest.tools.length, 19);
   assert.equal(manifest.safety.noEval, true);
   assert.equal(manifest.safety.cloudDestructiveActionsExcluded, true);
@@ -153,10 +157,37 @@ test('validateToolArgs rejects unknown tools, missing args, range violations, an
   const res = validateToolArgs('update_page', pollutedJson);
   assert.equal(res.ok, false);
   if (!res.ok) assert.equal(res.code, 'INVALID_ARGS');
+
+  // New v1.2.0 A4 imposition, cutting, anchor, and creep settings validation
+  assert.equal(
+    validateToolArgs('update_booklet_settings', {
+      creepMode: 'trim-width',
+      resizeStrategy: 'reflow',
+      nupCutMode: 'shared-cut',
+      nupSharedCutInnerLine: true,
+      nupSharedCutOuterBleed: false,
+      nupLayoutMode: 'repeat-columns',
+      nupCopies: 4,
+      nupAnchor: 'bottom-left',
+      nupAnchorOffsetXMm: 0,
+      nupAnchorOffsetYMm: 0,
+      cutLineStyle: 'dashed',
+      cutLineWidthPt: 0.3,
+      cutLinesExtendToMargin: true,
+      printerMarginMm: 8,
+      nupGapMm: 2,
+    }).ok,
+    true
+  );
+  assert.equal(validateToolArgs('update_booklet_settings', { nupCutMode: 'invalid' }).ok, false);
+  assert.equal(validateToolArgs('update_booklet_settings', { nupCopies: 0 }).ok, false);
+  assert.equal(validateToolArgs('update_booklet_settings', { cutLineWidthPt: 3 }).ok, false);
+  assert.equal(validateToolArgs('update_booklet_settings', { nupAnchorOffsetXMm: 250 }).ok, false);
+  assert.equal(validateToolArgs('export_file', { format: 'smart-pdf', nupCutMode: 'bad' }).ok, false);
 });
 
 test('controller executes read, A9 format/imposition, edits with Undo/Redo, manuscript import, and export', async () => {
-  const { host, snapshots, getProject } = createMockHost();
+  const { host, snapshots, getProject, getLastExportOptions } = createMockHost();
   const controller = createStrofaAgentController(host);
 
   let stateNotifications = 0;
@@ -164,17 +195,72 @@ test('controller executes read, A9 format/imposition, edits with Undo/Redo, manu
     stateNotifications += 1;
   });
 
-  // Switch to A9 and check A4 N-up plan = 9 spreads/sheet
+  // Switch to A9 and check live A4 plan reflects defaults (Model 2, shared-cut, strip, extended guides)
   const fmtRes = await controller.call('set_format', { formatId: 'a8-half', applyRecommended: true });
   assert.equal(fmtRes.ok, true);
   assert.equal(getProject().settings.sheetWidthMm, 74);
   assert.equal(getProject().settings.sheetHeightMm, 52);
 
-  const impRes = await controller.call('get_imposition_plan', { includeBleed: true });
-  assert.equal(impRes.ok, true);
-  if (impRes.ok) {
-    const data = impRes.result as { a4DuplexPlan: { fitsPerA4Sheet: number } };
+  const impDefault = await controller.call('get_imposition_plan', { includeBleed: true });
+  assert.equal(impDefault.ok, true);
+  if (impDefault.ok) {
+    const data = impDefault.result as {
+      a4DuplexPlan: {
+        fitsPerA4Sheet: number;
+        cutMode: string;
+        creepMode: string;
+        layoutMode: string;
+        cutLinesExtendToMargin: boolean;
+        gapMm: number;
+      };
+    };
+    assert.equal(data.a4DuplexPlan.cutMode, 'shared-cut');
+    assert.equal(data.a4DuplexPlan.creepMode, 'trim-width');
+    assert.equal(data.a4DuplexPlan.layoutMode, 'strip');
+    assert.equal(data.a4DuplexPlan.cutLinesExtendToMargin, true);
+    assert.equal(data.a4DuplexPlan.gapMm, 0);
+    assert.ok(data.a4DuplexPlan.fitsPerA4Sheet >= 3);
+  }
+
+  // Switch to grid mode on A9 (shared-cut, zero gap) => at least 9 spreads/A4
+  const gridCfg = await controller.call('update_booklet_settings', {
+    nupLayoutMode: 'grid',
+    nupCutMode: 'with-bleed',
+    nupGapMm: 3,
+    nupAnchor: 'bottom-left',
+    printerMarginMm: 8,
+  });
+  assert.equal(gridCfg.ok, true);
+  const impGrid = await controller.call('get_imposition_plan', { includeBleed: true });
+  assert.equal(impGrid.ok, true);
+  if (impGrid.ok) {
+    const data = impGrid.result as {
+      a4DuplexPlan: { fitsPerA4Sheet: number; cutMode: string; gapMm: number; anchor: string };
+    };
+    assert.equal(data.a4DuplexPlan.cutMode, 'with-bleed');
+    assert.equal(data.a4DuplexPlan.gapMm, 3);
+    assert.equal(data.a4DuplexPlan.anchor, 'bottom-left');
     assert.equal(data.a4DuplexPlan.fitsPerA4Sheet, 9);
+  }
+
+  // Switch to repeat-columns with 4 copies (zero staircase)
+  const repeatCfg = await controller.call('update_booklet_settings', {
+    nupCutMode: 'shared-cut',
+    nupLayoutMode: 'repeat-columns',
+    nupCopies: 4,
+  });
+  assert.equal(repeatCfg.ok, true);
+  const impRepeat = await controller.call('get_imposition_plan', { includeBleed: true });
+  assert.equal(impRepeat.ok, true);
+  if (impRepeat.ok) {
+    const data = impRepeat.result as {
+      a4DuplexPlan: { layoutMode: string; copies: number; hasAnyStepEdge: boolean; gapMm: number; totalCopiesPrinted: number };
+    };
+    assert.equal(data.a4DuplexPlan.layoutMode, 'repeat-columns');
+    assert.equal(data.a4DuplexPlan.copies, 4);
+    assert.equal(data.a4DuplexPlan.hasAnyStepEdge, false);
+    assert.equal(data.a4DuplexPlan.gapMm, 0);
+    assert.ok(data.a4DuplexPlan.totalCopiesPrinted >= 4);
   }
 
   // Edit page 5 and undo/redo
@@ -202,26 +288,68 @@ test('controller executes read, A9 format/imposition, edits with Undo/Redo, manu
   const applied = await controller.call('import_manuscript', { rawText, mode: 'replace', dryRun: false });
   assert.equal(applied.ok, true);
 
-  // Export smart PDF with calibration
-  const exp = await controller.call('export_file', {
+  // Export smart PDF without new overrides preserves undefined so saved project settings win
+  const expDefault = await controller.call('export_file', {
     format: 'smart-pdf',
     nupOnA4: true,
     sideFilter: 'test-sheet',
     duplexOffsetXMm: 1.5,
   });
-  assert.equal(exp.ok, true);
+  assert.equal(expDefault.ok, true);
+  assert.equal(getLastExportOptions()?.nupCutMode, undefined);
+  assert.equal(getLastExportOptions()?.nupLayoutMode, undefined);
 
-  // Read-only sync summary exposed in get_project_summary / getState()
+  // Export smart PDF with explicit v1.2.0 cutting/anchor overrides forwards them cleanly
+  const expOverride = await controller.call('export_file', {
+    format: 'smart-pdf',
+    nupOnA4: true,
+    nupCutMode: 'shared-cut',
+    nupSharedCutInnerLine: true,
+    nupSharedCutOuterBleed: true,
+    cutLinesExtendToMargin: false,
+    nupAnchor: 'bottom-left',
+    nupAnchorOffsetXMm: 5,
+    nupAnchorOffsetYMm: 2,
+    nupLayoutMode: 'repeat-columns',
+    nupCopies: 3,
+    printerMarginMm: 10,
+    cutLineStyle: 'dash-dot',
+    cutLineWidthPt: 0.4,
+    creepMode: 'shift-content',
+  });
+  assert.equal(expOverride.ok, true);
+  const opts = getLastExportOptions();
+  assert.equal(opts?.nupCutMode, 'shared-cut');
+  assert.equal(opts?.nupSharedCutInnerLine, true);
+  assert.equal(opts?.nupSharedCutOuterBleed, true);
+  assert.equal(opts?.cutLinesExtendToMargin, false);
+  assert.equal(opts?.nupAnchor, 'bottom-left');
+  assert.equal(opts?.nupAnchorOffsetXMm, 5);
+  assert.equal(opts?.nupAnchorOffsetYMm, 2);
+  assert.equal(opts?.nupLayoutMode, 'repeat-columns');
+  assert.equal(opts?.nupCopies, 3);
+  assert.equal(opts?.printerMarginMm, 10);
+  assert.equal(opts?.cutLineStyle, 'dash-dot');
+  assert.equal(opts?.cutLineWidthPt, 0.4);
+  assert.equal(opts?.creepMode, 'shift-content');
+
+  // Read-only sync + active A4/cut defaults exposed in get_project_summary / getState()
   const sumRes = await controller.call('get_project_summary');
   assert.equal(sumRes.ok, true);
   if (sumRes.ok) {
     const snap = sumRes.result as {
       sync: { state: string; linkedToCloud: boolean; dirtyPagesCount: number; conflictCount: number };
+      project: { creepMode: string; nupCutMode: string; nupLayoutMode: string; nupCopies: number; nupAnchor: string };
     };
     assert.equal(snap.sync.state, 'local');
     assert.equal(snap.sync.linkedToCloud, false);
     assert.equal(snap.sync.dirtyPagesCount, 0);
     assert.equal(snap.sync.conflictCount, 0);
+    assert.equal(snap.project.creepMode, 'trim-width');
+    assert.equal(snap.project.nupCutMode, 'shared-cut');
+    assert.equal(snap.project.nupLayoutMode, 'repeat-columns');
+    assert.equal(snap.project.nupCopies, 4);
+    assert.equal(snap.project.nupAnchor, 'bottom-left');
   }
 
   // Subscriber notifications fire cleanly

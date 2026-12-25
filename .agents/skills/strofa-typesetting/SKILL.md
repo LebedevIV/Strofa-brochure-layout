@@ -4,7 +4,7 @@ description: Typeset, structure, format (A5–A9), import manuscripts, split pag
 compatibility: Runs in any browser hosting Strofa (web app, GitHub Pages docs/index.html, or offline strofa-standalone.html) via WebMCP or window.strofa JS API.
 metadata:
   author: Strofa
-  version: "1.1.0"
+  version: "1.2.0"
   protocol: strofa.agent.v1
 ---
 

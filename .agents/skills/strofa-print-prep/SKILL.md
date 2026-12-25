@@ -4,7 +4,7 @@ description: Prepare poetry chapbooks for accurate double-sided A4 printing, sad
 compatibility: Runs in any browser hosting Strofa (web app, GitHub Pages docs/index.html, or offline strofa-standalone.html) via WebMCP or window.strofa JS API.
 metadata:
   author: Strofa
-  version: "1.1.0"
+  version: "1.2.0"
   protocol: strofa.agent.v1
 ---
 
@@ -23,6 +23,24 @@ Use this skill to move a finished chapbook safely from screen layout to double-s
    - Saddle-stitch sheet order, centerfold, and creep offsets (default **Model 2 `trim-width`** narrows inner spreads instead of shifting text; resize default is **`reflow`**; live mm margins also appear in the editor's **«Поля и вылет»** mode).
    - How many spreads fit per landscape A4 sheet (`a4DuplexPlan`: A9 = 9/A4, A8 = 4/A4, A7 = 2/A4 rotated 90°, A6 = 1/A4 centered).
    - Cutting & placement defaults in `A4FitStudioPanel`: **`nupCutMode: "shared-cut"`** (flush zero-gap single cut, saved `bleedMm`/`nupGapMm` preserved for switching back to `"with-bleed"`), optional **`nupSharedCutInnerLine`** (deduplicated ultra-thin seam line, default `false`), optional **`nupSharedCutOuterBleed`** (outer-perimeter bleed only via PDF clip, default `false`), **`cutLinesExtendToMargin: true`** (guides reach A4 printable bounds without crossing artwork/bleed), **`nupAnchor: "center"`** (or corner anchor defaulting to `"bottom-left"` `0/0` mm with mirrored back), and layout modes **`repeat-columns`** (identical copies per column/row, zero staircase), **`strip`** (default for 1 copy), and **`grid`**.
+   - As of `v1.2.0`, `get_imposition_plan` returns the live `computeA4SheetsLayout()` result (including active `cutMode`, `creepMode`, `layoutMode`, `copies`, `totalCopiesPrinted`, `anchor`, `gapMm`, `fillPercent`, and `hasAnyStepEdge`).
+
+To configure these persistently (via Undo/Redo) before exporting, call `update_booklet_settings`:
+```json
+{
+  "creepMode": "trim-width",
+  "resizeStrategy": "reflow",
+  "nupCutMode": "shared-cut",
+  "nupSharedCutInnerLine": false,
+  "nupSharedCutOuterBleed": false,
+  "cutLinesExtendToMargin": true,
+  "nupLayoutMode": "repeat-columns",
+  "nupCopies": 4,
+  "nupAnchor": "bottom-left",
+  "nupAnchorOffsetXMm": 0,
+  "nupAnchorOffsetYMm": 0
+}
+```
 
 ## 2. Two-Step Calibration for Manual Duplex A4 Printing
 Before printing the entire booklet stack:
@@ -42,7 +60,7 @@ Before printing the entire booklet stack:
 3. If the back side drifts horizontally or vertically, pass `duplexOffsetXMm` / `duplexOffsetYMm` (mm, `-15..+15`) on subsequent exports.
 
 ## 3. Production Export Options
-- **Full duplex PDF (with embedded project source)**: `format: "smart-pdf"`, `embedProjectSource: true`, `sideFilter: "all"`.
+- **Full duplex PDF (with embedded project source)**: `format: "smart-pdf"`, `embedProjectSource: true`, `sideFilter: "all"`. Any A4/cutting/anchor fields (`nupCutMode`, `nupSharedCutInnerLine`, `nupSharedCutOuterBleed`, `nupLayoutMode`, `nupCopies`, `nupAnchor`, `nupAnchorOffsetXMm`, `nupAnchorOffsetYMm`, `cutLinesExtendToMargin`, `printerMarginMm`, `nupGapMm`, `cutLineStyle`, `cutLineWidthPt`, `creepMode`) can also be passed as per-export overrides; when omitted, saved project settings apply.
 - **Two-pass manual stack printing**: run once with `sideFilter: "fronts"`, flip the printed stack following `▸`/`▲`, then run with `sideFilter: "backs"` (set `reverseBackOrder: true` if the printer outputs pages face-up).
 - **Direct print without saving a file**: `format: "print-pdf"` (falls back cleanly to PDF download in restricted mobile WebViews).
 - **Sequential proofing PDF**: `format: "single-pages-pdf"`.
