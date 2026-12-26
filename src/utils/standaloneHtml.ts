@@ -150,13 +150,41 @@ function captureSelfStandaloneTemplate(): string | null {
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <title>Строфа — Автономная студия вёрстки микрокнижек</title>
     <meta name="description" content="Полная автономная версия студии «Строфа» для вёрстки, спуска полос, 3D-просмотра, двусторонней печати A4 и экспорта поэтических микрокнижек." />
+    <meta property="og:site_name" content="Строфа" />
     <meta property="og:title" content="Строфа — Вёрстка и печать микрокнижек со стихами" />
     <meta property="og:description" content="Полная автономная версия студии «Строфа» для вёрстки, спуска полос, 3D-просмотра, двусторонней печати A4 и экспорта поэтических микрокнижек." />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Строфа — Вёрстка и печать микрокнижек со стихами" />
+    <meta name="twitter:description" content="Полная автономная версия студии «Строфа» для вёрстки, спуска полос, 3D-просмотра, двусторонней печати A4 и экспорта поэтических микрокнижек." />
     <meta name="strofa-agent-api" content="window.strofa, document.modelContext, postMessage:same-origin" />
     <link rel="alternate" type="application/json" href="./agent-tools.json" title="Strofa Agent Tools Schema" />
     <link rel="alternate" type="text/plain" href="./llms.txt" title="Strofa LLMs Guide" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "Строфа — Вёрстка и печать микрокнижек со стихами",
+        "alternateName": "Strofa",
+        "applicationCategory": "DesignApplication",
+        "operatingSystem": "All",
+        "inLanguage": "ru",
+        "description": "Полная автономная версия студии «Строфа» для WYSIWYG-вёрстки поэтических микрокнижек (A5–A9 и свой формат), работы с рукописью, автоматического спуска полос, 3D-предпросмотра, двусторонней печати на A4 и экспорта PDF, Word .docx и автономного HTML.",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "RUB"
+        },
+        "featureList": [
+          "Редактор рукописи с произвольным разделителем страниц и голосовыми командами",
+          "WYSIWYG-редактор страниц и спуск полос для брошюр на скрепке (A5–A9)",
+          "Двусторонняя раскладка на листе A4 с общим резом и калибровкой",
+          "3D-предпросмотр собранного буклета",
+          "Экспорт в умный PDF, Word (.docx) и автономный HTML",
+          "Офлайн-работа в IndexedDB и опциональная облачная синхронизация"
+        ]
+      }
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     ${fontLinks}
@@ -164,6 +192,20 @@ function captureSelfStandaloneTemplate(): string | null {
   </head>
   <body class="bg-[#F6F5F1] text-[#171717] dark:bg-[#0B0B0D] dark:text-[#EDEDEA] antialiased selection:bg-[#C85A32]/25 selection:text-inherit">
     <div id="root"></div>
+    <noscript>
+      <main>
+        <h1>Строфа — Вёрстка и печать микрокнижек со стихами</h1>
+        <p>Интерактивная веб-студия для вёрстки поэтических микрокнижек (A5–A9 и свой формат), работы с рукописью, автоматического спуска полос, двусторонней печати на A4, 3D-предпросмотра и экспорта в умный PDF, Word (.docx) и автономный HTML.</p>
+        <p>Для работы интерактивного редактора включите JavaScript в браузере. Машиночитаемая документация и описание инструментов:</p>
+        <ul>
+          <li><a href="./llms.txt">llms.txt — краткий обзор для ИИ-ассистентов</a></li>
+          <li><a href="./agent-tools.json">agent-tools.json — JSON-схема инструментов (strofa.agent.v1)</a></li>
+          <li><a href="./agent/AGENTS.md">AGENTS.md — архитектура и инварианты проекта</a></li>
+          <li><a href="./agent/strofa-typesetting-SKILL.md">Skill: strofa-typesetting — вёрстка и рукопись</a></li>
+          <li><a href="./agent/strofa-print-prep-SKILL.md">Skill: strofa-print-prep — спуск полос, печать A4 и экспорт</a></li>
+        </ul>
+      </main>
+    </noscript>
     <script>window.__STROFA_STANDALONE__ = true;</script>
     ${BUNDLE_OPEN_TAG}${safeBundleJs}</script>
   </body>
