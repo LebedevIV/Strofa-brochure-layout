@@ -733,13 +733,13 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
       </div>
 
       {/* Desktop Toolbar (>= md) */}
-      <div className="hidden md:flex shrink-0 px-6 py-2.5 border-b border-[#DDD9CE] dark:border-[#222228] bg-[#FAF9F6] dark:bg-[#101014] flex-wrap items-center justify-between gap-2.5">
-        <div className="flex flex-wrap items-center gap-2">
+      <div className="hidden md:flex shrink-0 px-4 lg:px-6 py-2 border-b border-[#DDD9CE] dark:border-[#222228] bg-[#FAF9F6] dark:bg-[#101014] flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             disabled={readingFile}
             onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-[#DDD9CE] dark:border-[#2A2A33] hover:border-[#C85A32] transition-colors cursor-pointer disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-[#DDD9CE] dark:border-[#2A2A33] hover:border-[#C85A32] transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
           >
             <Upload className="w-3.5 h-3.5 text-[#C85A32]" />
             <span>{readingFile ? 'Чтение…' : 'Загрузить файл'}</span>
@@ -749,7 +749,7 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
             type="button"
             onClick={handleLoadFromPages}
             title="Собрать текущий текст со страниц сборника в одну рукопись"
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded-lg border border-[#DDD9CE] dark:border-[#2A2A33] text-[#4A4741] dark:text-[#C5C5CE] hover:border-[#C85A32] transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded-lg border border-[#DDD9CE] dark:border-[#2A2A33] text-[#4A4741] dark:text-[#C5C5CE] hover:border-[#C85A32] transition-colors whitespace-nowrap cursor-pointer"
           >
             <RefreshCw className="w-3.5 h-3.5" />
             <span>Из страниц</span>
@@ -762,11 +762,11 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
             onMouseDown={(e) => e.preventDefault()}
             onClick={handleInsertBreak}
             title={`Вставить разрыв страницы (${activeDelimiter}) в позиции курсора (Ctrl+Enter)`}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-[#C85A32]/50 bg-[#C85A32]/10 text-[#A63F1E] dark:text-[#F49A74] hover:bg-[#C85A32]/18 transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-[#C85A32]/50 bg-[#C85A32]/10 text-[#A63F1E] dark:text-[#F49A74] hover:bg-[#C85A32]/18 transition-colors whitespace-nowrap cursor-pointer"
           >
             <Scissors className="w-3.5 h-3.5" />
             <span>Разрыв страницы</span>
-            <span className="hidden lg:inline font-mono-tabular text-[10px] opacity-75">Ctrl+↵</span>
+            <span className="hidden 2xl:inline font-mono-tabular text-[10px] opacity-75">Ctrl+↵</span>
           </button>
 
           <button
@@ -774,7 +774,7 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
             onMouseDown={(e) => e.preventDefault()}
             onClick={handleRemoveBreak}
             title={`Убрать ближайший разделитель ${activeDelimiter} и объединить тексты`}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded-lg border border-[#DDD9CE] dark:border-[#2A2A33] text-[#4A4741] dark:text-[#C5C5CE] hover:border-[#C85A32] transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded-lg border border-[#DDD9CE] dark:border-[#2A2A33] text-[#4A4741] dark:text-[#C5C5CE] hover:border-[#C85A32] transition-colors whitespace-nowrap cursor-pointer"
           >
             <Merge className="w-3.5 h-3.5" />
             <span>Убрать разрыв</span>
@@ -784,7 +784,7 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
             className="inline-flex items-center gap-1.5 text-xs text-[#6B6760] dark:text-[#9A9AA6]"
             title="Последовательность символов на отдельной строке, по которой текст автоматически разбивается на страницы"
           >
-            <span className="hidden xl:inline">Делить по:</span>
+            <span className="hidden 2xl:inline">Делить по:</span>
             <input
               type="text"
               aria-label="Символы-разделители страниц"
@@ -792,7 +792,7 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
               onChange={(e) => handleDelimiterChange(e.target.value)}
               maxLength={32}
               placeholder="---"
-              className="w-20 px-2 py-1.5 font-mono-tabular text-xs rounded-lg border border-[#DDD9CE] dark:border-[#2A2A33] bg-white dark:bg-[#16161D] text-[#171717] dark:text-[#EDEDEA] focus:outline-none focus:border-[#C85A32]"
+              className="w-16 px-2 py-1.5 font-mono-tabular text-xs rounded-lg border border-[#DDD9CE] dark:border-[#2A2A33] bg-white dark:bg-[#16161D] text-[#171717] dark:text-[#EDEDEA] focus:outline-none focus:border-[#C85A32]"
             />
           </label>
 
@@ -844,7 +844,7 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
           <select
             aria-label="Режим переноса рукописи"
             value={mode}
@@ -855,7 +855,7 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
             <option value="append">Добавить в конец</option>
           </select>
 
-          <label className="inline-flex items-center gap-2 text-xs text-[#5C5952] dark:text-[#A1A1AE] cursor-pointer select-none">
+          <label className="inline-flex items-center gap-1.5 text-xs text-[#5C5952] dark:text-[#A1A1AE] cursor-pointer select-none whitespace-nowrap">
             <span className="relative inline-flex items-center">
               <input
                 type="checkbox"
@@ -874,10 +874,10 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
             type="button"
             disabled={blocks.length === 0}
             onClick={() => applyToBooklet(false)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-lg bg-[#C85A32] text-white hover:bg-[#B24B26] disabled:opacity-45 transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-[#C85A32] text-white hover:bg-[#B24B26] disabled:opacity-45 transition-colors whitespace-nowrap cursor-pointer"
           >
             {isDirty ? <ArrowUpToLine className="w-3.5 h-3.5" /> : <Check className="w-3.5 h-3.5" />}
-            <span>Применить в макет ({blocks.length})</span>
+            <span>Применить ({blocks.length})</span>
           </button>
         </div>
       </div>

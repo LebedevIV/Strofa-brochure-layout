@@ -133,7 +133,7 @@ export async function requestServerVoiceCommand(payload: {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     },
-    12000
+    20000
   );
   if (!res.ok || !res.data) {
     throw new Error(res.rawError || 'Не удалось обработать команду через Gemini.');

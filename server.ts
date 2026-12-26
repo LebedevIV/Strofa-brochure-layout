@@ -353,7 +353,7 @@ async function createApp() {
           system_instruction: systemInstruction,
           input: `Контекст: ${JSON.stringify(context)}\nКоманда пользователя: ${transcript}`,
           store: false,
-          generation_config: { thinking_level: 'low' },
+          generation_config: { thinking_level: 'minimal' },
           response_format: {
             type: 'text',
             mime_type: 'application/json',
