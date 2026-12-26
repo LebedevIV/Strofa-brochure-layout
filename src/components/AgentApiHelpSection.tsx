@@ -142,7 +142,9 @@ export const AgentApiHelpSection: React.FC = () => {
             JSON-RPC мост <code className="font-mono-tabular text-[11px]">{STROFA_AGENT_PROTOCOL}</code>{' '}
             принимает только same-origin. Файлы{' '}
             <code className="font-mono-tabular text-[11px] inline-block">/agent-tools.json</code> и{' '}
-            <code className="font-mono-tabular text-[11px]">/llms.txt</code> открыты для автопоиска.
+            <code className="font-mono-tabular text-[11px]">/llms.txt</code> открыты для автопоиска,
+            а в HTML добавлены <code className="font-mono-tabular text-[11px]">JSON-LD</code> и{' '}
+            <code className="font-mono-tabular text-[11px]">&lt;noscript&gt;</code>-ссылки на скилы.
           </p>
         </div>
       </div>

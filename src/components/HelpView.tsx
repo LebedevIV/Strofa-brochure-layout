@@ -217,7 +217,7 @@ export const HelpView: React.FC<HelpViewProps> = ({
               Справка по вёрстке и печати в «Строфе»
             </h1>
             <p className="text-sm text-[#5C5952] dark:text-[#A1A1AE] leading-relaxed">
-              Всё о создании карманных поэтических микрокнижек (страницы A5–A9): WYSIWYG-набор и иллюстрации, пакетный импорт рукописей, спуск в накидку (Модель 2, «Копии в столбец»), печать на A4 в режиме «Один рез (встык)» с направляющими до границ печати, привязкой к углу, метками ▸/⊕ и калибровкой X/Y, прямая печать, 3D-проверка, умный PDF, Word (.docx) и автономная HTML-копия.
+              Начните со сквозного примера сборки макета A7 с нуля, а затем обращайтесь к разделам по мере надобности: вкладка «Рукопись» со своим разделителем и AI-разбивкой, WYSIWYG-редактор и иллюстрации, голосовое управление, спуск в накидку (Модель 2, «Копии в столбец»), печать на A4 («Один рез (встык)», метки ▸/⊕, калибровка X/Y), 3D-проверка, умный PDF, Word (.docx), автосинхронизация и HTML-копия.
             </p>
           </div>
 
@@ -336,6 +336,14 @@ export const HelpView: React.FC<HelpViewProps> = ({
               <div className="text-xs font-semibold text-[#6B6760] dark:text-[#8E8E9B]">
                 Быстрый переход
               </div>
+              <button
+                type="button"
+                onClick={() => scrollToChapter('walkthrough')}
+                className="w-full flex items-center gap-2 px-3 py-2 text-xs rounded-lg border border-[#C85A32]/50 bg-[#C85A32]/8 text-[#9E411F] dark:text-[#F29C78] hover:border-[#C85A32] transition-colors font-medium cursor-pointer"
+              >
+                <Lightbulb className="w-3.5 h-3.5 text-[#C85A32] shrink-0" />
+                <span>Сквозной пример A7</span>
+              </button>
               <button
                 type="button"
                 onClick={onJumpToEditor}
