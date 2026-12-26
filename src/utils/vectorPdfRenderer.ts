@@ -1,6 +1,6 @@
 import type { jsPDF } from 'jspdf';
 import type { BookletSettings, ChapbookPage } from '../types/chapbook';
-import { computePrintGeometry, resolvePageStyle } from './imposition';
+import { computePrintGeometry, resolvePageMargins, resolvePageStyle } from './imposition';
 import { resolveVectorPdfFontName } from './vectorPdfFonts';
 
 function hexToRgb(hex: string): [number, number, number] {
@@ -204,24 +204,25 @@ export function renderChapbookPageToVectorPdf(
     }
   }
 
-  // 3. Margins with saddle-stitch creep compensation
+  // 3. Margins with per-page overrides and saddle-stitch creep compensation
+  const margins = resolvePageMargins(page, settings);
   const marginLeftMm =
     placement.side === 'left'
-      ? Math.max(3, settings.marginOuterMm + creepMm)
-      : Math.max(3, settings.marginInnerMm - creepMm);
+      ? Math.max(3, margins.outerMm + creepMm)
+      : Math.max(3, margins.innerMm - creepMm);
   const marginRightMm =
     placement.side === 'left'
-      ? Math.max(3, settings.marginInnerMm - creepMm)
-      : Math.max(3, settings.marginOuterMm + creepMm);
+      ? Math.max(3, margins.innerMm - creepMm)
+      : Math.max(3, margins.outerMm + creepMm);
 
   const contentX = trimX + marginLeftMm;
-  const contentY = trimY + settings.marginTopMm;
+  const contentY = trimY + margins.topMm;
   const contentW = Math.max(12, trimW - marginLeftMm - marginRightMm);
-  const contentH = Math.max(14, trimH - settings.marginTopMm - settings.marginBottomMm);
+  const contentH = Math.max(14, trimH - margins.topMm - margins.bottomMm);
 
   // 4. Decorative vector double hairline frame
   if (resolved.ornament === 'frame') {
-    const inset = Math.min(settings.marginOuterMm, settings.marginTopMm) * 0.65;
+    const inset = Math.min(margins.outerMm, margins.topMm) * 0.65;
     const fx = trimX + inset;
     const fy = trimY + inset;
     const fw = trimW - inset * 2;
@@ -241,7 +242,7 @@ export function renderChapbookPageToVectorPdf(
     doc.setFont(pdfFont, 'italic');
     doc.setFontSize(headerPt);
     doc.setTextColor(...blendRgb(inkRgb, bgRgb, 0.58));
-    const headerY = trimY + Math.max(3, settings.marginTopMm * 0.48) + ptToMm(headerPt) * 0.75;
+    const headerY = trimY + Math.max(3, margins.topMm * 0.48) + ptToMm(headerPt) * 0.75;
     if (placement.side === 'left') {
       doc.text(resolved.headerText.trim(), contentX, headerY, { align: 'left', maxWidth: contentW });
     } else {
@@ -514,7 +515,7 @@ export function renderChapbookPageToVectorPdf(
   }
 
   // 7. Page Number or Global Footer
-  const footerY = trimY + trimH - Math.max(3.2, settings.marginBottomMm * 0.44);
+  const footerY = trimY + trimH - Math.max(3.2, margins.bottomMm * 0.44);
   if (resolved.showPageNumber) {
     const numPt = Math.min(8.5, Math.max(6, bodyPt * 0.82));
     doc.setFont(pdfFont, 'normal');

@@ -1,4 +1,4 @@
-export const STROFA_AGENT_API_VERSION = '1.2.0';
+export const STROFA_AGENT_API_VERSION = '1.3.0';
 export const STROFA_AGENT_PROTOCOL = 'strofa.agent.v1';
 
 export type AgentToolCategory = 'read' | 'edit' | 'navigate' | 'export';
@@ -52,7 +52,7 @@ export const AGENT_TOOL_DEFINITIONS: readonly AgentToolDefinition[] = [
     title: 'Сводка текущего проекта',
     category: 'read',
     description:
-      'Returns metadata, geometry (page size, sheet size, bleed, creep, active A4 cut/layout/anchor defaults), page counts, active view, Undo/Redo state, and read-only offline/cloud mirror sync status.',
+      'Returns metadata, geometry (page size, sheet size, bleed, creep, active A4 cut/layout/anchor/cut-line/edge-as-cut defaults), page counts, active view, Undo/Redo state, and read-only offline/cloud mirror sync status.',
     readOnly: true,
     usesUndoHistory: false,
     inputSchema: {
@@ -115,7 +115,7 @@ export const AGENT_TOOL_DEFINITIONS: readonly AgentToolDefinition[] = [
     title: 'План спуска полос и раскладки на A4',
     category: 'read',
     description:
-      'Returns the saddle-stitch sheet imposition (front/back pairs, creep offset, centerfold) and live A4 duplex N-up layout metrics matching the active creepMode, nupCutMode, layoutMode, copies, printerMarginMm, and anchor settings.',
+      'Returns the saddle-stitch sheet imposition (front/back pairs, creep offset, centerfold) and live A4 duplex N-up layout metrics matching the active creepMode, nupCutMode, cutLineStyle, cutLineGapPt, layoutMode, copies, printerMarginMm, nupUsePrinterMarginsAsPageMargins (plus live printerEdgeSafety report when enabled), and anchor settings.',
     readOnly: true,
     usesUndoHistory: false,
     inputSchema: {
@@ -334,7 +334,7 @@ export const AGENT_TOOL_DEFINITIONS: readonly AgentToolDefinition[] = [
     title: 'Оформление конкретной страницы',
     category: 'edit',
     description:
-      'Applies validated style overrides (font, size, lineHeight, alignment, ornament, colors, dropCap, header) or resets overrides to booklet defaults.',
+      'Applies validated style overrides (font, size, lineHeight, alignment, ornament, colors, dropCap, header, per-page marginTopMm/Bottom/Inner/Outer protected from global edits and highlighted on canvas) or resets all overrides / only margins back to booklet defaults.',
     readOnly: false,
     usesUndoHistory: true,
     inputSchema: {
@@ -349,6 +349,10 @@ export const AGENT_TOOL_DEFINITIONS: readonly AgentToolDefinition[] = [
         reset: {
           type: 'boolean',
           description: 'When true, clears all per-page style overrides.',
+        },
+        resetMargins: {
+          type: 'boolean',
+          description: 'When true, resets only per-page margin overrides back to booklet defaults.',
         },
         style: {
           type: 'object',
@@ -370,6 +374,10 @@ export const AGENT_TOOL_DEFINITIONS: readonly AgentToolDefinition[] = [
             customHeader: { type: 'string', description: 'Custom running header text.', maxLength: 120 },
             letterSpacingEm: { type: 'number', description: 'Letter spacing in em.', minimum: -0.05, maximum: 0.3 },
             dropCap: { type: 'boolean', description: 'Enable decorative drop cap on first stanza line.' },
+            marginTopMm: { type: 'number', description: 'Per-page top margin override in mm (0..60).', minimum: 0, maximum: 60 },
+            marginBottomMm: { type: 'number', description: 'Per-page bottom margin override in mm (0..60).', minimum: 0, maximum: 60 },
+            marginInnerMm: { type: 'number', description: 'Per-page inner (spine) margin override in mm (0..60).', minimum: 0, maximum: 60 },
+            marginOuterMm: { type: 'number', description: 'Per-page outer edge margin override in mm (0..60).', minimum: 0, maximum: 60 },
           },
         },
       },
@@ -382,7 +390,7 @@ export const AGENT_TOOL_DEFINITIONS: readonly AgentToolDefinition[] = [
     title: 'Общие настройки макета и полей',
     category: 'edit',
     description:
-      'Updates booklet-wide typography, margins (mm), bleed, creep (Model 2 trim-width / Model 1 shift-content), A4 resize strategy, cutting mode (shared-cut / with-bleed), cut guides, layout mode (repeat-columns / strip / grid), anchor, header/footer text, or paper tint through Undo/Redo.',
+      'Updates booklet-wide typography, margins (mm; does not overwrite per-page margin overrides), bleed, creep (Model 2 trim-width / Model 1 shift-content), A4 resize strategy, cutting mode (shared-cut / with-bleed), cut line style/width/gap (default dense dotted 0.45 pt / 0.9 pt; legacy dashed migrated to v2 dotted), edge-as-cut mode (nupUsePrinterMarginsAsPageMargins), cut guides, layout mode (repeat-columns / strip / grid), anchor, header/footer text, or paper tint through Undo/Redo.',
     readOnly: false,
     usesUndoHistory: true,
     inputSchema: {
@@ -422,10 +430,12 @@ export const AGENT_TOOL_DEFINITIONS: readonly AgentToolDefinition[] = [
         nupSharedCutOuterBleed: { type: 'boolean', description: 'Keep bleed only along the outer perimeter of the block in shared-cut mode (default false).' },
         cutLineStyle: {
           type: 'string',
-          description: 'Cut guide style on A4 sheets.',
-          enum: ['dashed', 'dash-dot', 'solid', 'corner-ticks', 'none'],
+          description: 'Cut guide style on A4 sheets (default: dense dotted).',
+          enum: ['dotted', 'dashed', 'dash-dot', 'solid', 'corner-ticks', 'none'],
         },
-        cutLineWidthPt: { type: 'number', description: 'Cut guide stroke thickness in pt (0.1..1.2, default 0.3).', minimum: 0.1, maximum: 1.2 },
+        cutLineWidthPt: { type: 'number', description: 'Cut guide stroke thickness in pt (0.1..1.2, default 0.45 for dotted).', minimum: 0.1, maximum: 1.2 },
+        cutLineGapPt: { type: 'number', description: 'Spacing between dots or dashes in pt (0.4..8, default 0.9 for dotted).', minimum: 0.4, maximum: 8 },
+        nupUsePrinterMarginsAsPageMargins: { type: 'boolean', description: 'Place A4 block flush to paper edge so factory edges serve as cuts and printer margins act as page margins (default false).' },
         cutLinesExtendToMargin: { type: 'boolean', description: 'Extend cut guides from block corners to A4 printable margin (default true).' },
         nupAnchor: {
           type: 'string',
@@ -696,13 +706,23 @@ export const AGENT_TOOL_DEFINITIONS: readonly AgentToolDefinition[] = [
         cutLineStyle: {
           type: 'string',
           description: 'Optional A4 cut guide style override.',
-          enum: ['dashed', 'dash-dot', 'solid', 'corner-ticks', 'none'],
+          enum: ['dotted', 'dashed', 'dash-dot', 'solid', 'corner-ticks', 'none'],
         },
         cutLineWidthPt: {
           type: 'number',
           description: 'Optional cut guide stroke width override in pt (0.1..1.2).',
           minimum: 0.1,
           maximum: 1.2,
+        },
+        cutLineGapPt: {
+          type: 'number',
+          description: 'Optional spacing between dots or dashes override in pt (0.4..8).',
+          minimum: 0.4,
+          maximum: 8,
+        },
+        nupUsePrinterMarginsAsPageMargins: {
+          type: 'boolean',
+          description: 'Optional override to place A4 block flush to paper edge (factory edge = cut).',
         },
         cutLinesExtendToMargin: {
           type: 'boolean',
@@ -919,7 +939,7 @@ export function buildAgentManifest(): AgentManifest {
     version: STROFA_AGENT_API_VERSION,
     name: 'Strofa Poetry Chapbook Studio',
     description:
-      'Client-side WYSIWYG poetry micro-booklet studio (A5–A9 page-first formats, Manuscript break editor, live mm margin/bleed guides, IndexedDB ↔ Firestore offline-first mirror sync, saddle-stitch imposition with Model 2 trim-width creep and reflow resize, A4 duplex N-up with repeat-columns/strip/grid, shared-cut flush mode, extended cut guides to printable margin, center/corner anchor, feed/registration marks and X/Y calibration, direct print, Smart PDF, Word .docx, GitHub Pages hosting, and self-contained HTML export).',
+      'Client-side WYSIWYG poetry micro-booklet studio (A5–A9 page-first formats, Manuscript break editor, per-page margin overrides with bold canvas highlight and reset, live mm margin/bleed guides, IndexedDB ↔ Firestore offline-first mirror sync, saddle-stitch imposition with Model 2 trim-width creep and reflow resize, A4 duplex N-up with repeat-columns/strip/grid, shared-cut flush mode, dense dotted cut lines with configurable spacing and named local default presets, printer margin calibration test sheet, edge-as-cut mode with safety analysis, extended cut guides to printable margin, center/corner anchor, feed/registration marks and X/Y calibration, direct print, Smart PDF, Word .docx, GitHub Pages hosting, and self-contained HTML export).',
     transports: {
       webmcp: ['document.modelContext.registerTool', 'navigator.modelContext.registerTool'],
       windowGlobal: 'window.strofa',

@@ -4,7 +4,7 @@ description: Typeset, structure, format (A5–A9), import manuscripts, split pag
 compatibility: Runs in any browser hosting Strofa (web app, GitHub Pages docs/index.html, or offline strofa-standalone.html) via WebMCP or window.strofa JS API.
 metadata:
   author: Strofa
-  version: "1.2.0"
+  version: "1.3.0"
   protocol: strofa.agent.v1
 ---
 
@@ -37,8 +37,8 @@ You are controlling **«Строфа»**, a Russian poetry chapbook typesetting 
 - Once confirmed, call `import_manuscript` with `dryRun: false`.
 - When the human wants to interactively split a long manuscript at the cursor, navigate to `{ tab: "manuscript" }`: humans can insert/remove `---` page breaks with `Ctrl+Enter` (preserving cursor and scroll position), merge cards, use local Undo/Redo, and on mobile use the compact single-row toolbar (`Ещё` menu).
 - For individual edits (cover, title page, epigraph, colophon, poem tweaks), call `update_page` with `{ pageNumber, kind?, title?, epigraph?, body?, footerNote? }`.
-- For per-page visual polish (drop caps, ornaments, alignment, font size, colors), call `set_page_style` (or `{ pageNumber, reset: true }` to revert to global defaults).
-- For booklet-wide margins, fonts, running headers, or paper tint, call `update_booklet_settings`.
+- For per-page visual polish (drop caps, ornaments, alignment, font size, colors, or individual `marginTopMm` / `marginBottomMm` / `marginInnerMm` / `marginOuterMm`), call `set_page_style`. Individual page margins are protected from global `update_booklet_settings` edits and brightly highlighted on the canvas (`●` bold terracotta pill); call `set_page_style` with `{ pageNumber, resetMargins: true }` to reset only margins back to booklet defaults, or `{ pageNumber, reset: true }` to reset all per-page overrides.
+- For booklet-wide margins, fonts, running headers, or paper tint, call `update_booklet_settings` (existing per-page margin overrides are preserved).
 
 ### 4. Validate layout & show the human
 1. Call `run_preflight` with `{ renderEngine: "vector", includeBleed: true }`.

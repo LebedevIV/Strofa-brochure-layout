@@ -152,7 +152,7 @@ export const PAPER_TINTS: PaperTintPreset[] = [
   { hex: '#18181B', label: 'Ночной графит', defaultInk: '#EAE6DC' },
 ];
 
-export type CutLineStyle = 'dashed' | 'dash-dot' | 'solid' | 'corner-ticks' | 'none';
+export type CutLineStyle = 'dotted' | 'dashed' | 'dash-dot' | 'solid' | 'corner-ticks' | 'none';
 export type CreepMode = 'shift-content' | 'trim-width';
 export type A4ResizeStrategy = 'pad-margins' | 'reflow';
 export type A4LayoutMode = 'repeat-columns' | 'strip' | 'grid';
@@ -174,10 +174,13 @@ export interface BookletSettings {
   showCropMarks: boolean;
   showFoldLine: boolean;
   showPageNumbers: boolean;
-  cutLineStyle?: CutLineStyle; // Cut guide style on A4 sheets (default: 'dashed')
-  cutLineWidthPt?: number; // Cut guide thickness in pt (0.1..1.2, default: 0.3)
+  cutLineStyle?: CutLineStyle; // Cut guide style on A4 sheets (default: 'dotted')
+  cutLineWidthPt?: number; // Cut guide thickness in pt (0.1..1.2, default: 0.45 for dotted / 0.3 otherwise)
+  cutLineGapPt?: number; // Spacing between dots/dashes in pt (0.4..8, default: 0.9 for dotted)
+  cutLineStyleVersion?: number; // 2 = explicit post-migration style choice; unset migrates legacy 'dashed' to 'dotted'
   cutLinesExtendToMargin?: boolean; // Extend cut guides from spreads to printable area boundary (default: true)
   printerMarginMm?: number; // Safe printer margin on A4 (0..25 mm, default: 8)
+  nupUsePrinterMarginsAsPageMargins?: boolean; // Allow slot edges flush to A4 (0mm) using printer margins as white page margins
   nupGapMm?: number; // Gap between spreads on A4 (0..12 mm; 0 = flush / встык)
   nupStripMode?: boolean; // Pack variable-width spreads in one horizontal row on landscape A4 (no staircase)
   nupLayoutMode?: A4LayoutMode; // 'repeat-columns' | 'strip' | 'grid' (takes precedence over nupStripMode)
@@ -219,6 +222,10 @@ export interface PageStyleOverrides {
   customHeader?: string;
   letterSpacingEm?: number;
   dropCap?: boolean;
+  marginTopMm?: number;
+  marginBottomMm?: number;
+  marginInnerMm?: number;
+  marginOuterMm?: number;
 }
 
 export type IllustrationPlacement = 'top' | 'bottom' | 'background' | 'full-bleed';
@@ -305,8 +312,10 @@ export interface PdfExportOptions {
   sideFilter?: PrintSideFilter;
   cutLineStyle?: CutLineStyle;
   cutLineWidthPt?: number;
+  cutLineGapPt?: number;
   cutLinesExtendToMargin?: boolean;
   printerMarginMm?: number;
+  nupUsePrinterMarginsAsPageMargins?: boolean;
   nupGapMm?: number;
   nupStripMode?: boolean;
   nupLayoutMode?: A4LayoutMode;

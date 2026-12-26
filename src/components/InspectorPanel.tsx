@@ -22,7 +22,7 @@ import {
   type TextAlign,
   type VerticalAlign,
 } from '../types/chapbook';
-import { resolvePageStyle } from '../utils/imposition';
+import { clampNumber, resolvePageMargins, resolvePageStyle } from '../utils/imposition';
 import { computeIllustrationDpi } from '../utils/preflight';
 import {
   FormatAndVolumeControls,
@@ -171,14 +171,25 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   const illustrationInputRef = useRef<HTMLInputElement | null>(null);
 
   const resolved = resolvePageStyle(activePage, settings);
+  const pageMargins = resolvePageMargins(activePage, settings);
   const illustrationDpi = activePage.illustration
-    ? computeIllustrationDpi(activePage.illustration, settings)
+    ? computeIllustrationDpi(activePage.illustration, settings, activePage)
     : null;
 
   const updateStyle = (patch: Partial<PageStyleOverrides>) => {
     onUpdatePage(activePage.pageNumber, {
       style: { ...activePage.style, ...patch },
     });
+  };
+
+  type MarginOverrideKey = 'marginTopMm' | 'marginBottomMm' | 'marginInnerMm' | 'marginOuterMm';
+
+  const resetMarginKeys = (keys: MarginOverrideKey[]) => {
+    const next: PageStyleOverrides = { ...activePage.style };
+    for (const k of keys) {
+      delete next[k];
+    }
+    onUpdatePage(activePage.pageNumber, { style: next });
   };
 
   const updateIllustration = (patch: Partial<PageIllustration>) => {
@@ -277,6 +288,127 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   </button>
                 ))}
               </div>
+            </section>
+
+            {/* Per-Page Margins (overrides protect page from global margin changes until reset) */}
+            <section className="space-y-2.5 pt-4 border-t border-[#E6E3DA] dark:border-[#222228]">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-xs font-semibold text-[#3C3A35] dark:text-[#D4D4DC]">
+                  Поля этой страницы (мм)
+                </h2>
+                {pageMargins.hasAnyOverride && (
+                  <button
+                    type="button"
+                    data-testid="reset-all-page-margins"
+                    onClick={() =>
+                      resetMarginKeys([
+                        'marginTopMm',
+                        'marginBottomMm',
+                        'marginInnerMm',
+                        'marginOuterMm',
+                      ])
+                    }
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-[#B83A14] dark:text-[#FF9566] hover:underline transition-colors cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>Сбросить поля</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                {(
+                  [
+                    {
+                      key: 'marginTopMm' as MarginOverrideKey,
+                      label: 'Верхнее',
+                      value: pageMargins.topMm,
+                      docDefault: settings.marginTopMm,
+                      isOverridden: pageMargins.overridden.top,
+                    },
+                    {
+                      key: 'marginBottomMm' as MarginOverrideKey,
+                      label: 'Нижнее',
+                      value: pageMargins.bottomMm,
+                      docDefault: settings.marginBottomMm,
+                      isOverridden: pageMargins.overridden.bottom,
+                    },
+                    {
+                      key: 'marginInnerMm' as MarginOverrideKey,
+                      label: 'Корешок',
+                      value: pageMargins.innerMm,
+                      docDefault: settings.marginInnerMm,
+                      isOverridden: pageMargins.overridden.inner,
+                    },
+                    {
+                      key: 'marginOuterMm' as MarginOverrideKey,
+                      label: 'Внешнее',
+                      value: pageMargins.outerMm,
+                      docDefault: settings.marginOuterMm,
+                      isOverridden: pageMargins.overridden.outer,
+                    },
+                  ] as const
+                ).map((field) => (
+                  <div
+                    key={field.key}
+                    className={`rounded-lg border p-2 transition-colors ${
+                      field.isOverridden
+                        ? 'border-[#C85A32] bg-[#FFF1EB] dark:bg-[#331B12]'
+                        : 'border-[#DDD9CE] dark:border-[#2B2B34] bg-white dark:bg-[#1A1A20]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1 mb-1">
+                      <label
+                        htmlFor={`page-${field.key}`}
+                        className={`text-[11px] leading-tight ${
+                          field.isOverridden
+                            ? 'font-bold text-[#B83A14] dark:text-[#FF9566]'
+                            : 'text-[#6B6760] dark:text-[#9A9AA6]'
+                        }`}
+                      >
+                        {field.isOverridden ? '● ' : ''}
+                        {field.label}
+                      </label>
+                      {field.isOverridden && (
+                        <button
+                          type="button"
+                          onClick={() => resetMarginKeys([field.key])}
+                          title={`Сбросить до общего (${field.docDefault} мм)`}
+                          aria-label={`Сбросить ${field.label.toLowerCase()} поле до общего`}
+                          className="p-0.5 rounded text-[#B83A14] dark:text-[#FF9566] hover:bg-[#C85A32]/15 cursor-pointer"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                    <input
+                      id={`page-${field.key}`}
+                      type="number"
+                      min={0}
+                      max={60}
+                      step={0.5}
+                      value={field.value}
+                      onChange={(e) => {
+                        const raw = parseFloat(e.target.value);
+                        if (!Number.isFinite(raw)) return;
+                        const val = Number(clampNumber(raw, 0, 60).toFixed(1));
+                        updateStyle({ [field.key]: val });
+                      }}
+                      className={`w-full bg-transparent text-xs font-mono-tabular outline-none ${
+                        field.isOverridden
+                          ? 'font-bold text-[#8E2A0B] dark:text-[#FFB08C]'
+                          : 'text-[#171717] dark:text-[#EDEDEA]'
+                      }`}
+                    />
+                  </div>
+                ))}
+              </div>
+
+              <p className="text-[10.5px] leading-snug text-[#6B6760] dark:text-[#8E8E98]">
+                {pageMargins.hasAnyOverride
+                  ? 'Выделенные поля заданы индивидуально — общие поля документа их не перезапишут, пока не сбросите.'
+                  : 'Сейчас используются общие поля документа. Любое изменение здесь закрепит поле только за этой страницей.'}
+              </p>
             </section>
 
             {/* Per-Page Typography */}

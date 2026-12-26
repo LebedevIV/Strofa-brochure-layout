@@ -9,7 +9,7 @@ import {
   convertMillimetersToTwip,
 } from 'docx';
 import type { ChapbookPage, ChapbookProject, PageIllustration } from '../types/chapbook';
-import { computePrintGeometry, resolvePageStyle } from './imposition';
+import { computePrintGeometry, resolvePageMargins, resolvePageStyle } from './imposition';
 
 function cleanHex(hex: string | undefined, fallback = '1D1B18'): string {
   if (!hex) return fallback;
@@ -250,45 +250,66 @@ function buildPageParagraphs(
 export function buildChapbookDocxDocument(project: ChapbookProject): Document {
   const geom = computePrintGeometry(project.settings, { includeBleed: false });
   const { settings } = project;
-  const contentWidthMm = Math.max(18, geom.pageWidthMm - settings.marginInnerMm - settings.marginOuterMm);
-  const contentHeightMm = Math.max(20, geom.pageHeightMm - settings.marginTopMm - settings.marginBottomMm);
 
-  const children: Paragraph[] = [];
+  const sections: Array<{
+    properties: {
+      page: {
+        size: { width: number; height: number };
+        margin: { top: number; bottom: number; left: number; right: number };
+      };
+    };
+    children: Paragraph[];
+  }> = [];
+
+  let currentKey = '';
+  let currentChildren: Paragraph[] = [];
+  let currentMargins = resolvePageMargins({ style: {} }, settings);
+
+  const flushSection = () => {
+    if (currentChildren.length === 0) return;
+    sections.push({
+      properties: {
+        page: {
+          size: {
+            width: convertMillimetersToTwip(geom.pageWidthMm),
+            height: convertMillimetersToTwip(geom.pageHeightMm),
+          },
+          margin: {
+            top: convertMillimetersToTwip(currentMargins.topMm),
+            bottom: convertMillimetersToTwip(currentMargins.bottomMm),
+            left: convertMillimetersToTwip(currentMargins.innerMm),
+            right: convertMillimetersToTwip(currentMargins.outerMm),
+          },
+        },
+      },
+      children: currentChildren,
+    });
+    currentChildren = [];
+  };
+
   for (let i = 0; i < project.pages.length; i += 1) {
-    children.push(
-      ...buildPageParagraphs(
-        project.pages[i],
-        project,
-        contentWidthMm,
-        contentHeightMm,
-        i === 0
-      )
+    const pg = project.pages[i];
+    const m = resolvePageMargins(pg, settings);
+    const key = `${m.topMm}|${m.bottomMm}|${m.innerMm}|${m.outerMm}`;
+    const isFirstInSection = key !== currentKey;
+    if (isFirstInSection) {
+      flushSection();
+      currentKey = key;
+      currentMargins = m;
+    }
+    const contentWidthMm = Math.max(18, geom.pageWidthMm - m.innerMm - m.outerMm);
+    const contentHeightMm = Math.max(20, geom.pageHeightMm - m.topMm - m.bottomMm);
+    currentChildren.push(
+      ...buildPageParagraphs(pg, project, contentWidthMm, contentHeightMm, isFirstInSection)
     );
   }
+  flushSection();
 
   return new Document({
     creator: project.author || 'Строфа',
     title: project.title || 'Поэтический сборник',
     description: project.subtitle || 'Свёрстано в студии «Строфа»',
-    sections: [
-      {
-        properties: {
-          page: {
-            size: {
-              width: convertMillimetersToTwip(geom.pageWidthMm),
-              height: convertMillimetersToTwip(geom.pageHeightMm),
-            },
-            margin: {
-              top: convertMillimetersToTwip(settings.marginTopMm),
-              bottom: convertMillimetersToTwip(settings.marginBottomMm),
-              left: convertMillimetersToTwip(settings.marginInnerMm),
-              right: convertMillimetersToTwip(settings.marginOuterMm),
-            },
-          },
-        },
-        children,
-      },
-    ],
+    sections,
   });
 }
 

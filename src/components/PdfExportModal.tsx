@@ -169,7 +169,7 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
       };
     });
     return computeA4SheetsLayout(inputs, {
-      marginMm: effCut.printerMarginMm + outerBleedMm,
+      marginMm: (effCut.nupUsePrinterMarginsAsPageMargins ? 0 : effCut.printerMarginMm) + outerBleedMm,
       gapMm: effCut.effectiveGapMm,
       anchor: effCut.anchor,
       anchorOffsetXMm: effCut.anchorOffsetXMm,
@@ -214,6 +214,10 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
     nupCutMode: effCut.cutMode,
     nupSharedCutInnerLine: effCut.sharedCutInnerLine,
     nupSharedCutOuterBleed: effCut.sharedCutOuterBleed,
+    cutLineStyle: effCut.cutLineStyle,
+    cutLineWidthPt: effCut.cutLineWidthPt,
+    cutLineGapPt: effCut.cutLineGapPt,
+    nupUsePrinterMarginsAsPageMargins: effCut.nupUsePrinterMarginsAsPageMargins,
   });
 
   const handleGeneratePdf = async () => {

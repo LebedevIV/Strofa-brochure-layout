@@ -14,6 +14,7 @@ import {
 } from './vectorPdfFonts';
 import { renderChapbookPageToVectorPdf } from './vectorPdfRenderer';
 import { attachProjectAndApplyNup } from './pdfProjectArchive';
+import { buildCutLineDashPattern, getDefaultCutLineGapPt } from './cutLinePresets';
 
 export interface PdfProgress {
   current: number;
@@ -33,15 +34,17 @@ function drawVectorPrintMarks(
     foldMarks: boolean;
     cutLineStyle?: CutLineStyle;
     cutLineWidthPt?: number;
+    cutLineGapPt?: number;
     sheetLabel?: string;
   }
 ) {
   const lineStyle: CutLineStyle = options.cropMarks
     ? options.cutLineStyle === 'none'
-      ? 'corner-ticks'
-      : options.cutLineStyle ?? 'corner-ticks'
+      ? 'dotted'
+      : options.cutLineStyle ?? 'dotted'
     : 'none';
-  const lineWidthMm = Math.max(0.04, Math.min(0.45, (options.cutLineWidthPt ?? 0.35) * 0.352778));
+  const widthPt = options.cutLineWidthPt ?? (lineStyle === 'dotted' ? 0.45 : 0.35);
+  const lineWidthMm = Math.max(0.04, Math.min(0.45, widthPt * 0.352778));
   doc.setDrawColor(65, 65, 65);
   doc.setLineWidth(lineWidthMm);
 
@@ -49,16 +52,26 @@ function drawVectorPrintMarks(
   const offset = Math.max(1.5, bleedMm + 1);
 
   if (lineStyle !== 'none') {
-    if (lineStyle === 'dashed' || lineStyle === 'dash-dot' || lineStyle === 'solid') {
-      if (lineStyle === 'dashed') {
-        doc.setLineDashPattern([1.2, 0.9], 0);
-      } else if (lineStyle === 'dash-dot') {
-        doc.setLineDashPattern([2.0, 0.8, 0.4, 0.8], 0);
+    if (
+      lineStyle === 'dotted' ||
+      lineStyle === 'dashed' ||
+      lineStyle === 'dash-dot' ||
+      lineStyle === 'solid'
+    ) {
+      const gapPt = options.cutLineGapPt ?? getDefaultCutLineGapPt(lineStyle);
+      const spec = buildCutLineDashPattern(lineStyle, widthPt, gapPt);
+      doc.setLineCap(spec.lineCap === 'round' ? 'round' : 'butt');
+      if (spec.dashArray) {
+        doc.setLineDashPattern(
+          spec.dashArray.map((pt) => Number((pt * 0.352778).toFixed(3))),
+          0
+        );
       } else {
         doc.setLineDashPattern([], 0);
       }
       doc.rect(trimX, trimY, trimW, trimH, 'S');
       doc.setLineDashPattern([], 0);
+      doc.setLineCap('butt');
     }
 
     // Top-left
@@ -235,8 +248,10 @@ export async function exportChapbookToPdf(
     nupSharedCutOuterBleed: options.nupSharedCutOuterBleed,
     cutLineStyle: options.cutLineStyle,
     cutLineWidthPt: options.cutLineWidthPt,
+    cutLineGapPt: options.cutLineGapPt,
     cutLinesExtendToMargin: options.cutLinesExtendToMargin,
     printerMarginMm: options.printerMarginMm,
+    nupUsePrinterMarginsAsPageMargins: options.nupUsePrinterMarginsAsPageMargins,
     nupGapMm: options.nupGapMm,
     nupStripMode: options.nupStripMode,
     nupLayoutMode: options.nupLayoutMode,
@@ -410,6 +425,7 @@ export async function exportChapbookToPdf(
           foldMarks: options.includeFoldMarks,
           cutLineStyle: effCut.cutLineStyle,
           cutLineWidthPt: effCut.cutLineWidthPt,
+          cutLineGapPt: effCut.cutLineGapPt,
           sheetLabel: options.includeSheetLabels
             ? `Sheet ${sheet.sheetIndex}/${sheets.length} ${sideInfo.kind.toUpperCase()} | pp ${sideInfo.leftNum} - ${sideInfo.rightNum} | ${effCut.creepMode === 'trim-width' ? `Trim -${sheetTrim.widthReductionMm}mm` : `Creep +${sheet.creepOffsetMm}mm`}`
             : undefined,
@@ -448,3 +464,128 @@ export function triggerBlobDownload(blob: Blob, filename: string): void {
   document.body.removeChild(link);
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
+
+/**
+ * Generates a single A4 landscape (297×210 mm) calibration sheet with 1..15 mm
+ * inset border rectangles and edge millimeter ruler ticks so users can measure
+ * their printer's real unprintable hardware margins in one test print.
+ */
+export async function exportPrinterMarginsTestPdfBlob(
+  currentMarginMm = 8
+): Promise<Blob> {
+  const W = 297;
+  const H = 210;
+  const doc = new jsPDF({
+    orientation: 'landscape',
+    unit: 'mm',
+    format: [W, H],
+    compress: true,
+  });
+
+  let fonts: VectorFontBundle | null = null;
+  let bodyFamily = 'helvetica';
+  try {
+    fonts = await loadVectorPdfFonts();
+    registerVectorFontsInDoc(doc, fonts);
+    bodyFamily = 'BookSans';
+  } catch {
+    bodyFamily = 'helvetica';
+  }
+
+  // Concentric border test frames from 1 mm to 15 mm
+  for (let m = 1; m <= 15; m += 1) {
+    const isCurrent = Math.abs(m - currentMarginMm) < 0.25;
+    const isMajor = m % 5 === 0;
+    const isEven = m % 2 === 0;
+
+    if (isCurrent) {
+      doc.setDrawColor(200, 90, 50); // Terracotta highlight for active setting
+      doc.setLineWidth(0.45);
+    } else if (isMajor) {
+      doc.setDrawColor(35, 35, 35);
+      doc.setLineWidth(0.32);
+    } else if (isEven) {
+      doc.setDrawColor(105, 105, 105);
+      doc.setLineWidth(0.18);
+    } else {
+      doc.setDrawColor(165, 165, 165);
+      doc.setLineWidth(0.12);
+    }
+
+    doc.rect(m, m, W - m * 2, H - m * 2, 'S');
+
+    // Numeric mm labels on all four sides (every even/major/current ring, avoiding clutter on 1 mm)
+    if (isCurrent || isMajor || m === 1 || m === 2 || m === 3 || m === 4 || m === 6 || m === 8 || m === 12) {
+      doc.setFont(bodyFamily, 'normal');
+      doc.setFontSize(isCurrent || isMajor ? 5.6 : 4.5);
+      doc.setTextColor(isCurrent ? 184 : 70, isCurrent ? 58 : 70, isCurrent ? 20 : 70);
+      const label = `${m}`;
+      // Top & bottom labels (offset horizontally so they don't collide)
+      const labelX = 28 + m * 14;
+      doc.text(label, labelX, m + (isCurrent ? 2.1 : 1.7));
+      doc.text(label, labelX, H - m - 0.6);
+      // Left & right labels
+      const labelY = 26 + m * 9.5;
+      doc.text(label, m + 0.5, labelY);
+      doc.text(label, W - m - (m >= 10 ? 2.8 : 1.7), labelY);
+    }
+  }
+
+  // Center millimeter ruler crosshairs extending all the way to the 4 physical edges
+  const cx = W / 2;
+  const cy = H / 2;
+  doc.setDrawColor(60, 60, 60);
+  doc.setLineWidth(0.2);
+
+  // Top & Bottom edge rulers (0..20 mm from physical edge)
+  for (let d = 0; d <= 20; d += 1) {
+    const tickLen = d % 5 === 0 ? 4.5 : 2.2;
+    doc.line(cx - tickLen / 2, d, cx + tickLen / 2, d);
+    doc.line(cx - tickLen / 2, H - d, cx + tickLen / 2, H - d);
+    doc.line(d, cy - tickLen / 2, d, cy + tickLen / 2);
+    doc.line(W - d, cy - tickLen / 2, W - d, cy + tickLen / 2);
+  }
+  doc.setDrawColor(140, 140, 140);
+  doc.setLineWidth(0.15);
+  doc.line(cx, 0, cx, 22);
+  doc.line(cx, H - 22, cx, H);
+  doc.line(0, cy, 22, cy);
+  doc.line(W - 22, cy, W, cy);
+
+  // Instructions block inside safe center area
+  doc.setFillColor(250, 249, 246);
+  doc.setDrawColor(210, 205, 192);
+  doc.setLineWidth(0.3);
+  doc.roundedRect(cx - 72, cy - 36, 144, 72, 3, 3, 'FD');
+
+  doc.setTextColor(28, 26, 23);
+  doc.setFont(bodyFamily, 'normal');
+  doc.setFontSize(13);
+  doc.text('Тест полей печати принтера (A4)', cx, cy - 22, { align: 'center' });
+
+  doc.setFontSize(8.2);
+  doc.setTextColor(75, 72, 66);
+  const lines = [
+    '1. Распечатайте этот лист в масштабе 100% / «Реальный размер» (без подгонки).',
+    '2. Найдите ближайшую к краю ЦЕЛУЮ рамку с каждой из 4 сторон (слева, справа, сверху, снизу).',
+    '3. Впишите наибольшее из четырёх значений в поле «Поля принтера (мм)» в «Строфе».',
+    `Оранжевая рамка показывает текущее значение в настройках: ${Math.round(currentMarginMm * 10) / 10} мм.`,
+    'Линейки по центру размечены с шагом 1 мм (длинные риски — каждые 5 мм).',
+    'Совет: для режима «край A4 = рез» учитывайте самую широкую непечатаемую кромку.',
+  ];
+  let y = cy - 12;
+  for (const line of lines) {
+    doc.text(line, cx, y, { align: 'center', maxWidth: 132 });
+    y += 7.2;
+  }
+
+  doc.setFontSize(7);
+  doc.setTextColor(125, 120, 110);
+  doc.text('Строфа · A4 альбомный 297 × 210 мм · Шаг рамок: 1 мм (1..15 мм)', cx, cy + 31, {
+    align: 'center',
+  });
+
+  const rawBytes = new Uint8Array(doc.output('arraybuffer'));
+  return new Blob([rawBytes as unknown as BlobPart], { type: 'application/pdf' });
+}
+

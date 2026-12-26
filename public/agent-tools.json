@@ -1,8 +1,8 @@
 {
   "protocol": "strofa.agent.v1",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "name": "Strofa Poetry Chapbook Studio",
-  "description": "Client-side WYSIWYG poetry micro-booklet studio (A5–A9 page-first formats, Manuscript break editor, live mm margin/bleed guides, IndexedDB ↔ Firestore offline-first mirror sync, saddle-stitch imposition, A4 duplex N-up with feed/registration marks and X/Y calibration, direct print, Smart PDF, Word .docx, GitHub Pages hosting, and self-contained HTML export).",
+  "description": "Client-side WYSIWYG poetry micro-booklet studio (A5–A9 page-first formats, Manuscript break editor, live mm margin/bleed guides, IndexedDB ↔ Firestore offline-first mirror sync, saddle-stitch imposition with Model 2 trim-width creep and reflow resize, A4 duplex N-up with repeat-columns/strip/grid, shared-cut flush mode, extended cut guides to printable margin, center/corner anchor, feed/registration marks and X/Y calibration, direct print, Smart PDF, Word .docx, GitHub Pages hosting, and self-contained HTML export).",
   "transports": {
     "webmcp": [
       "document.modelContext.registerTool",
@@ -54,7 +54,7 @@
       "name": "get_project_summary",
       "title": "Сводка текущего проекта",
       "category": "read",
-      "description": "Returns metadata, geometry (page size, sheet size, bleed, creep), page counts, active view, Undo/Redo state, and read-only offline/cloud mirror sync status.",
+      "description": "Returns metadata, geometry (page size, sheet size, bleed, creep, active A4 cut/layout/anchor defaults), page counts, active view, Undo/Redo state, and read-only offline/cloud mirror sync status.",
       "readOnly": true,
       "usesUndoHistory": false,
       "inputSchema": {
@@ -116,7 +116,7 @@
       "name": "get_imposition_plan",
       "title": "План спуска полос и раскладки на A4",
       "category": "read",
-      "description": "Returns the saddle-stitch sheet imposition (front/back pairs, creep offset, centerfold) and A4 duplex N-up grid metrics.",
+      "description": "Returns the saddle-stitch sheet imposition (front/back pairs, creep offset, centerfold) and live A4 duplex N-up layout metrics matching the active creepMode, nupCutMode, layoutMode, copies, printerMarginMm, and anchor settings.",
       "readOnly": true,
       "usesUndoHistory": false,
       "inputSchema": {
@@ -124,7 +124,7 @@
         "properties": {
           "includeBleed": {
             "type": "boolean",
-            "description": "Include bleed allowance in A4 N-up grid calculation (default true)."
+            "description": "Include bleed allowance when applicable (used in with-bleed mode or shared-cut outer bleed; default true)."
           }
         },
         "additionalProperties": false
@@ -384,6 +384,10 @@
             "type": "boolean",
             "description": "When true, clears all per-page style overrides."
           },
+          "resetMargins": {
+            "type": "boolean",
+            "description": "When true, resets only per-page margin overrides back to booklet defaults."
+          },
           "style": {
             "type": "object",
             "description": "Partial style override object.",
@@ -479,6 +483,30 @@
               "dropCap": {
                 "type": "boolean",
                 "description": "Enable decorative drop cap on first stanza line."
+              },
+              "marginTopMm": {
+                "type": "number",
+                "description": "Per-page top margin override in mm (0..60).",
+                "minimum": 0,
+                "maximum": 60
+              },
+              "marginBottomMm": {
+                "type": "number",
+                "description": "Per-page bottom margin override in mm (0..60).",
+                "minimum": 0,
+                "maximum": 60
+              },
+              "marginInnerMm": {
+                "type": "number",
+                "description": "Per-page inner (spine) margin override in mm (0..60).",
+                "minimum": 0,
+                "maximum": 60
+              },
+              "marginOuterMm": {
+                "type": "number",
+                "description": "Per-page outer edge margin override in mm (0..60).",
+                "minimum": 0,
+                "maximum": 60
               }
             }
           }
@@ -493,7 +521,7 @@
       "name": "update_booklet_settings",
       "title": "Общие настройки макета и полей",
       "category": "edit",
-      "description": "Updates booklet-wide typography, margins (mm), bleed, creep, header/footer text, or paper tint through Undo/Redo.",
+      "description": "Updates booklet-wide typography, margins (mm), bleed, creep (Model 2 trim-width / Model 1 shift-content), A4 resize strategy, cutting mode (shared-cut / with-bleed), cut guides, layout mode (repeat-columns / strip / grid), anchor, header/footer text, or paper tint through Undo/Redo.",
       "readOnly": false,
       "usesUndoHistory": true,
       "inputSchema": {
@@ -525,7 +553,7 @@
           },
           "bleedMm": {
             "type": "number",
-            "description": "Bleed allowance in mm.",
+            "description": "Bleed allowance in mm (preserved across shared-cut toggles).",
             "minimum": 0,
             "maximum": 10
           },
@@ -534,6 +562,124 @@
             "description": "Creep/shingling offset per sheet in mm.",
             "minimum": 0,
             "maximum": 2
+          },
+          "creepMode": {
+            "type": "string",
+            "description": "Creep compensation model: trim-width (Model 2, default) narrows inner sheets; shift-content (Model 1) shifts text inward.",
+            "enum": [
+              "trim-width",
+              "shift-content"
+            ]
+          },
+          "resizeStrategy": {
+            "type": "string",
+            "description": "Strategy when adapting spreads to fit A4: reflow (default) or pad-margins.",
+            "enum": [
+              "reflow",
+              "pad-margins"
+            ]
+          },
+          "printerMarginMm": {
+            "type": "number",
+            "description": "Safe non-printable printer margin on A4 in mm (0..25, default 8).",
+            "minimum": 0,
+            "maximum": 25
+          },
+          "nupGapMm": {
+            "type": "number",
+            "description": "Saved gap between spreads on A4 in with-bleed mode (0..12 mm).",
+            "minimum": 0,
+            "maximum": 12
+          },
+          "nupStripMode": {
+            "type": "boolean",
+            "description": "Legacy alias for single-row strip layout (use nupLayoutMode when possible)."
+          },
+          "nupLayoutMode": {
+            "type": "string",
+            "description": "A4 packing mode: repeat-columns (identical copies per column/row, zero staircase), strip (1 horizontal row, default for 1 copy), or grid.",
+            "enum": [
+              "repeat-columns",
+              "strip",
+              "grid"
+            ]
+          },
+          "nupCopies": {
+            "type": "integer",
+            "description": "Requested run copies when nupLayoutMode is repeat-columns (1..100).",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "nupCutMode": {
+            "type": "string",
+            "description": "A4 cutting mode: shared-cut (default, flush zero-gap single cut) or with-bleed (bleed + gap, two cuts).",
+            "enum": [
+              "shared-cut",
+              "with-bleed"
+            ]
+          },
+          "nupSharedCutInnerLine": {
+            "type": "boolean",
+            "description": "Draw a single deduplicated ultra-thin cut line along internal seams in shared-cut mode (default false)."
+          },
+          "nupSharedCutOuterBleed": {
+            "type": "boolean",
+            "description": "Keep bleed only along the outer perimeter of the block in shared-cut mode (default false)."
+          },
+          "cutLineStyle": {
+            "type": "string",
+            "description": "Cut guide style on A4 sheets (default: dense dotted).",
+            "enum": [
+              "dotted",
+              "dashed",
+              "dash-dot",
+              "solid",
+              "corner-ticks",
+              "none"
+            ]
+          },
+          "cutLineWidthPt": {
+            "type": "number",
+            "description": "Cut guide stroke thickness in pt (0.1..1.2, default 0.45 for dotted).",
+            "minimum": 0.1,
+            "maximum": 1.2
+          },
+          "cutLineGapPt": {
+            "type": "number",
+            "description": "Spacing between dots or dashes in pt (0.4..8, default 0.9 for dotted).",
+            "minimum": 0.4,
+            "maximum": 8
+          },
+          "nupUsePrinterMarginsAsPageMargins": {
+            "type": "boolean",
+            "description": "Place A4 block flush to paper edge so factory edges serve as cuts and printer margins act as page margins (default false)."
+          },
+          "cutLinesExtendToMargin": {
+            "type": "boolean",
+            "description": "Extend cut guides from block corners to A4 printable margin (default true)."
+          },
+          "nupAnchor": {
+            "type": "string",
+            "description": "Placement of the spread block inside the A4 printable area (mirrored on backs).",
+            "enum": [
+              "center",
+              "top-left",
+              "top-right",
+              "bottom-left",
+              "bottom-right"
+            ]
+          },
+          "nupAnchorOffsetXMm": {
+            "type": "number",
+            "description": "Extra horizontal offset from corner anchor in mm (0..200, default 0).",
+            "minimum": 0,
+            "maximum": 200
+          },
+          "nupAnchorOffsetYMm": {
+            "type": "number",
+            "description": "Extra vertical offset from corner anchor in mm (0..150, default 0).",
+            "minimum": 0,
+            "maximum": 150
           },
           "defaultFont": {
             "type": "string",
@@ -827,6 +973,116 @@
               "backs",
               "test-sheet"
             ]
+          },
+          "creepMode": {
+            "type": "string",
+            "description": "Optional override for creep compensation model (defaults to project setting).",
+            "enum": [
+              "trim-width",
+              "shift-content"
+            ]
+          },
+          "printerMarginMm": {
+            "type": "number",
+            "description": "Optional safe A4 printer margin override in mm (0..25).",
+            "minimum": 0,
+            "maximum": 25
+          },
+          "nupGapMm": {
+            "type": "number",
+            "description": "Optional inter-spread gap override in with-bleed mode (0..12 mm).",
+            "minimum": 0,
+            "maximum": 12
+          },
+          "nupStripMode": {
+            "type": "boolean",
+            "description": "Optional legacy alias for single-row strip layout."
+          },
+          "nupLayoutMode": {
+            "type": "string",
+            "description": "Optional A4 packing mode override (repeat-columns, strip, or grid).",
+            "enum": [
+              "repeat-columns",
+              "strip",
+              "grid"
+            ]
+          },
+          "nupCopies": {
+            "type": "integer",
+            "description": "Optional run copies override when nupLayoutMode is repeat-columns (1..100).",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "nupCutMode": {
+            "type": "string",
+            "description": "Optional cutting mode override: shared-cut (flush single cut) or with-bleed.",
+            "enum": [
+              "shared-cut",
+              "with-bleed"
+            ]
+          },
+          "nupSharedCutInnerLine": {
+            "type": "boolean",
+            "description": "Optional override to draw a single deduplicated seam line in shared-cut mode."
+          },
+          "nupSharedCutOuterBleed": {
+            "type": "boolean",
+            "description": "Optional override to keep bleed only on the outer block perimeter in shared-cut mode."
+          },
+          "cutLineStyle": {
+            "type": "string",
+            "description": "Optional A4 cut guide style override.",
+            "enum": [
+              "dotted",
+              "dashed",
+              "dash-dot",
+              "solid",
+              "corner-ticks",
+              "none"
+            ]
+          },
+          "cutLineWidthPt": {
+            "type": "number",
+            "description": "Optional cut guide stroke width override in pt (0.1..1.2).",
+            "minimum": 0.1,
+            "maximum": 1.2
+          },
+          "cutLineGapPt": {
+            "type": "number",
+            "description": "Optional spacing between dots or dashes override in pt (0.4..8).",
+            "minimum": 0.4,
+            "maximum": 8
+          },
+          "nupUsePrinterMarginsAsPageMargins": {
+            "type": "boolean",
+            "description": "Optional override to place A4 block flush to paper edge (factory edge = cut)."
+          },
+          "cutLinesExtendToMargin": {
+            "type": "boolean",
+            "description": "Optional override to extend cut guides to the A4 printable margin."
+          },
+          "nupAnchor": {
+            "type": "string",
+            "description": "Optional block placement anchor override inside the A4 printable area.",
+            "enum": [
+              "center",
+              "top-left",
+              "top-right",
+              "bottom-left",
+              "bottom-right"
+            ]
+          },
+          "nupAnchorOffsetXMm": {
+            "type": "number",
+            "description": "Optional horizontal offset from corner anchor in mm (0..200).",
+            "minimum": 0,
+            "maximum": 200
+          },
+          "nupAnchorOffsetYMm": {
+            "type": "number",
+            "description": "Optional vertical offset from corner anchor in mm (0..150).",
+            "minimum": 0,
+            "maximum": 150
           }
         },
         "required": [

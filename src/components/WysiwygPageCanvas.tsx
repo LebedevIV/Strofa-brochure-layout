@@ -19,6 +19,7 @@ import {
   computePrintGeometry,
   getBookletSpreads,
   getPageSheetPosition,
+  resolvePageMargins,
   resolvePageStyle,
 } from '../utils/imposition';
 import { detectHorizontalSwipe } from '../utils/mobileGestures';
@@ -119,6 +120,7 @@ const EditablePaperSheet: React.FC<EditablePaperSheetProps> = ({
 }) => {
   const geom = computePrintGeometry(settings, { includeBleed: true });
   const resolved = resolvePageStyle(page, settings);
+  const pageMargins = resolvePageMargins(page, settings);
 
   const widthPx = Math.round(geom.pageWidthMm * pxPerMm);
   const heightPx = Math.round(geom.pageHeightMm * pxPerMm);
@@ -126,17 +128,24 @@ const EditablePaperSheet: React.FC<EditablePaperSheetProps> = ({
 
   const marginLeftMm =
     side === 'left'
-      ? Math.max(3, settings.marginOuterMm + creepOffsetMm)
-      : Math.max(3, settings.marginInnerMm - creepOffsetMm);
+      ? Math.max(2, pageMargins.outerMm + creepOffsetMm)
+      : Math.max(2, pageMargins.innerMm - creepOffsetMm);
   const marginRightMm =
     side === 'left'
-      ? Math.max(3, settings.marginInnerMm - creepOffsetMm)
-      : Math.max(3, settings.marginOuterMm + creepOffsetMm);
+      ? Math.max(2, pageMargins.innerMm - creepOffsetMm)
+      : Math.max(2, pageMargins.outerMm + creepOffsetMm);
+  const leftIsOverridden = side === 'left' ? pageMargins.overridden.outer : pageMargins.overridden.inner;
+  const rightIsOverridden = side === 'right' ? pageMargins.overridden.outer : pageMargins.overridden.inner;
 
-  const padTop = Math.round(settings.marginTopMm * pxPerMm);
-  const padBottom = Math.round(settings.marginBottomMm * pxPerMm);
+  const padTop = Math.round(pageMargins.topMm * pxPerMm);
+  const padBottom = Math.round(pageMargins.bottomMm * pxPerMm);
   const padLeft = Math.round(marginLeftMm * pxPerMm);
   const padRight = Math.round(marginRightMm * pxPerMm);
+
+  const guidePillClass = (overridden: boolean) =>
+    overridden
+      ? 'text-[9.5px] leading-none font-mono-tabular font-bold px-1.5 py-0.5 rounded-xs bg-[#FFF1EB] dark:bg-[#3A1E13] text-[#B83A14] dark:text-[#FF9566] border border-[#C85A32] shadow-xs whitespace-nowrap select-none'
+      : 'text-[9px] leading-none font-mono-tabular px-1 py-0.5 rounded-xs bg-white/88 text-[#1D4ED8] whitespace-nowrap select-none';
 
   const ptToPx = (pt: number) => Math.max(4.5, pt * 0.352778 * pxPerMm);
   const bodyFontPx = ptToPx(resolved.fontSizePt);
@@ -289,10 +298,10 @@ const EditablePaperSheet: React.FC<EditablePaperSheetProps> = ({
           <div
             className="pointer-events-none absolute z-10 border"
             style={{
-              top: `${Math.round(Math.min(settings.marginOuterMm, settings.marginTopMm) * 0.65 * pxPerMm)}px`,
-              bottom: `${Math.round(Math.min(settings.marginOuterMm, settings.marginTopMm) * 0.65 * pxPerMm)}px`,
-              left: `${Math.round(Math.min(settings.marginOuterMm, settings.marginTopMm) * 0.65 * pxPerMm)}px`,
-              right: `${Math.round(Math.min(settings.marginOuterMm, settings.marginTopMm) * 0.65 * pxPerMm)}px`,
+              top: `${Math.round(Math.min(pageMargins.outerMm, pageMargins.topMm) * 0.65 * pxPerMm)}px`,
+              bottom: `${Math.round(Math.min(pageMargins.outerMm, pageMargins.topMm) * 0.65 * pxPerMm)}px`,
+              left: `${Math.round(Math.min(pageMargins.outerMm, pageMargins.topMm) * 0.65 * pxPerMm)}px`,
+              right: `${Math.round(Math.min(pageMargins.outerMm, pageMargins.topMm) * 0.65 * pxPerMm)}px`,
               borderColor: resolved.accentColor,
               opacity: 0.45,
             }}
@@ -303,7 +312,11 @@ const EditablePaperSheet: React.FC<EditablePaperSheetProps> = ({
         {showGuides && (
           <div
             data-testid={`margin-guide-${page.pageNumber}`}
-            className="pointer-events-none absolute border border-dashed border-[#3B82F6]/50 z-20"
+            className={`pointer-events-none absolute z-20 ${
+              pageMargins.hasAnyOverride
+                ? 'border-[1.5px] border-dashed border-[#C85A32]/75'
+                : 'border border-dashed border-[#3B82F6]/50'
+            }`}
             style={{
               top: `${padTop}px`,
               bottom: `${padBottom}px`,
@@ -311,34 +324,42 @@ const EditablePaperSheet: React.FC<EditablePaperSheetProps> = ({
               right: `${padRight}px`,
             }}
           >
-            {widthPx >= 150 && heightPx >= 170 && (
+            {widthPx >= 140 && heightPx >= 160 && (
               <>
                 <span
                   aria-hidden="true"
-                  className="absolute left-1/2 bottom-full mb-0.5 -translate-x-1/2 text-[9px] leading-none font-mono-tabular px-1 py-0.5 rounded-xs bg-white/88 text-[#1D4ED8] whitespace-nowrap select-none"
-                  title={`Верхнее поле: ${formatGuideMm(settings.marginTopMm)} мм`}
+                  data-overridden={pageMargins.overridden.top ? 'true' : 'false'}
+                  className={`absolute left-1/2 bottom-full mb-0.5 -translate-x-1/2 ${guidePillClass(pageMargins.overridden.top)}`}
+                  title={`Верхнее поле: ${formatGuideMm(pageMargins.topMm)} мм${pageMargins.overridden.top ? ' (индивидуальное)' : ''}`}
                 >
-                  {formatGuideMm(settings.marginTopMm)} мм
+                  {pageMargins.overridden.top ? '● ' : ''}
+                  {formatGuideMm(pageMargins.topMm)} мм
                 </span>
                 <span
                   aria-hidden="true"
-                  className="absolute left-1/2 top-full mt-0.5 -translate-x-1/2 text-[9px] leading-none font-mono-tabular px-1 py-0.5 rounded-xs bg-white/88 text-[#1D4ED8] whitespace-nowrap select-none"
-                  title={`Нижнее поле: ${formatGuideMm(settings.marginBottomMm)} мм`}
+                  data-overridden={pageMargins.overridden.bottom ? 'true' : 'false'}
+                  className={`absolute left-1/2 top-full mt-0.5 -translate-x-1/2 ${guidePillClass(pageMargins.overridden.bottom)}`}
+                  title={`Нижнее поле: ${formatGuideMm(pageMargins.bottomMm)} мм${pageMargins.overridden.bottom ? ' (индивидуальное)' : ''}`}
                 >
-                  {formatGuideMm(settings.marginBottomMm)} мм
+                  {pageMargins.overridden.bottom ? '● ' : ''}
+                  {formatGuideMm(pageMargins.bottomMm)} мм
                 </span>
                 <span
                   aria-hidden="true"
-                  className="absolute top-1/2 right-full mr-0.5 -translate-y-1/2 text-[9px] leading-none font-mono-tabular px-1 py-0.5 rounded-xs bg-white/88 text-[#1D4ED8] whitespace-nowrap select-none"
-                  title={`${side === 'left' ? 'Внешнее поле' : 'Внутреннее (корешок)'}: ${formatGuideMm(marginLeftMm)} мм`}
+                  data-overridden={leftIsOverridden ? 'true' : 'false'}
+                  className={`absolute top-1/2 right-full mr-0.5 -translate-y-1/2 ${guidePillClass(leftIsOverridden)}`}
+                  title={`${side === 'left' ? 'Внешнее поле' : 'Внутреннее (корешок)'}: ${formatGuideMm(marginLeftMm)} мм${leftIsOverridden ? ' (индивидуальное)' : ''}`}
                 >
+                  {leftIsOverridden ? '● ' : ''}
                   {formatGuideMm(marginLeftMm)}
                 </span>
                 <span
                   aria-hidden="true"
-                  className="absolute top-1/2 left-full ml-0.5 -translate-y-1/2 text-[9px] leading-none font-mono-tabular px-1 py-0.5 rounded-xs bg-white/88 text-[#1D4ED8] whitespace-nowrap select-none"
-                  title={`${side === 'right' ? 'Внешнее поле' : 'Внутреннее (корешок)'}: ${formatGuideMm(marginRightMm)} мм`}
+                  data-overridden={rightIsOverridden ? 'true' : 'false'}
+                  className={`absolute top-1/2 left-full ml-0.5 -translate-y-1/2 ${guidePillClass(rightIsOverridden)}`}
+                  title={`${side === 'right' ? 'Внешнее поле' : 'Внутреннее (корешок)'}: ${formatGuideMm(marginRightMm)} мм${rightIsOverridden ? ' (индивидуальное)' : ''}`}
                 >
+                  {rightIsOverridden ? '● ' : ''}
                   {formatGuideMm(marginRightMm)}
                 </span>
               </>
@@ -351,7 +372,7 @@ const EditablePaperSheet: React.FC<EditablePaperSheetProps> = ({
           <div
             className="pointer-events-none absolute z-10 italic truncate opacity-55 leading-none"
             style={{
-              top: `${Math.round(Math.max(1.2, settings.marginTopMm * 0.28) * pxPerMm)}px`,
+              top: `${Math.round(Math.max(1.2, pageMargins.topMm * 0.28) * pxPerMm)}px`,
               left: `${padLeft}px`,
               right: `${padRight}px`,
               fontSize: `${headerFontPx}px`,
@@ -544,7 +565,7 @@ const EditablePaperSheet: React.FC<EditablePaperSheetProps> = ({
           <div
             className="pointer-events-none absolute left-0 right-0 text-center opacity-60 z-10 font-mono-tabular leading-none"
             style={{
-              bottom: `${Math.round(Math.max(1.2, settings.marginBottomMm * 0.28) * pxPerMm)}px`,
+              bottom: `${Math.round(Math.max(1.2, pageMargins.bottomMm * 0.28) * pxPerMm)}px`,
               fontSize: `${pageNumberFontPx}px`,
             }}
           >
@@ -557,7 +578,7 @@ const EditablePaperSheet: React.FC<EditablePaperSheetProps> = ({
             <div
               className="pointer-events-none absolute left-0 right-0 text-center opacity-50 z-10 truncate px-3 leading-none"
               style={{
-                bottom: `${Math.round(Math.max(1.2, settings.marginBottomMm * 0.28) * pxPerMm)}px`,
+                bottom: `${Math.round(Math.max(1.2, pageMargins.bottomMm * 0.28) * pxPerMm)}px`,
                 fontSize: `${globalFooterFontPx}px`,
               }}
             >
@@ -575,6 +596,15 @@ const EditablePaperSheet: React.FC<EditablePaperSheetProps> = ({
       >
         <div className="flex items-center gap-2 min-w-0">
           <span>Стр. {page.pageNumber}</span>
+          {pageMargins.hasAnyOverride && (
+            <span
+              data-testid={`custom-margin-badge-${page.pageNumber}`}
+              className="text-[10px] font-bold text-[#B83A14] dark:text-[#FF9566] font-sans"
+              title="На этой странице заданы индивидуальные поля — общие поля документа их не меняют"
+            >
+              ● инд. поля
+            </span>
+          )}
           {resolved.dropCap && resolved.align === 'left' && page.body.trim().length > 0 && (
             <span className="text-[10px] text-[#C85A32] dark:text-[#F08860] font-sans">
               Буквица
@@ -892,17 +922,44 @@ export const WysiwygPageCanvas: React.FC<WysiwygPageCanvasProps> = ({
           <span>
             Лист {geom.sheetWidthMm}×{geom.sheetHeightMm} мм
           </span>
-          {showGuides && (
-            <>
-              <span aria-hidden="true">·</span>
-              <span className="text-[#2563EB] dark:text-[#60A5FA]">
-                Поля: верх {formatGuideMm(settings.marginTopMm)} · низ{' '}
-                {formatGuideMm(settings.marginBottomMm)} · корешок{' '}
-                {formatGuideMm(settings.marginInnerMm)} · внеш.{' '}
-                {formatGuideMm(settings.marginOuterMm)} мм
-              </span>
-            </>
-          )}
+          {showGuides && activePage && (() => {
+            const am = resolvePageMargins(activePage, settings);
+            const hl = (ov: boolean) =>
+              ov ? 'font-bold text-[#B83A14] dark:text-[#FF9566]' : '';
+            return (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="text-[#2563EB] dark:text-[#60A5FA]">
+                  Поля стр. {activePage.pageNumber}:{' '}
+                  <span className={hl(am.overridden.top)}>
+                    верх {formatGuideMm(am.topMm)}
+                    {am.overridden.top ? '*' : ''}
+                  </span>{' '}
+                  ·{' '}
+                  <span className={hl(am.overridden.bottom)}>
+                    низ {formatGuideMm(am.bottomMm)}
+                    {am.overridden.bottom ? '*' : ''}
+                  </span>{' '}
+                  ·{' '}
+                  <span className={hl(am.overridden.inner)}>
+                    корешок {formatGuideMm(am.innerMm)}
+                    {am.overridden.inner ? '*' : ''}
+                  </span>{' '}
+                  ·{' '}
+                  <span className={hl(am.overridden.outer)}>
+                    внеш. {formatGuideMm(am.outerMm)}
+                    {am.overridden.outer ? '*' : ''}
+                  </span>{' '}
+                  мм
+                  {am.hasAnyOverride && (
+                    <span className="ml-1 font-bold text-[#B83A14] dark:text-[#FF9566]">
+                      (инд.)
+                    </span>
+                  )}
+                </span>
+              </>
+            );
+          })()}
           <span aria-hidden="true">·</span>
           <span>Вылет {settings.bleedMm} мм</span>
           <span aria-hidden="true">·</span>

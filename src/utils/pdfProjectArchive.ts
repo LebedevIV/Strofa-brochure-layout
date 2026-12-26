@@ -1,4 +1,5 @@
 import {
+  LineCapStyle,
   PDFArray,
   PDFDict,
   PDFDocument,
@@ -14,12 +15,14 @@ import {
   pushGraphicsState,
   rectangle,
   rgb,
+  setLineCap,
   type PDFPage,
 } from 'pdf-lib';
 import { unzlibSync } from 'fflate';
 import type {
   A4AnchorPosition,
   A4LayoutMode,
+  ChapbookPage,
   ChapbookProject,
   CutLineStyle,
   PdfExportOptions,
@@ -28,8 +31,11 @@ import {
   calculateSaddleStitchImposition,
   computeSheetTrimDimensions,
   getEffectiveA4CutSettings,
+  resolvePageMargins,
+  resolvePageStyle,
   sanitizeImportedChapbookProject,
 } from './imposition';
+import { buildCutLineDashPattern, getDefaultCutLineGapPt } from './cutLinePresets';
 
 export const EMBEDDED_PROJECT_FILENAME = 'strofa_project.json';
 export const MM_TO_PT = 72 / 25.4;
@@ -1511,6 +1517,7 @@ function drawCellPrintMarks(
     skipRectBorder?: boolean;
     exposure?: A4SlotEdgeExposure;
     outerBleedPt?: number;
+    cutLineGapPt?: number;
   }
 ): void {
   const trimX = slotXPt + bleedPt;
@@ -1520,6 +1527,11 @@ function drawCellPrintMarks(
   const cutColor = rgb(0.42, 0.42, 0.42);
   const foldColor = rgb(0.5, 0.5, 0.5);
   const safeWidth = Math.max(0.1, Math.min(1.2, cutLineWidthPt));
+  const dashSpec = buildCutLineDashPattern(
+    cutLineStyle,
+    safeWidth,
+    options?.cutLineGapPt ?? getDefaultCutLineGapPt(cutLineStyle)
+  );
   const exp = options?.exposure;
   const extLeftPt = exp ? (exp.hasLeft ? 0 : (options?.outerBleedPt ?? bleedPt)) : bleedPt;
   const extRightPt = exp ? (exp.hasRight ? 0 : (options?.outerBleedPt ?? bleedPt)) : bleedPt;
@@ -1528,12 +1540,10 @@ function drawCellPrintMarks(
 
   if (cutLineStyle !== 'none') {
     if (!options?.skipRectBorder && cutLineStyle !== 'corner-ticks') {
-      const dashArray =
-        cutLineStyle === 'dashed'
-          ? [2.5, 2]
-          : cutLineStyle === 'dash-dot'
-            ? [4, 1.8, 0.8, 1.8]
-            : undefined;
+      page.pushOperators(pushGraphicsState());
+      page.pushOperators(
+        setLineCap(dashSpec.lineCap === 'round' ? LineCapStyle.Round : LineCapStyle.Butt)
+      );
       page.drawRectangle({
         x: trimX,
         y: trimY,
@@ -1541,10 +1551,11 @@ function drawCellPrintMarks(
         height: trimH,
         borderColor: cutColor,
         borderWidth: safeWidth,
-        ...(dashArray ? { borderDashArray: dashArray } : {}),
+        ...(dashSpec.dashArray ? { borderDashArray: dashSpec.dashArray } : {}),
         opacity: 0,
-        borderOpacity: 0.78,
+        borderOpacity: cutLineStyle === 'dotted' ? 0.85 : 0.78,
       });
+      page.pushOperators(popGraphicsState());
     }
 
     // Short crisp corner ticks just outside bleed boundary (skipped when extended guides are enabled)
@@ -1670,8 +1681,10 @@ export async function attachProjectAndApplyNup(
       nupSharedCutOuterBleed: options.nupSharedCutOuterBleed,
       cutLineStyle: options.includeCropMarks ? options.cutLineStyle : 'none',
       cutLineWidthPt: options.cutLineWidthPt,
+      cutLineGapPt: options.cutLineGapPt,
       cutLinesExtendToMargin: options.cutLinesExtendToMargin,
       printerMarginMm: options.printerMarginMm,
+      nupUsePrinterMarginsAsPageMargins: options.nupUsePrinterMarginsAsPageMargins,
       nupGapMm: options.nupGapMm,
       nupAnchor: options.nupAnchor,
       nupAnchorOffsetXMm: options.nupAnchorOffsetXMm,
@@ -1684,12 +1697,18 @@ export async function attachProjectAndApplyNup(
     const isSharedCut = effCut.cutMode === 'shared-cut';
     const activeCutStyle: CutLineStyle = options.includeCropMarks
       ? effCut.cutLineStyle === 'none'
-        ? 'dashed'
+        ? 'dotted'
         : effCut.cutLineStyle
       : 'none';
     const extendGuides = activeCutStyle !== 'none' && effCut.cutLinesExtendToMargin;
     const bleedMm = compositionMeta?.bleedMm ?? 0;
-    const outerBleedMm = isSharedCut && effCut.sharedCutOuterBleed ? bleedMm : 0;
+    const outerBleedMm =
+      isSharedCut && effCut.sharedCutOuterBleed && !effCut.nupUsePrinterMarginsAsPageMargins
+        ? bleedMm
+        : 0;
+    const layoutMarginMm = effCut.nupUsePrinterMarginsAsPageMargins
+      ? 0
+      : effCut.printerMarginMm + outerBleedMm;
 
     const pageCount = srcDoc.getPageCount();
     const sheetPairCount = Math.floor(pageCount / 2);
@@ -1716,7 +1735,7 @@ export async function attachProjectAndApplyNup(
     }
 
     const plan = computeA4SheetsLayout(cellInputs, {
-      marginMm: effCut.printerMarginMm + outerBleedMm,
+      marginMm: layoutMarginMm,
       gapMm: effCut.effectiveGapMm,
       anchor: effCut.anchor,
       anchorOffsetXMm: effCut.anchorOffsetXMm,
@@ -1858,6 +1877,7 @@ export async function attachProjectAndApplyNup(
             skipRectBorder: isSharedCut,
             exposure: isSharedCut ? exp : undefined,
             outerBleedPt: isSharedCut ? outerBleedPt : bleedPt,
+            cutLineGapPt: effCut.cutLineGapPt,
           }
         );
       }
@@ -1871,13 +1891,14 @@ export async function attachProjectAndApplyNup(
           duplexFlip: options.duplexFlip,
           slotBleedMm: 0,
         });
-        const thinWidth = Math.max(0.1, Math.min(0.25, effCut.cutLineWidthPt));
-        const seamDash =
-          activeCutStyle === 'dashed'
-            ? [2, 2.2]
-            : activeCutStyle === 'dash-dot'
-              ? [3, 1.5, 0.6, 1.5]
-              : undefined;
+        const thinWidth = Math.max(0.1, Math.min(0.28, effCut.cutLineWidthPt));
+        const seamSpec = buildCutLineDashPattern(activeCutStyle, thinWidth, effCut.cutLineGapPt, {
+          thinSeam: true,
+        });
+        targetPage.pushOperators(pushGraphicsState());
+        targetPage.pushOperators(
+          setLineCap(seamSpec.lineCap === 'round' ? LineCapStyle.Round : LineCapStyle.Butt)
+        );
         for (const seg of seamLines) {
           targetPage.drawLine({
             start: {
@@ -1889,31 +1910,40 @@ export async function attachProjectAndApplyNup(
               y: a4HPt - seg.y2Mm * MM_TO_PT + dy,
             },
             thickness: thinWidth,
-            color: rgb(0.66, 0.66, 0.66),
-            ...(seamDash ? { dashArray: seamDash } : {}),
-            opacity: 0.55,
+            color: rgb(0.62, 0.62, 0.62),
+            ...(seamSpec.dashArray ? { dashArray: seamSpec.dashArray } : {}),
+            opacity: activeCutStyle === 'dotted' ? 0.68 : 0.55,
           });
         }
+        targetPage.pushOperators(popGraphicsState());
       }
 
       if (extendGuides) {
+        const guideMarginMm = effCut.nupUsePrinterMarginsAsPageMargins ? 0 : effCut.printerMarginMm;
         const guideSegments = computeA4ExtendedCutGuides({
           slots: sheetPlan.slots,
           sheetWidthMm: plan.sheetWidthMm,
           sheetHeightMm: plan.sheetHeightMm,
-          marginMm: effCut.printerMarginMm,
+          marginMm: guideMarginMm,
           bleedMm: isSharedCut ? 0 : bleedMm,
           outerBleedMm,
           side,
           duplexFlip: options.duplexFlip,
+        }).filter((seg) => {
+          if (!effCut.nupUsePrinterMarginsAsPageMargins) return true;
+          // Suppress guides lying flush on the factory edge of A4 (the edge itself is the cut line)
+          const isHoriz = Math.abs(seg.y1Mm - seg.y2Mm) < 0.05;
+          const isVert = Math.abs(seg.x1Mm - seg.x2Mm) < 0.05;
+          if (isHoriz && (seg.y1Mm <= 0.15 || seg.y1Mm >= plan.sheetHeightMm - 0.15)) return false;
+          if (isVert && (seg.x1Mm <= 0.15 || seg.x1Mm >= plan.sheetWidthMm - 0.15)) return false;
+          return true;
         });
         const safeWidth = Math.max(0.1, Math.min(1.2, effCut.cutLineWidthPt));
-        const dashArray =
-          activeCutStyle === 'dashed'
-            ? [2.5, 2]
-            : activeCutStyle === 'dash-dot'
-              ? [4, 1.8, 0.8, 1.8]
-              : undefined;
+        const guideSpec = buildCutLineDashPattern(activeCutStyle, safeWidth, effCut.cutLineGapPt);
+        targetPage.pushOperators(pushGraphicsState());
+        targetPage.pushOperators(
+          setLineCap(guideSpec.lineCap === 'round' ? LineCapStyle.Round : LineCapStyle.Butt)
+        );
         for (const seg of guideSegments) {
           targetPage.drawLine({
             start: {
@@ -1926,10 +1956,11 @@ export async function attachProjectAndApplyNup(
             },
             thickness: safeWidth,
             color: rgb(0.42, 0.42, 0.42),
-            ...(dashArray ? { dashArray } : {}),
+            ...(guideSpec.dashArray ? { dashArray: guideSpec.dashArray } : {}),
             opacity: 0.85,
           });
         }
+        targetPage.pushOperators(popGraphicsState());
       }
 
       if (includeFeedMarks) {
@@ -2259,5 +2290,246 @@ export async function extractProjectFromPdfBytes(
     pdfModifiedAtIso,
     wasModifiedExternally,
     warnings,
+  };
+}
+
+export interface PrinterEdgeSafetyIssue {
+  id: string;
+  pageNumber?: number;
+  kind: 'text-margin' | 'header' | 'footer' | 'frame' | 'background' | 'full-bleed';
+  message: string;
+}
+
+export interface PrinterEdgeSafetyReport {
+  flushEdgesCount: number;
+  hasIssues: boolean;
+  issues: PrinterEdgeSafetyIssue[];
+  recommendedMarginsMm: {
+    top: number;
+    bottom: number;
+    inner: number;
+    outer: number;
+  };
+}
+
+/**
+ * Checks whether any printed content (body text, header, footer, frame, non-white background, full-bleed)
+ * falls inside the printer's unprintable edge band when 'usePrinterMarginsAsPageMargins' is enabled.
+ * Accounts for 90° A4 rotation, front/back duplex mirroring, saddle-stitch creep, and per-page margins.
+ */
+export function analyzePrinterEdgeSafety(params: {
+  pages: ChapbookPage[];
+  settings: ChapbookProject['settings'];
+  plan: A4ComposedPlan;
+  printerMarginMm: number;
+  duplexFlip?: 'short-edge' | 'long-edge';
+}): PrinterEdgeSafetyReport {
+  const { pages, settings, plan, printerMarginMm } = params;
+  const safePrinter = Math.max(0, printerMarginMm);
+  const issues: PrinterEdgeSafetyIssue[] = [];
+  const seen = new Set<string>();
+  const addIssue = (issue: PrinterEdgeSafetyIssue) => {
+    if (seen.has(issue.id)) return;
+    seen.add(issue.id);
+    issues.push(issue);
+  };
+
+  let flushEdgesCount = 0;
+  let recTop = settings.marginTopMm;
+  let recBottom = settings.marginBottomMm;
+  let recOuter = settings.marginOuterMm;
+  const recInner = settings.marginInnerMm;
+
+  const pageMap = new Map<number, ChapbookPage>();
+  for (const p of pages) pageMap.set(p.pageNumber, p);
+
+  const impositionSheets = calculateSaddleStitchImposition(
+    settings.sheetCount,
+    settings.creepPerSheetMm
+  );
+  const sheetByIdx = new Map(impositionSheets.map((s) => [s.sheetIndex, s]));
+
+  const eps = 0.15;
+  const isNonWhite = (hex: string) => hex.trim().toLowerCase() !== '#ffffff';
+
+  for (const sheet of plan.a4Sheets) {
+    for (const side of ['front', 'back'] as const) {
+      for (const slot of sheet.slots) {
+        const pos =
+          side === 'front'
+            ? { xMm: slot.xMm, yMm: slot.yMm }
+            : mirrorA4SlotForBack(
+                slot,
+                plan.sheetWidthMm,
+                plan.sheetHeightMm,
+                params.duplexFlip ?? 'short-edge'
+              );
+        const distLeft = pos.xMm;
+        const distRight = plan.sheetWidthMm - (pos.xMm + slot.placedWidthMm);
+        const distTop = pos.yMm;
+        const distBottom = plan.sheetHeightMm - (pos.yMm + slot.placedHeightMm);
+
+        if (distLeft <= eps) flushEdgesCount += 1;
+        if (distRight <= eps) flushEdgesCount += 1;
+        if (distTop <= eps) flushEdgesCount += 1;
+        if (distBottom <= eps) flushEdgesCount += 1;
+
+        const imp = sheetByIdx.get(slot.sheetIndex);
+        if (!imp) continue;
+        const sidePages = side === 'front' ? imp.front : imp.back;
+        const leftNum = sidePages.leftPage;
+        const rightNum = sidePages.rightPage;
+        const leftPage = pageMap.get(leftNum);
+        const rightPage = pageMap.get(rightNum);
+
+        // Map physical A4 edges -> spread edges (unrotated: top=top, bottom=bottom, left=leftOuter, right=rightOuter;
+        // rotated 90° CCW: A4-top = spread-rightOuter, A4-bottom = spread-leftOuter, A4-left = spread-top, A4-right = spread-bottom)
+        const edgeBindings: Array<{
+          distMm: number;
+          edgeLabel: string;
+          spreadSide: 'top' | 'bottom' | 'left-outer' | 'right-outer';
+        }> = slot.rotated90
+          ? [
+              { distMm: distLeft, edgeLabel: 'левый край A4', spreadSide: 'top' },
+              { distMm: distRight, edgeLabel: 'правый край A4', spreadSide: 'bottom' },
+              { distMm: distTop, edgeLabel: 'верхний край A4', spreadSide: 'right-outer' },
+              { distMm: distBottom, edgeLabel: 'нижний край A4', spreadSide: 'left-outer' },
+            ]
+          : [
+              { distMm: distTop, edgeLabel: 'верхний край A4', spreadSide: 'top' },
+              { distMm: distBottom, edgeLabel: 'нижний край A4', spreadSide: 'bottom' },
+              { distMm: distLeft, edgeLabel: 'левый край A4', spreadSide: 'left-outer' },
+              { distMm: distRight, edgeLabel: 'правый край A4', spreadSide: 'right-outer' },
+            ];
+
+        for (const edge of edgeBindings) {
+          if (edge.distMm >= safePrinter - eps) continue;
+          const involvedPages: Array<{ pg: ChapbookPage; isLeft: boolean }> =
+            edge.spreadSide === 'left-outer'
+              ? leftPage
+                ? [{ pg: leftPage, isLeft: true }]
+                : []
+              : edge.spreadSide === 'right-outer'
+                ? rightPage
+                  ? [{ pg: rightPage, isLeft: false }]
+                  : []
+                : [
+                    ...(leftPage ? [{ pg: leftPage, isLeft: true }] : []),
+                    ...(rightPage ? [{ pg: rightPage, isLeft: false }] : []),
+                  ];
+
+          for (const { pg } of involvedPages) {
+            const st = resolvePageStyle(pg, settings);
+            const m = resolvePageMargins(pg, settings);
+            const creepShift = settings.creepMode === 'shift-content' ? imp.creepOffsetMm : 0;
+
+            if (pg.illustration?.placement === 'full-bleed') {
+              addIssue({
+                id: `fb-${pg.pageNumber}-${edge.spreadSide}`,
+                pageNumber: pg.pageNumber,
+                kind: 'full-bleed',
+                message: `Стр. ${pg.pageNumber}: иллюстрация навылет попадает в непечатаемое поле (${edge.edgeLabel}) — будет белая полоса.`,
+              });
+            } else if (isNonWhite(st.backgroundColor)) {
+              addIssue({
+                id: `bg-${pg.pageNumber}`,
+                pageNumber: pg.pageNumber,
+                kind: 'background',
+                message: `Стр. ${pg.pageNumber}: цветной фон (${st.backgroundColor}) у края A4 оставит белую кайму ${safePrinter} мм.`,
+              });
+            }
+
+            if (st.ornament === 'frame') {
+              const insetMm = Math.min(m.outerMm, m.topMm) * 0.65;
+              if (edge.distMm + insetMm < safePrinter) {
+                addIssue({
+                  id: `frame-${pg.pageNumber}-${edge.spreadSide}`,
+                  pageNumber: pg.pageNumber,
+                  kind: 'frame',
+                  message: `Стр. ${pg.pageNumber}: рамка (${(edge.distMm + insetMm).toFixed(1)} мм от края) срежется при поле принтера ${safePrinter} мм.`,
+                });
+              }
+            }
+
+            if (edge.spreadSide === 'top') {
+              if (edge.distMm + m.topMm < safePrinter) {
+                const need = Number((safePrinter - edge.distMm + 0.5).toFixed(1));
+                recTop = Math.max(recTop, need);
+                addIssue({
+                  id: `mtop-${pg.pageNumber}`,
+                  pageNumber: pg.pageNumber,
+                  kind: 'text-margin',
+                  message: `Стр. ${pg.pageNumber}: верхнее поле (${(edge.distMm + m.topMm).toFixed(1)} мм от края) меньше поля принтера ${safePrinter} мм.`,
+                });
+              }
+              if (st.showHeader && st.headerText.trim()) {
+                const headerDist = edge.distMm + Math.max(3, m.topMm * 0.42);
+                if (headerDist < safePrinter) {
+                  const need = Number(((safePrinter - edge.distMm) / 0.42 + 0.5).toFixed(1));
+                  recTop = Math.max(recTop, need);
+                  addIssue({
+                    id: `hdr-${pg.pageNumber}`,
+                    pageNumber: pg.pageNumber,
+                    kind: 'header',
+                    message: `Стр. ${pg.pageNumber}: верхний колонтитул в ${headerDist.toFixed(1)} мм от края A4 (нужно ≥ ${safePrinter} мм).`,
+                  });
+                }
+              }
+            } else if (edge.spreadSide === 'bottom') {
+              if (edge.distMm + m.bottomMm < safePrinter) {
+                const need = Number((safePrinter - edge.distMm + 0.5).toFixed(1));
+                recBottom = Math.max(recBottom, need);
+                addIssue({
+                  id: `mbot-${pg.pageNumber}`,
+                  pageNumber: pg.pageNumber,
+                  kind: 'text-margin',
+                  message: `Стр. ${pg.pageNumber}: нижнее поле (${(edge.distMm + m.bottomMm).toFixed(1)} мм от края) меньше поля принтера ${safePrinter} мм.`,
+                });
+              }
+              if (
+                st.showPageNumber ||
+                (settings.footerText.trim() && pg.kind !== 'cover' && pg.kind !== 'blank')
+              ) {
+                const footerDist = edge.distMm + Math.max(3.2, m.bottomMm * 0.44);
+                if (footerDist < safePrinter) {
+                  const need = Number(((safePrinter - edge.distMm) / 0.44 + 0.5).toFixed(1));
+                  recBottom = Math.max(recBottom, need);
+                  addIssue({
+                    id: `ftr-${pg.pageNumber}`,
+                    pageNumber: pg.pageNumber,
+                    kind: 'footer',
+                    message: `Стр. ${pg.pageNumber}: номер/нижний колонтитул в ${footerDist.toFixed(1)} мм от края A4 (нужно ≥ ${safePrinter} мм).`,
+                  });
+                }
+              }
+            } else {
+              const effOuter = Math.max(3, m.outerMm + creepShift);
+              if (edge.distMm + effOuter < safePrinter) {
+                const need = Number((safePrinter - edge.distMm + 0.5).toFixed(1));
+                recOuter = Math.max(recOuter, need);
+                addIssue({
+                  id: `mout-${pg.pageNumber}`,
+                  pageNumber: pg.pageNumber,
+                  kind: 'text-margin',
+                  message: `Стр. ${pg.pageNumber}: внешнее поле (${(edge.distMm + effOuter).toFixed(1)} мм от края) меньше поля принтера ${safePrinter} мм.`,
+                });
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  return {
+    flushEdgesCount,
+    hasIssues: issues.length > 0,
+    issues: issues.slice(0, 12),
+    recommendedMarginsMm: {
+      top: Number(Math.min(60, recTop).toFixed(1)),
+      bottom: Number(Math.min(60, recBottom).toFixed(1)),
+      inner: Number(Math.min(60, recInner).toFixed(1)),
+      outer: Number(Math.min(60, recOuter).toFixed(1)),
+    },
   };
 }

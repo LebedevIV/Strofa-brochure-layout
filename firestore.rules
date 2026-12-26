@@ -129,7 +129,8 @@ service cloud.firestore {
           'fontFamily', 'fontSizePt', 'titleFontSizePt', 'lineHeight',
           'align', 'verticalAlign', 'textColor', 'accentColor', 'backgroundColor',
           'ornament', 'showPageNumber', 'showHeader', 'customHeader',
-          'letterSpacingEm', 'dropCap'
+          'letterSpacingEm', 'dropCap',
+          'marginTopMm', 'marginBottomMm', 'marginInnerMm', 'marginOuterMm'
         ])
         && (!('fontFamily' in st) || (st.fontFamily is string && st.fontFamily.size() <= 64))
         && (!('fontSizePt' in st) || (st.fontSizePt is number && st.fontSizePt >= 3.5 && st.fontSizePt <= 36))
@@ -145,7 +146,11 @@ service cloud.firestore {
         && (!('showHeader' in st) || (st.showHeader is bool))
         && (!('customHeader' in st) || (st.customHeader is string && st.customHeader.size() <= 120))
         && (!('letterSpacingEm' in st) || (st.letterSpacingEm is number && st.letterSpacingEm >= -0.05 && st.letterSpacingEm <= 0.4))
-        && (!('dropCap' in st) || (st.dropCap is bool));
+        && (!('dropCap' in st) || (st.dropCap is bool))
+        && (!('marginTopMm' in st) || (st.marginTopMm is number && st.marginTopMm >= 0 && st.marginTopMm <= 60))
+        && (!('marginBottomMm' in st) || (st.marginBottomMm is number && st.marginBottomMm >= 0 && st.marginBottomMm <= 60))
+        && (!('marginInnerMm' in st) || (st.marginInnerMm is number && st.marginInnerMm >= 0 && st.marginInnerMm <= 60))
+        && (!('marginOuterMm' in st) || (st.marginOuterMm is number && st.marginOuterMm >= 0 && st.marginOuterMm <= 60));
     }
 
     function isValidIllustration(ill) {

@@ -33,9 +33,11 @@ import {
 } from '../utils/bulkImport';
 import { runPreflightChecks } from '../utils/preflight';
 import {
+  analyzePrinterEdgeSafety,
   computeA4SheetsLayout,
   type A4SheetCellInput,
 } from '../utils/pdfProjectArchive';
+import { CURRENT_CUT_LINE_STYLE_VERSION } from '../utils/cutLinePresets';
 import {
   AGENT_TOOL_DEFINITIONS,
   buildAgentManifest,
@@ -153,6 +155,10 @@ export interface AgentStateSnapshot {
     nupLayoutMode: A4LayoutMode;
     nupCopies: number;
     nupAnchor: A4AnchorPosition;
+    cutLineStyle: CutLineStyle;
+    cutLineWidthPt: number;
+    cutLineGapPt: number;
+    nupUsePrinterMarginsAsPageMargins: boolean;
     updatedAtMs: number;
   };
 }
@@ -214,6 +220,10 @@ function summarizeProject(host: StrofaAgentHost): AgentStateSnapshot {
       nupLayoutMode: effCut.layoutMode,
       nupCopies: effCut.copies,
       nupAnchor: effCut.anchor,
+      cutLineStyle: effCut.cutLineStyle,
+      cutLineWidthPt: effCut.cutLineWidthPt,
+      cutLineGapPt: effCut.cutLineGapPt,
+      nupUsePrinterMarginsAsPageMargins: effCut.nupUsePrinterMarginsAsPageMargins,
       updatedAtMs: project.updatedAtMs,
     },
   };
@@ -340,7 +350,13 @@ export function createStrofaAgentController(host: StrofaAgentHost): StrofaAgentC
           const effCut = getEffectiveA4CutSettings(project.settings);
           const isSharedCut = effCut.cutMode === 'shared-cut';
           const bleed = includeBleed ? project.settings.bleedMm : 0;
-          const outerBleedMm = isSharedCut && effCut.sharedCutOuterBleed ? bleed : 0;
+          const outerBleedMm =
+            isSharedCut && effCut.sharedCutOuterBleed && !effCut.nupUsePrinterMarginsAsPageMargins
+              ? bleed
+              : 0;
+          const layoutMarginMm = effCut.nupUsePrinterMarginsAsPageMargins
+            ? 0
+            : effCut.printerMarginMm + outerBleedMm;
 
           const cellInputs: A4SheetCellInput[] = sheets.map((s) => {
             const trim = computeSheetTrimDimensions(
@@ -359,7 +375,7 @@ export function createStrofaAgentController(host: StrofaAgentHost): StrofaAgentC
           });
 
           const plan = computeA4SheetsLayout(cellInputs, {
-            marginMm: effCut.printerMarginMm + outerBleedMm,
+            marginMm: layoutMarginMm,
             gapMm: effCut.effectiveGapMm,
             anchor: effCut.anchor,
             anchorOffsetXMm: effCut.anchorOffsetXMm,
@@ -369,6 +385,16 @@ export function createStrofaAgentController(host: StrofaAgentHost): StrofaAgentC
             stripMode: effCut.stripMode,
             allowRotation: true,
           });
+
+          const printerEdgeSafety = effCut.nupUsePrinterMarginsAsPageMargins
+            ? analyzePrinterEdgeSafety({
+                pages: project.pages,
+                settings: project.settings,
+                plan,
+                printerMarginMm: effCut.printerMarginMm,
+                duplexFlip: 'short-edge',
+              })
+            : null;
 
           return {
             ok: true,
@@ -389,8 +415,11 @@ export function createStrofaAgentController(host: StrofaAgentHost): StrofaAgentC
                 sharedCutOuterBleed: effCut.sharedCutOuterBleed,
                 cutLineStyle: effCut.cutLineStyle,
                 cutLineWidthPt: effCut.cutLineWidthPt,
+                cutLineGapPt: effCut.cutLineGapPt,
                 cutLinesExtendToMargin: effCut.cutLinesExtendToMargin,
                 printerMarginMm: effCut.printerMarginMm,
+                nupUsePrinterMarginsAsPageMargins: effCut.nupUsePrinterMarginsAsPageMargins,
+                printerEdgeSafety,
                 gapMm: effCut.effectiveGapMm,
                 layoutMode: effCut.layoutMode,
                 copies: effCut.copies,
@@ -553,6 +582,15 @@ export function createStrofaAgentController(host: StrofaAgentHost): StrofaAgentC
             host.resetPageStyle(pageNumber);
             return { ok: true, tool: toolName, result: { pageNumber, reset: true } };
           }
+          if (args.resetMargins === true) {
+            const nextStyle: PageStyleOverrides = { ...page.style };
+            delete nextStyle.marginTopMm;
+            delete nextStyle.marginBottomMm;
+            delete nextStyle.marginInnerMm;
+            delete nextStyle.marginOuterMm;
+            host.updatePage(pageNumber, { style: nextStyle });
+            return { ok: true, tool: toolName, result: { pageNumber, resetMargins: true, style: nextStyle } };
+          }
           const rawStyle = (args.style || {}) as PageStyleOverrides;
           const merged = sanitizePageStyle({ ...page.style, ...rawStyle });
           host.updatePage(pageNumber, { style: merged });
@@ -567,6 +605,13 @@ export function createStrofaAgentController(host: StrofaAgentHost): StrofaAgentC
               tool: toolName,
               error: { code: 'INVALID_ARGS', message: 'Provide at least one setting to update.' },
             };
+          }
+          if (
+            patch.cutLineStyle !== undefined ||
+            patch.cutLineWidthPt !== undefined ||
+            patch.cutLineGapPt !== undefined
+          ) {
+            patch.cutLineStyleVersion = CURRENT_CUT_LINE_STYLE_VERSION;
           }
           host.updateSettings(patch);
           return { ok: true, tool: toolName, result: { updatedSettings: Object.keys(patch) } };
@@ -710,6 +755,10 @@ export function createStrofaAgentController(host: StrofaAgentHost): StrofaAgentC
               : {}),
             ...(args.cutLineStyle !== undefined ? { cutLineStyle: args.cutLineStyle as CutLineStyle } : {}),
             ...(typeof args.cutLineWidthPt === 'number' ? { cutLineWidthPt: args.cutLineWidthPt } : {}),
+            ...(typeof args.cutLineGapPt === 'number' ? { cutLineGapPt: args.cutLineGapPt } : {}),
+            ...(typeof args.nupUsePrinterMarginsAsPageMargins === 'boolean'
+              ? { nupUsePrinterMarginsAsPageMargins: args.nupUsePrinterMarginsAsPageMargins }
+              : {}),
             ...(typeof args.cutLinesExtendToMargin === 'boolean'
               ? { cutLinesExtendToMargin: args.cutLinesExtendToMargin }
               : {}),

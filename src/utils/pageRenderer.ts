@@ -1,5 +1,5 @@
 import type { BookletSettings, ChapbookPage } from '../types/chapbook';
-import { computePrintGeometry, resolvePageStyle } from './imposition';
+import { computePrintGeometry, resolvePageMargins, resolvePageStyle } from './imposition';
 
 export interface PageRenderOptions {
   /** Pixels per millimeter (e.g. 300 DPI = 11.811 px/mm; 3D preview ~ 6 px/mm) */
@@ -229,26 +229,27 @@ export function renderChapbookPageToCanvas(
   // Margins (mirror inner/outer depending on left/right side + creep shift toward spine)
   // For a left page (verso), spine is on the RIGHT; creep shifts content slightly RIGHT (toward spine).
   // For a right page (recto), spine is on the LEFT; creep shifts content slightly LEFT (toward spine).
+  const margins = resolvePageMargins(page, settings);
   const marginLeftMm =
     options.side === 'left'
-      ? Math.max(3, settings.marginOuterMm + creepMm)
-      : Math.max(3, settings.marginInnerMm - creepMm);
+      ? Math.max(3, margins.outerMm + creepMm)
+      : Math.max(3, margins.innerMm - creepMm);
   const marginRightMm =
     options.side === 'left'
-      ? Math.max(3, settings.marginInnerMm - creepMm)
-      : Math.max(3, settings.marginOuterMm + creepMm);
+      ? Math.max(3, margins.innerMm - creepMm)
+      : Math.max(3, margins.outerMm + creepMm);
 
   const contentX = trimX + marginLeftMm * pxPerMm;
-  const contentY = trimY + settings.marginTopMm * pxPerMm;
+  const contentY = trimY + margins.topMm * pxPerMm;
   const contentW = Math.max(20, trimW - (marginLeftMm + marginRightMm) * pxPerMm);
-  const contentH = Math.max(20, trimH - (settings.marginTopMm + settings.marginBottomMm) * pxPerMm);
+  const contentH = Math.max(20, trimH - (margins.topMm + margins.bottomMm) * pxPerMm);
 
   // Decorative double hairline frame for 'frame' ornament (covers / special pages)
   if (resolved.ornament === 'frame') {
     ctx.save();
     ctx.strokeStyle = resolved.accentColor;
     ctx.globalAlpha = 0.52;
-    const inset = Math.min(settings.marginOuterMm, settings.marginTopMm) * 0.65 * pxPerMm;
+    const inset = Math.min(margins.outerMm, margins.topMm) * 0.65 * pxPerMm;
     const fx = trimX + inset;
     const fy = trimY + inset;
     const fw = trimW - inset * 2;
@@ -269,7 +270,7 @@ export function renderChapbookPageToCanvas(
     ctx.globalAlpha = 0.55;
     ctx.font = `italic ${headerFontPx}px ${resolved.cssFontFamily}`;
     ctx.textBaseline = 'top';
-    const headerY = trimY + Math.max(4, settings.marginTopMm * 0.42) * pxPerMm;
+    const headerY = trimY + Math.max(4, margins.topMm * 0.42) * pxPerMm;
     if (options.side === 'left') {
       ctx.textAlign = 'left';
       ctx.fillText(resolved.headerText.trim(), contentX, headerY, contentW);
@@ -492,7 +493,7 @@ export function renderChapbookPageToCanvas(
   ctx.restore();
 
   // Global Footer + Page Number (колонтитул нижний / колонцифра)
-  const footerY = trimY + trimH - Math.max(4.5, settings.marginBottomMm * 0.46) * pxPerMm;
+  const footerY = trimY + trimH - Math.max(4.5, margins.bottomMm * 0.46) * pxPerMm;
   if (resolved.showPageNumber) {
     ctx.save();
     ctx.fillStyle = resolved.textColor;

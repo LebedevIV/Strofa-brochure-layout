@@ -1,14 +1,18 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Bookmark,
   Check,
   ChevronLeft,
   ChevronRight,
   Maximize2,
   MoveHorizontal,
   MoveVertical,
+  Printer,
   RotateCcw,
   Scissors,
+  Star,
+  Trash2,
 } from 'lucide-react';
 import type {
   A4AnchorPosition,
@@ -29,6 +33,7 @@ import {
 } from '../utils/imposition';
 import {
   A4_LANDSCAPE_MM,
+  analyzePrinterEdgeSafety,
   computeA4AutoFitTarget,
   computeA4ExtendedCutGuides,
   computeA4SharedCutInnerLines,
@@ -37,6 +42,19 @@ import {
   mirrorA4SlotForBack,
   type A4SheetCellInput,
 } from '../utils/pdfProjectArchive';
+import {
+  buildCutLineDashPattern,
+  CURRENT_CUT_LINE_STYLE_VERSION,
+  deleteCutLinePreset,
+  getDefaultCutLineGapPt,
+  getDefaultCutLineWidthPt,
+  loadCutLinePresets,
+  saveCutLinePreset,
+  setDefaultCutLinePreset,
+  type CutLinePreset,
+} from '../utils/cutLinePresets';
+import { exportPrinterMarginsTestPdfBlob, triggerBlobDownload } from '../utils/pdfExporter';
+import { printPdfBlobDirectly } from '../utils/directPrint';
 import { CREEP_PER_SHEET_MAX_MM } from './PrintLayoutFields';
 
 interface A4FitStudioPanelProps {
@@ -46,12 +64,15 @@ interface A4FitStudioPanelProps {
 }
 
 const CUT_LINE_OPTIONS: Array<{ id: CutLineStyle; label: string }> = [
+  { id: 'dotted', label: 'Точки (плотные)' },
   { id: 'dashed', label: 'Пунктир' },
   { id: 'dash-dot', label: 'Штрихпунктир' },
   { id: 'solid', label: 'Сплошная' },
   { id: 'corner-ticks', label: 'Только углы' },
   { id: 'none', label: 'Нет' },
 ];
+
+const PRINTER_MARGIN_PRESETS_MM = [0, 4, 6, 8] as const;
 
 const A4_CORNER_OPTIONS: Array<{
   id: Exclude<A4AnchorPosition, 'center'>;
@@ -79,6 +100,11 @@ export const A4FitStudioPanel: React.FC<A4FitStudioPanelProps> = ({
   const [draftWidthMm, setDraftWidthMm] = useState<number>(settings.sheetWidthMm);
   const [draftHeightMm, setDraftHeightMm] = useState<number>(settings.sheetHeightMm);
   const [appliedBanner, setAppliedBanner] = useState<string | null>(null);
+  const [cutPresets, setCutPresets] = useState<CutLinePreset[]>(() => loadCutLinePresets());
+  const [presetNameInput, setPresetNameInput] = useState('');
+  const [presetSaveAsDefault, setPresetSaveAsDefault] = useState(false);
+  const [testingPrinterMargins, setTestingPrinterMargins] = useState(false);
+  const [printerTestFeedback, setPrinterTestFeedback] = useState<string | null>(null);
   const lastCommittedRef = useRef<{ w: number; h: number }>({
     w: settings.sheetWidthMm,
     h: settings.sheetHeightMm,
@@ -153,10 +179,14 @@ export const A4FitStudioPanel: React.FC<A4FitStudioPanelProps> = ({
     });
   }, [sheets, previewSettings, effCut.creepMode, slotBleedMm]);
 
+  const effectiveLayoutMarginMm = effCut.nupUsePrinterMarginsAsPageMargins
+    ? 0
+    : effCut.printerMarginMm;
+
   const plan = useMemo(
     () =>
       computeA4SheetsLayout(cellInputs, {
-        marginMm: effCut.printerMarginMm + outerBleedMm,
+        marginMm: effectiveLayoutMarginMm + outerBleedMm,
         gapMm: effCut.effectiveGapMm,
         anchor: effCut.anchor,
         anchorOffsetXMm: effCut.anchorOffsetXMm,
@@ -167,7 +197,7 @@ export const A4FitStudioPanel: React.FC<A4FitStudioPanelProps> = ({
       }),
     [
       cellInputs,
-      effCut.printerMarginMm,
+      effectiveLayoutMarginMm,
       outerBleedMm,
       effCut.effectiveGapMm,
       effCut.anchor,
@@ -176,6 +206,20 @@ export const A4FitStudioPanel: React.FC<A4FitStudioPanelProps> = ({
       effCut.layoutMode,
       effCut.copies,
     ]
+  );
+
+  const edgeSafety = useMemo(
+    () =>
+      effCut.nupUsePrinterMarginsAsPageMargins
+        ? analyzePrinterEdgeSafety({
+            pages,
+            settings: previewSettings,
+            plan,
+            printerMarginMm: effCut.printerMarginMm,
+            duplexFlip: 'short-edge',
+          })
+        : null,
+    [effCut.nupUsePrinterMarginsAsPageMargins, effCut.printerMarginMm, pages, previewSettings, plan]
   );
 
   useEffect(() => {
@@ -206,32 +250,45 @@ export const A4FitStudioPanel: React.FC<A4FitStudioPanelProps> = ({
     return items.map((item, idx) => ({ ...item, exp: exposures[idx] }));
   }, [activeA4, previewSide, plan.sheetWidthMm, plan.sheetHeightMm, slotBleedMm]);
 
-  const extendedGuides = useMemo(
-    () =>
-      activeA4 && effCut.cutLineStyle !== 'none' && effCut.cutLinesExtendToMargin
-        ? computeA4ExtendedCutGuides({
-            slots: activeA4.slots,
-            sheetWidthMm: plan.sheetWidthMm,
-            sheetHeightMm: plan.sheetHeightMm,
-            marginMm: effCut.printerMarginMm,
-            bleedMm: slotBleedMm,
-            outerBleedMm,
-            side: previewSide,
-            duplexFlip: 'short-edge',
-          })
-        : [],
-    [
-      activeA4,
-      effCut.cutLineStyle,
-      effCut.cutLinesExtendToMargin,
-      effCut.printerMarginMm,
-      plan.sheetWidthMm,
-      plan.sheetHeightMm,
-      slotBleedMm,
+  const extendedGuides = useMemo(() => {
+    if (!activeA4 || effCut.cutLineStyle === 'none' || !effCut.cutLinesExtendToMargin) {
+      return [];
+    }
+    const raw = computeA4ExtendedCutGuides({
+      slots: activeA4.slots,
+      sheetWidthMm: plan.sheetWidthMm,
+      sheetHeightMm: plan.sheetHeightMm,
+      marginMm: effectiveLayoutMarginMm,
+      bleedMm: slotBleedMm,
       outerBleedMm,
-      previewSide,
-    ]
-  );
+      side: previewSide,
+      duplexFlip: 'short-edge',
+    });
+    if (!effCut.nupUsePrinterMarginsAsPageMargins) return raw;
+    const eps = 0.25;
+    return raw.filter((seg) => {
+      const onLeft = Math.abs(seg.x1Mm) <= eps && Math.abs(seg.x2Mm) <= eps;
+      const onRight =
+        Math.abs(seg.x1Mm - plan.sheetWidthMm) <= eps &&
+        Math.abs(seg.x2Mm - plan.sheetWidthMm) <= eps;
+      const onTop = Math.abs(seg.y1Mm) <= eps && Math.abs(seg.y2Mm) <= eps;
+      const onBottom =
+        Math.abs(seg.y1Mm - plan.sheetHeightMm) <= eps &&
+        Math.abs(seg.y2Mm - plan.sheetHeightMm) <= eps;
+      return !(onLeft || onRight || onTop || onBottom);
+    });
+  }, [
+    activeA4,
+    effCut.cutLineStyle,
+    effCut.cutLinesExtendToMargin,
+    effCut.nupUsePrinterMarginsAsPageMargins,
+    effectiveLayoutMarginMm,
+    plan.sheetWidthMm,
+    plan.sheetHeightMm,
+    slotBleedMm,
+    outerBleedMm,
+    previewSide,
+  ]);
 
   const sharedInnerLines = useMemo(
     () =>
@@ -289,7 +346,7 @@ export const A4FitStudioPanel: React.FC<A4FitStudioPanelProps> = ({
       baseSheetWidthMm: draftWidthMm,
       baseSheetHeightMm: draftHeightMm,
       bleedMm: slotBleedMm,
-      marginMm: effCut.printerMarginMm + outerBleedMm,
+      marginMm: effectiveLayoutMarginMm + outerBleedMm,
       gapMm: effCut.effectiveGapMm,
       cols: plan.cols,
       rows: plan.rows,
@@ -359,18 +416,92 @@ export const A4FitStudioPanel: React.FC<A4FitStudioPanelProps> = ({
     });
   };
 
-  const dashAttr =
-    effCut.cutLineStyle === 'dashed'
-      ? '2.2 1.6'
-      : effCut.cutLineStyle === 'dash-dot'
-        ? '4 1.5 0.8 1.5'
-        : undefined;
+  const ptToMm = 0.352778;
+  const linePattern = buildCutLineDashPattern(
+    effCut.cutLineStyle,
+    effCut.cutLineWidthPt,
+    effCut.cutLineGapPt
+  );
+  const seamPattern = buildCutLineDashPattern(
+    effCut.cutLineStyle,
+    effCut.cutLineWidthPt,
+    effCut.cutLineGapPt,
+    { thinSeam: true }
+  );
+  const dashAttr = linePattern.dashArray
+    ? linePattern.dashArray.map((n) => (n * ptToMm * 1.45).toFixed(3)).join(' ')
+    : undefined;
+  const seamDashAttr = seamPattern.dashArray
+    ? seamPattern.dashArray.map((n) => (n * ptToMm * 1.45).toFixed(3)).join(' ')
+    : undefined;
 
   // Convert pt to SVG mm stroke width (slightly floored so hairlines remain visible on screen)
-  const previewStrokeMm = Math.max(0.25, effCut.cutLineWidthPt * 0.55);
+  const previewStrokeMm = Math.max(0.26, effCut.cutLineWidthPt * 0.62);
+  const canAdjustGap =
+    effCut.cutLineStyle === 'dotted' ||
+    effCut.cutLineStyle === 'dashed' ||
+    effCut.cutLineStyle === 'dash-dot';
 
   const availW = Math.max(1, A4_LANDSCAPE_MM.width - effCut.printerMarginMm * 2);
   const availH = Math.max(1, A4_LANDSCAPE_MM.height - effCut.printerMarginMm * 2);
+
+  const handleSaveCutPreset = () => {
+    const name = presetNameInput.trim();
+    if (!name) return;
+    const next = saveCutLinePreset({
+      name,
+      style: effCut.cutLineStyle,
+      widthPt: effCut.cutLineWidthPt,
+      gapPt: effCut.cutLineGapPt,
+      setAsDefault: presetSaveAsDefault,
+    });
+    setCutPresets(next);
+    setPresetNameInput('');
+    setPresetSaveAsDefault(false);
+    onUpdateSettings({ cutLineStyleVersion: CURRENT_CUT_LINE_STYLE_VERSION });
+  };
+
+  const handleApplyCutPreset = (preset: CutLinePreset) => {
+    onUpdateSettings({
+      cutLineStyle: preset.style,
+      cutLineWidthPt: preset.widthPt,
+      cutLineGapPt: preset.gapPt,
+      cutLineStyleVersion: CURRENT_CUT_LINE_STYLE_VERSION,
+    });
+  };
+
+  const handlePrintMarginTestSheet = async () => {
+    setTestingPrinterMargins(true);
+    setPrinterTestFeedback(null);
+    try {
+      const blob = await exportPrinterMarginsTestPdfBlob(effCut.printerMarginMm);
+      const res = await printPdfBlobDirectly(blob);
+      if (res.triggered) {
+        setPrinterTestFeedback(
+          'Тест отправлен на печать (масштаб 100%). Найдите крайнюю целую рамку (1–15 мм) и введите её значение.'
+        );
+      } else {
+        triggerBlobDownload(blob, 'strofa_printer_margins_test.pdf');
+        setPrinterTestFeedback(
+          'Файл strofa_printer_margins_test.pdf скачан — распечатайте в масштабе 100%.'
+        );
+      }
+    } catch {
+      setPrinterTestFeedback('Не удалось сформировать тестовый лист полей.');
+    } finally {
+      setTestingPrinterMargins(false);
+    }
+  };
+
+  const handleApplyRecommendedMargins = () => {
+    if (!edgeSafety) return;
+    onUpdateSettings({
+      marginTopMm: edgeSafety.recommendedMarginsMm.top,
+      marginBottomMm: edgeSafety.recommendedMarginsMm.bottom,
+      marginInnerMm: edgeSafety.recommendedMarginsMm.inner,
+      marginOuterMm: edgeSafety.recommendedMarginsMm.outer,
+    });
+  };
 
   return (
     <section
@@ -559,6 +690,7 @@ export const A4FitStudioPanel: React.FC<A4FitStudioPanelProps> = ({
                           stroke="#444444"
                           strokeWidth={previewStrokeMm}
                           strokeDasharray={dashAttr}
+                          strokeLinecap={linePattern.lineCap}
                         />
                       )}
 
@@ -683,10 +815,11 @@ export const A4FitStudioPanel: React.FC<A4FitStudioPanelProps> = ({
               {/* Optional ultra-light deduplicated seam lines inside shared-cut block */}
               {sharedInnerLines.length > 0 && (
                 <g
-                  stroke="#8A8A8A"
-                  strokeWidth={Math.max(0.18, Math.min(0.28, effCut.cutLineWidthPt * 0.65))}
-                  strokeDasharray={effCut.cutLineStyle === 'solid' ? undefined : '1.8 2.0'}
-                  opacity="0.55"
+                  stroke="#666666"
+                  strokeWidth={Math.max(0.2, Math.min(0.32, effCut.cutLineWidthPt * 0.65))}
+                  strokeDasharray={seamDashAttr}
+                  strokeLinecap={seamPattern.lineCap}
+                  opacity="0.65"
                 >
                   {sharedInnerLines.map((seg, idx) => (
                     <line
@@ -706,7 +839,8 @@ export const A4FitStudioPanel: React.FC<A4FitStudioPanelProps> = ({
                   stroke="#3A3A3A"
                   strokeWidth={previewStrokeMm}
                   strokeDasharray={dashAttr}
-                  opacity="0.9"
+                  strokeLinecap={linePattern.lineCap}
+                  opacity="0.92"
                 >
                   {extendedGuides.map((seg, idx) => (
                     <line
@@ -720,6 +854,33 @@ export const A4FitStudioPanel: React.FC<A4FitStudioPanelProps> = ({
                 </g>
               )}
 
+              {/* Highlight non-printable band faintly on top when edge-as-cut mode is active */}
+              {effCut.nupUsePrinterMarginsAsPageMargins && effCut.printerMarginMm > 0 && (
+                <g pointerEvents="none">
+                  <rect
+                    x={effCut.printerMarginMm}
+                    y={effCut.printerMarginMm}
+                    width={availW}
+                    height={availH}
+                    fill="none"
+                    stroke="#C85A32"
+                    strokeWidth="0.45"
+                    strokeDasharray="2.2 1.8"
+                    opacity="0.7"
+                  />
+                  <rect
+                    x="0.3"
+                    y="0.3"
+                    width={A4_LANDSCAPE_MM.width - 0.6}
+                    height={A4_LANDSCAPE_MM.height - 0.6}
+                    fill="none"
+                    stroke="#B83A14"
+                    strokeWidth="0.6"
+                    opacity="0.7"
+                  />
+                </g>
+              )}
+
               {/* Small orientation footer */}
               <text
                 x={A4_LANDSCAPE_MM.width / 2}
@@ -729,7 +890,11 @@ export const A4FitStudioPanel: React.FC<A4FitStudioPanelProps> = ({
                 fill="#6C6A64"
                 fontFamily="monospace"
               >
-                A4 альбомный 297×210 мм · поле {effCut.printerMarginMm} мм ·{' '}
+                A4 альбомный 297×210 мм ·{' '}
+                {effCut.nupUsePrinterMarginsAsPageMargins
+                  ? `край A4 = рез (непеч. ${effCut.printerMarginMm} мм)`
+                  : `поле ${effCut.printerMarginMm} мм`}{' '}
+                ·{' '}
                 {isSharedCut
                   ? outerBleedMm > 0
                     ? `1 рез (вылет ${outerBleedMm} мм снаружи)`
@@ -1340,6 +1505,108 @@ export const A4FitStudioPanel: React.FC<A4FitStudioPanelProps> = ({
               </div>
             </div>
 
+            {/* Quick Printer Margin Chips + Calibration Test Sheet */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1">
+                {PRINTER_MARGIN_PRESETS_MM.map((mm) => (
+                  <button
+                    key={mm}
+                    type="button"
+                    onClick={() => onUpdateSettings({ printerMarginMm: mm })}
+                    className={`px-2 py-0.5 text-[11px] font-mono-tabular rounded border cursor-pointer transition-colors ${
+                      Math.abs(effCut.printerMarginMm - mm) < 0.05
+                        ? 'border-[#C85A32] bg-[#C85A32] text-white font-medium'
+                        : 'border-[#D4CFC2] dark:border-[#2E2E38] text-[#5C5952] dark:text-[#A4A4B0] hover:border-[#C85A32]'
+                    }`}
+                  >
+                    {mm}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                disabled={testingPrinterMargins}
+                onClick={() => void handlePrintMarginTestSheet()}
+                data-testid="printer-margin-test-btn"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium rounded-md border border-[#D4CFC2] dark:border-[#2E2E38] bg-[#FAF9F6] dark:bg-[#18181F] text-[#3C3A35] dark:text-[#D4D4DC] hover:border-[#C85A32] hover:text-[#C85A32] disabled:opacity-50 transition-colors cursor-pointer"
+              >
+                <Printer className="w-3 h-3" />
+                <span>{testingPrinterMargins ? 'Подготовка…' : 'Тест полей принтера'}</span>
+              </button>
+            </div>
+            {printerTestFeedback && (
+              <p className="text-[10.5px] leading-snug text-[#206656] dark:text-[#6AD0B8]">
+                {printerTestFeedback}
+              </p>
+            )}
+
+            {/* Mode: Use printer unprintable margins as internal page margins (A4 edge = cut) */}
+            <div className="p-2.5 rounded-lg border border-[#E2DFD5] dark:border-[#262630] bg-[#FAF9F6] dark:bg-[#17171D] space-y-2">
+              <label className="flex items-start gap-2 text-[11px] cursor-pointer text-[#3C3A35] dark:text-[#DCDCE2] select-none">
+                <input
+                  type="checkbox"
+                  data-testid="edge-as-cut-toggle"
+                  checked={effCut.nupUsePrinterMarginsAsPageMargins}
+                  onChange={(e) =>
+                    onUpdateSettings({
+                      nupUsePrinterMarginsAsPageMargins: e.target.checked,
+                    })
+                  }
+                  className="rounded border-[#C8C2B4] accent-[#C85A32] mt-0.5 shrink-0"
+                />
+                <span className="leading-snug">
+                  <strong>Поля принтера как поля страниц (край A4 = рез)</strong>
+                  <span className="block text-[10px] text-[#6B6760] dark:text-[#9696A4] mt-0.5">
+                    Блок встаёт вплотную к краю листа A4. Внешний срез заменяет заводской край бумаги — резать нужно только внутренние линии.
+                  </span>
+                </span>
+              </label>
+
+              {effCut.nupUsePrinterMarginsAsPageMargins && edgeSafety && (
+                <div className="space-y-1.5 pt-1 border-t border-[#E6E3DA] dark:border-[#25252E]">
+                  {edgeSafety.hasIssues ? (
+                    <>
+                      <div className="space-y-1">
+                        {edgeSafety.issues.slice(0, 4).map((iss) => (
+                          <div
+                            key={iss.id}
+                            className="flex items-start gap-1.5 text-[10.5px] leading-snug text-[#8F3B1B] dark:text-[#F09A7A]"
+                          >
+                            <AlertTriangle className="w-3 h-3 shrink-0 mt-0.5" />
+                            <span>{iss.message}</span>
+                          </div>
+                        ))}
+                        {edgeSafety.issues.length > 4 && (
+                          <div className="text-[10px] text-[#7D796F]">
+                            И ещё замечаний: {edgeSafety.issues.length - 4}
+                          </div>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleApplyRecommendedMargins}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-md border border-[#C85A32] bg-[#C85A32]/10 text-[#9E3E1C] dark:text-[#F09A7A] hover:bg-[#C85A32]/18 transition-colors cursor-pointer"
+                      >
+                        <Check className="w-3 h-3" />
+                        <span>
+                          Подтянуть поля до принтера (верх {edgeSafety.recommendedMarginsMm.top} · низ{' '}
+                          {edgeSafety.recommendedMarginsMm.bottom} · внеш.{' '}
+                          {edgeSafety.recommendedMarginsMm.outer} мм)
+                        </span>
+                      </button>
+                    </>
+                  ) : (
+                    <div className="flex items-center gap-1.5 text-[10.5px] text-[#206656] dark:text-[#6AD0B8]">
+                      <Check className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        Безопасно: текст, колонтитулы и декор не попадают в непечатаемую кромку ({effCut.printerMarginMm} мм).
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
             <div className="grid grid-cols-[minmax(0,1fr)_104px] gap-2.5">
               <div className="flex flex-col gap-1 text-[11px] text-[#5C5952] dark:text-[#A0A0AC]">
                 <label htmlFor="a4-cut-line-style" className="leading-4">
@@ -1348,9 +1615,15 @@ export const A4FitStudioPanel: React.FC<A4FitStudioPanelProps> = ({
                 <select
                   id="a4-cut-line-style"
                   value={effCut.cutLineStyle}
-                  onChange={(e) =>
-                    onUpdateSettings({ cutLineStyle: e.target.value as CutLineStyle })
-                  }
+                  onChange={(e) => {
+                    const nextStyle = e.target.value as CutLineStyle;
+                    onUpdateSettings({
+                      cutLineStyle: nextStyle,
+                      cutLineWidthPt: getDefaultCutLineWidthPt(nextStyle),
+                      cutLineGapPt: getDefaultCutLineGapPt(nextStyle),
+                      cutLineStyleVersion: CURRENT_CUT_LINE_STYLE_VERSION,
+                    });
+                  }}
                   className="w-full h-8 px-2 text-xs rounded-lg border border-[#D4CFC2] dark:border-[#2E2E38] bg-[#FAF9F6] dark:bg-[#18181F]"
                 >
                   {CUT_LINE_OPTIONS.map((opt) => (
@@ -1375,14 +1648,171 @@ export const A4FitStudioPanel: React.FC<A4FitStudioPanelProps> = ({
                   onChange={(e) =>
                     onUpdateSettings({
                       cutLineWidthPt: Number(
-                        clampNumber(parseFloat(e.target.value) || 0.3, 0.1, 1.2).toFixed(2)
+                        clampNumber(parseFloat(e.target.value) || 0.45, 0.1, 1.2).toFixed(2)
                       ),
+                      cutLineStyleVersion: CURRENT_CUT_LINE_STYLE_VERSION,
                     })
                   }
                   className="w-full h-8 px-2 text-xs font-mono-tabular rounded-lg border border-[#D4CFC2] dark:border-[#2E2E38] bg-[#FAF9F6] dark:bg-[#18181F]"
                 />
               </div>
             </div>
+
+            {/* Live Cut-Line Pattern Swatch + Frequency/Gap Slider */}
+            {effCut.cutLineStyle !== 'none' && (
+              <div className="space-y-2 p-2.5 rounded-lg border border-[#E6E3DA] dark:border-[#25252E] bg-[#FAF9F6] dark:bg-[#17171D]">
+                <svg
+                  viewBox="0 0 220 14"
+                  className="w-full h-3.5 block"
+                  aria-label="Образец линии реза"
+                >
+                  {effCut.cutLineStyle === 'corner-ticks' ? (
+                    <g stroke="#2F2D29" strokeWidth={Math.max(0.8, effCut.cutLineWidthPt * 2.2)} className="dark:stroke-[#EAEAE6]">
+                      <line x1="6" y1="7" x2="26" y2="7" />
+                      <line x1="16" y1="1" x2="16" y2="13" />
+                      <line x1="194" y1="7" x2="214" y2="7" />
+                      <line x1="204" y1="1" x2="204" y2="13" />
+                    </g>
+                  ) : (
+                    <line
+                      x1="4"
+                      y1="7"
+                      x2="216"
+                      y2="7"
+                      stroke="#2F2D29"
+                      className="dark:stroke-[#EAEAE6]"
+                      strokeWidth={Math.max(0.9, effCut.cutLineWidthPt * 2.4)}
+                      strokeLinecap={linePattern.lineCap}
+                      strokeDasharray={
+                        linePattern.dashArray
+                          ? linePattern.dashArray.map((n) => (n * 2.4).toFixed(2)).join(' ')
+                          : undefined
+                      }
+                    />
+                  )}
+                </svg>
+
+                {canAdjustGap && (
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[11px] text-[#5C5952] dark:text-[#A0A0AC]">
+                      <label htmlFor="a4-cut-line-gap">
+                        {effCut.cutLineStyle === 'dotted'
+                          ? 'Расстояние между точками (частота)'
+                          : 'Расстояние между штрихами'}
+                      </label>
+                      <span className="font-mono-tabular font-medium text-[#171717] dark:text-[#EDEDEA]">
+                        {effCut.cutLineGapPt.toFixed(1)} pt
+                      </span>
+                    </div>
+                    <input
+                      id="a4-cut-line-gap"
+                      type="range"
+                      min={0.4}
+                      max={8}
+                      step={0.1}
+                      value={effCut.cutLineGapPt}
+                      onChange={(e) =>
+                        onUpdateSettings({
+                          cutLineGapPt: Number(
+                            clampNumber(parseFloat(e.target.value) || 0.9, 0.4, 8).toFixed(2)
+                          ),
+                          cutLineStyleVersion: CURRENT_CUT_LINE_STYLE_VERSION,
+                        })
+                      }
+                      className="w-full accent-[#C85A32]"
+                    />
+                  </div>
+                )}
+
+                {/* Saved Custom Cut-Line Presets */}
+                <div className="pt-2 border-t border-[#E6E3DA] dark:border-[#262630] space-y-1.5">
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={presetNameInput}
+                      onChange={(e) => setPresetNameInput(e.target.value)}
+                      placeholder="Название линии (напр. Плотные точки)…"
+                      aria-label="Название пресета линии реза"
+                      maxLength={60}
+                      className="flex-1 min-w-0 h-7 px-2 text-[11px] rounded border border-[#D4CFC2] dark:border-[#2E2E38] bg-white dark:bg-[#131317] outline-none focus:border-[#C85A32]"
+                    />
+                    <button
+                      type="button"
+                      disabled={!presetNameInput.trim()}
+                      onClick={handleSaveCutPreset}
+                      className="inline-flex items-center gap-1 h-7 px-2.5 text-[11px] font-medium rounded border border-[#C85A32] text-[#C85A32] dark:text-[#F08860] hover:bg-[#C85A32]/10 disabled:opacity-40 cursor-pointer shrink-0"
+                    >
+                      <Bookmark className="w-3 h-3" />
+                      <span>Сохранить</span>
+                    </button>
+                  </div>
+                  <label className="flex items-center gap-1.5 text-[10.5px] text-[#5C5952] dark:text-[#A0A0AC] cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={presetSaveAsDefault}
+                      onChange={(e) => setPresetSaveAsDefault(e.target.checked)}
+                      className="rounded border-[#C8C2B4] accent-[#C85A32]"
+                    />
+                    <span>По умолчанию для новых проектов</span>
+                  </label>
+
+                  {cutPresets.length > 0 && (
+                    <div className="space-y-1 pt-1">
+                      {cutPresets.map((preset) => (
+                        <div
+                          key={preset.id}
+                          className="flex items-center justify-between gap-1.5 px-2 py-1 rounded border border-[#DDD9CE] dark:border-[#2A2A34] bg-white dark:bg-[#131317] text-[11px]"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => handleApplyCutPreset(preset)}
+                            className="flex-1 min-w-0 text-left truncate hover:text-[#C85A32] transition-colors cursor-pointer"
+                            title={`${preset.style} · ${preset.widthPt} pt · шаг ${preset.gapPt} pt`}
+                          >
+                            <span className="font-medium">{preset.name}</span>
+                            <span className="ml-1.5 text-[10px] font-mono-tabular text-[#7D796F]">
+                              {preset.widthPt}pt / {preset.gapPt}pt
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            title={
+                              preset.isDefault
+                                ? 'Используется по умолчанию (нажмите, чтобы снять)'
+                                : 'Сделать линией по умолчанию'
+                            }
+                            aria-label={`По умолчанию: ${preset.name}`}
+                            onClick={() =>
+                              setCutPresets(
+                                setDefaultCutLinePreset(preset.isDefault ? null : preset.id)
+                              )
+                            }
+                            className={`p-1 rounded cursor-pointer transition-colors ${
+                              preset.isDefault
+                                ? 'text-[#C85A32]'
+                                : 'text-[#8C877E] hover:text-[#C85A32]'
+                            }`}
+                          >
+                            <Star
+                              className="w-3 h-3"
+                              fill={preset.isDefault ? 'currentColor' : 'none'}
+                            />
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Удалить пресет ${preset.name}`}
+                            onClick={() => setCutPresets(deleteCutLinePreset(preset.id))}
+                            className="p-1 rounded text-[#8C877E] hover:text-[#C43E2F] cursor-pointer transition-colors"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
 
             <label
               className={`flex items-center gap-2 text-[11px] select-none ${

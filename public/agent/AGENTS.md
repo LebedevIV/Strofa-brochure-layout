@@ -15,7 +15,7 @@ For human-oriented overview and quick start, see [`README.md`](./README.md).
    - `a8-half` = A9 page (`37×52 mm`, unfolded `74×52 mm`)
    - `custom` = unfolded sheet `45×45 mm` to `600×600 mm`.
 2. **Saddle-stitch imposition**: Every project has `1..25` physical folded sheets (`4..100` pages, always a multiple of 4). Never break `resizePagesForSheetCount()` back-cover relocation or creep offset math.
-3. **A4 duplex N-up engine (`src/utils/pdfProjectArchive.ts`)**: Small formats place clean trim+bleed cells onto landscape A4 (`marginMm: 8`, `gapMm: 3`, `0°/90°` auto-rotation): A9 = 9/A4, A8 = 4/A4, A7 = 2/A4 (`90°`), A6 = 1/A4 centered. Feed/registration marks use `▸`/`▲` + corner dot on FRONT and mirror `⊕` on BACK, supporting `dx/dy` mm calibration, manual/auto duplex, `fronts-then-backs` / `interleaved`, `reverseBackOrder`, and `sideFilter`.
+3. **A4 duplex N-up engine (`src/utils/pdfProjectArchive.ts`)**: Small formats place clean cells onto landscape A4 (`marginMm: 8`, `0°/90°` auto-rotation): A9 = 9/A4, A8 = 4/A4, A7 = 2/A4 (`90°`), A6 = 1/A4 centered. Defaults: **Model 2 (`creepMode: 'trim-width'`)**, resize **`reflow`**, **`nupCutMode: 'shared-cut'`** (flush zero-gap single cut, never overwriting saved `bleedMm`/`nupGapMm`; optional `nupSharedCutInnerLine: false` deduplicated single line per seam and `nupSharedCutOuterBleed: false` outer-perimeter bleed via PDF clipping), **`cutLinesExtendToMargin: true`** (guides reach A4 printable bounds without crossing artwork/bleed), **`nupAnchor: 'center'`** (corner mode defaults to `'bottom-left'` `0/0` mm with mirrored back), and layout modes `repeat-columns` (zero staircase), `strip` (default for 1 copy), and `grid`. Feed/registration marks use `▸`/`▲` + corner dot on FRONT and mirror `⊕` on BACK, supporting `dx/dy` mm calibration, manual/auto duplex, `fronts-then-backs` / `interleaved`, `reverseBackOrder`, and `sideFilter`.
 4. **Start Screen launcher, 3-state theme & always-visible HTML export**:
    - The app opens on `StartScreen` by default (never auto-loading the demo project) unless an embedded standalone state, `?project=` invite query, or `autoOpenLastProject === true` preference is set.
    - `src/utils/recentProjects.ts` + `src/utils/localDb.ts` store up to 10 unique recent entries, the active draft, and snapshots in **IndexedDB** (`strofa_local_db_v1`) with lightweight `localStorage` fallback and `navigator.storage.persist()` request (collapsing random-ID demo copies via `DEMO_DEDUP_KEY` on both read and write). Renamed demo copies become independent user projects.
@@ -41,8 +41,8 @@ For human-oriented overview and quick start, see [`README.md`](./README.md).
    - Never commit private keys; `firebase-applet-config.json` contains only public Web SDK identifiers protected by `firestore.rules`.
    - Keep the primary editor interface clean for humans; agent docs and downloads live subtly inside **Справка**.
 
-## Agent Runtime Connectors (`strofa.agent.v1`, v1.1.0)
-The live page exposes 19 validated tools from a single source of truth (`src/agent/toolDefinitions.ts`):
+## Agent Runtime Connectors (`strofa.agent.v1`, v1.2.0)
+The live page exposes 19 validated tools from a single source of truth (`src/agent/toolDefinitions.ts`), including live `get_imposition_plan` (`computeA4SheetsLayout` + Model 2 + `shared-cut`), `get_project_summary` active A4/cut defaults, and full A4/cutting/anchor/creep controls in `update_booklet_settings` and `export_file`:
 - **WebMCP (W3C Draft)**: `document.modelContext.registerTool(..., { signal })` with fallback to early `navigator.modelContext.registerTool` (never calls deprecated `provideContext()`).
 - **Direct JS API**: `window.strofa` (`listTools()`, `getSchema()`, `getState()` incl. read-only `sync` summary, `call(name, args)`, `subscribe(cb)`), frozen via `Object.freeze`.
 - **`postMessage` bridge**: same-origin only (`protocol: 'strofa.agent.v1'`), rejecting cross-origin callers (and restricting opaque `file://` replies strictly to self-window).
@@ -51,10 +51,10 @@ The live page exposes 19 validated tools from a single source of truth (`src/age
 ## Key Project Map
 - `src/App.tsx` — App shell, Start Screen routing, IndexedDB hydration, mirror reconciliation, history stack, cloud sync, agent host binding.
 - `src/components/` — `StartScreen`, `ThemeCycleButton`, `WysiwygPageCanvas` (live mm margin/bleed labels), `ManuscriptView` (cursor-preserving breaks + compact mobile toolbar), `InspectorPanel`, `ImpositionView`, `Booklet3DViewer`, `PdfExportModal`, `BulkImportModal`, `NewProjectModal`, `ProjectsPanel`, `HelpView`, `AgentApiHelpSection`, `ErrorBoundary`.
-- `src/agent/` — `toolDefinitions.ts` (schemas + validators, v1.1.0), `strofaAgentCore.ts` (controller + `sync` summary), `adapters.ts` (WebMCP / `window.strofa` / `postMessage`), `agentDocsBundle.ts` (`?raw` Help downloads), `agentApi.test.ts`.
+- `src/agent/` — `toolDefinitions.ts` (schemas + validators, v1.2.0), `strofaAgentCore.ts` (controller + `sync` summary), `adapters.ts` (WebMCP / `window.strofa` / `postMessage`), `agentDocsBundle.ts` (`?raw` Help downloads), `agentApi.test.ts`.
 - `src/services/firebase.ts` — Google Auth, multi-tab `persistentLocalCache` Firestore, authoritative `fetchCloudProjectSnapshot`, `onProjectDeleted`, CRUD, real-time sync.
 - `src/utils/` — Pure logic (`imposition`, `localDb`, `recentProjects`, `mirrorSync`, `manuscript`, `themePreference`, `historyStack`, `collabMerge`, `preflight`, `bulkImport`, `docxExporter`, `pdfExporter`, `pdfProjectArchive`, `directPrint`, `vectorPdfRenderer`, `pageRenderer`, `helpExporter`, `standaloneHtml`) + `*.test.ts`.
-- `.agents/skills/` — Canonical cross-tool skills (`strofa-typesetting/SKILL.md`, `strofa-print-prep/SKILL.md`, v1.1.0; auto-discovered by Codex CLI, Cursor, and Gemini CLI).
+- `.agents/skills/` — Canonical cross-tool skills (`strofa-typesetting/SKILL.md`, `strofa-print-prep/SKILL.md`, v1.2.0; auto-discovered by Codex CLI, Cursor, and Gemini CLI).
 - `scripts/` — `generate-agent-manifest.mjs` & `build-standalone.mjs`.
 - `docs/` — Public GitHub Pages output (`index.html`, `.nojekyll`, `agent-tools.json`, `llms.txt`, `agent/*`).
 - `firestore.rules`, `firebase-blueprint.json`, `security_spec.md`, `CLOUDFLARE_DEPLOY.md`.

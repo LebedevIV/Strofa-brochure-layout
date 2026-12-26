@@ -5,7 +5,7 @@ import type {
   PageIllustration,
   PdfExportOptions,
 } from '../types/chapbook';
-import { computePrintGeometry, resolvePageStyle } from './imposition';
+import { computePrintGeometry, resolvePageMargins, resolvePageStyle } from './imposition';
 
 export type PreflightSeverity = 'error' | 'warning' | 'info';
 
@@ -87,11 +87,13 @@ export function computeContrastRatio(hexA: string, hexB: string): number {
  */
 export function computeIllustrationDpi(
   illustration: PageIllustration,
-  settings: BookletSettings
+  settings: BookletSettings,
+  page?: Pick<ChapbookPage, 'style'>
 ): IllustrationDpiInfo {
   const geom = computePrintGeometry(settings, { includeBleed: true });
-  const contentW = Math.max(15, geom.pageWidthMm - settings.marginInnerMm - settings.marginOuterMm);
-  const contentH = Math.max(20, geom.pageHeightMm - settings.marginTopMm - settings.marginBottomMm);
+  const margins = page ? resolvePageMargins(page, settings) : resolvePageMargins({ style: {} }, settings);
+  const contentW = Math.max(15, geom.pageWidthMm - margins.innerMm - margins.outerMm);
+  const contentH = Math.max(20, geom.pageHeightMm - margins.topMm - margins.bottomMm);
   const aspect =
     illustration.naturalHeight > 0 && illustration.naturalWidth > 0
       ? illustration.naturalHeight / illustration.naturalWidth
@@ -197,6 +199,24 @@ export function runPreflightChecks(
   for (const page of pages) {
     if (page.kind === 'blank') continue;
     const resolved = resolvePageStyle(page, settings);
+    const pageMargins = resolvePageMargins(page, settings);
+    const pageContentW = geom.pageWidthMm - pageMargins.innerMm - pageMargins.outerMm;
+    const pageContentH = geom.pageHeightMm - pageMargins.topMm - pageMargins.bottomMm;
+    if (
+      pageMargins.hasAnyOverride &&
+      (pageContentW < geom.pageWidthMm * 0.45 ||
+        pageContentH < geom.pageHeightMm * 0.48 ||
+        pageContentW < minContentWidthMm)
+    ) {
+      issues.push({
+        id: `cramped-margins-p${page.pageNumber}`,
+        severity: 'error',
+        code: 'cramped-margins',
+        pageNumber: page.pageNumber,
+        title: `Слишком широкие индивидуальные поля на стр. ${page.pageNumber}`,
+        detail: `Полезная область набора всего ${Math.max(0, pageContentW).toFixed(1)}×${Math.max(0, pageContentH).toFixed(1)} мм. Уменьшите или сбросьте поля страницы.`,
+      });
+    }
     const hasContent =
       page.title.trim().length > 0 ||
       page.epigraph.trim().length > 0 ||
@@ -248,7 +268,7 @@ export function runPreflightChecks(
 
     // 5. Illustration physical DPI check
     if (page.illustration) {
-      const dpiInfo = computeIllustrationDpi(page.illustration, settings);
+      const dpiInfo = computeIllustrationDpi(page.illustration, settings, page);
       if (dpiInfo.effectiveDpi < 190) {
         issues.push({
           id: `low-dpi-${page.pageNumber}`,
@@ -271,37 +291,37 @@ export function runPreflightChecks(
     }
 
     // 6. Estimated vertical text overflow check
-    if (hasContent && contentW > 10 && contentH > 10) {
+    if (hasContent && pageContentW > 10 && pageContentH > 10) {
       const ptToMm = 0.352778;
       let usedH = 0;
       if (page.illustration && (page.illustration.placement === 'top' || page.illustration.placement === 'bottom')) {
-        const dpiInfo = computeIllustrationDpi(page.illustration, settings);
+        const dpiInfo = computeIllustrationDpi(page.illustration, settings, page);
         usedH += dpiInfo.targetHeightMm + 3.5;
       }
       if (page.title.trim()) {
-        const tLines = estimateWrappedLineCount(page.title.trim(), resolved.titleFontSizePt, contentW);
+        const tLines = estimateWrappedLineCount(page.title.trim(), resolved.titleFontSizePt, pageContentW);
         usedH += tLines * resolved.titleFontSizePt * ptToMm * 1.25 + resolved.fontSizePt * ptToMm * 0.65;
       }
       if (page.epigraph.trim()) {
         const epiPt = Math.max(3.2, resolved.fontSizePt * 0.88);
-        const eLines = estimateWrappedLineCount(page.epigraph.trim(), epiPt, contentW * 0.88);
+        const eLines = estimateWrappedLineCount(page.epigraph.trim(), epiPt, pageContentW * 0.88);
         usedH += eLines * epiPt * ptToMm * 1.38 + resolved.fontSizePt * ptToMm * 0.8;
       }
       if (page.body.trim()) {
-        const bLines = estimateWrappedLineCount(page.body, resolved.fontSizePt, contentW);
+        const bLines = estimateWrappedLineCount(page.body, resolved.fontSizePt, pageContentW);
         usedH += bLines * resolved.fontSizePt * ptToMm * resolved.lineHeight;
       }
       if (page.footerNote.trim()) {
         usedH += Math.max(3.2, resolved.fontSizePt * 0.84) * ptToMm * 2.0;
       }
-      if (usedH > contentH * 1.02) {
+      if (usedH > pageContentH * 1.02) {
         issues.push({
           id: `overflow-${page.pageNumber}`,
           severity: 'error',
           code: 'text-overflow',
           pageNumber: page.pageNumber,
           title: `Текст не помещается в поля на стр. ${page.pageNumber}`,
-          detail: `Оценочная высота набора (${usedH.toFixed(0)} мм) превышает безопасную область (${contentH.toFixed(0)} мм). Уменьшите кегль, интерлиньяж или перенесите часть строф.`,
+          detail: `Оценочная высота набора (${usedH.toFixed(0)} мм) превышает безопасную область (${pageContentH.toFixed(0)} мм). Уменьшите кегль, интерлиньяж или перенесите часть строф.`,
         });
       }
     }

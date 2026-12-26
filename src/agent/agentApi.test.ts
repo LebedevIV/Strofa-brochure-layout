@@ -121,7 +121,7 @@ function createMockHost() {
 test('agent manifest defines 19 unique validated tools with strict safety guarantees', () => {
   const manifest = buildAgentManifest();
   assert.equal(manifest.protocol, STROFA_AGENT_PROTOCOL);
-  assert.equal(manifest.version, '1.2.0');
+  assert.equal(manifest.version, '1.3.0');
   assert.equal(manifest.tools.length, 19);
   assert.equal(manifest.safety.noEval, true);
   assert.equal(manifest.safety.cloudDestructiveActionsExcluded, true);
@@ -158,7 +158,7 @@ test('validateToolArgs rejects unknown tools, missing args, range violations, an
   assert.equal(res.ok, false);
   if (!res.ok) assert.equal(res.code, 'INVALID_ARGS');
 
-  // New v1.2.0 A4 imposition, cutting, anchor, and creep settings validation
+  // v1.3.0 A4 imposition, cutting, anchor, creep, dense dotted cut lines, and edge-as-cut validation
   assert.equal(
     validateToolArgs('update_booklet_settings', {
       creepMode: 'trim-width',
@@ -171,17 +171,31 @@ test('validateToolArgs rejects unknown tools, missing args, range violations, an
       nupAnchor: 'bottom-left',
       nupAnchorOffsetXMm: 0,
       nupAnchorOffsetYMm: 0,
-      cutLineStyle: 'dashed',
-      cutLineWidthPt: 0.3,
+      cutLineStyle: 'dotted',
+      cutLineWidthPt: 0.45,
+      cutLineGapPt: 0.9,
+      nupUsePrinterMarginsAsPageMargins: true,
       cutLinesExtendToMargin: true,
       printerMarginMm: 8,
       nupGapMm: 2,
     }).ok,
     true
   );
+  assert.equal(
+    validateToolArgs('set_page_style', {
+      pageNumber: 1,
+      style: { marginTopMm: 18, marginOuterMm: 10 },
+    }).ok,
+    true
+  );
+  assert.equal(
+    validateToolArgs('set_page_style', { pageNumber: 1, resetMargins: true }).ok,
+    true
+  );
   assert.equal(validateToolArgs('update_booklet_settings', { nupCutMode: 'invalid' }).ok, false);
   assert.equal(validateToolArgs('update_booklet_settings', { nupCopies: 0 }).ok, false);
   assert.equal(validateToolArgs('update_booklet_settings', { cutLineWidthPt: 3 }).ok, false);
+  assert.equal(validateToolArgs('update_booklet_settings', { cutLineGapPt: 12 }).ok, false);
   assert.equal(validateToolArgs('update_booklet_settings', { nupAnchorOffsetXMm: 250 }).ok, false);
   assert.equal(validateToolArgs('export_file', { format: 'smart-pdf', nupCutMode: 'bad' }).ok, false);
 });
@@ -299,7 +313,46 @@ test('controller executes read, A9 format/imposition, edits with Undo/Redo, manu
   assert.equal(getLastExportOptions()?.nupCutMode, undefined);
   assert.equal(getLastExportOptions()?.nupLayoutMode, undefined);
 
-  // Export smart PDF with explicit v1.2.0 cutting/anchor overrides forwards them cleanly
+  // Per-page margin override and resetMargins
+  const setMarginRes = await controller.call('set_page_style', {
+    pageNumber: 5,
+    style: { marginTopMm: 18 },
+  });
+  assert.equal(setMarginRes.ok, true);
+  assert.equal(getProject().pages.find((p) => p.pageNumber === 5)!.style.marginTopMm, 18);
+  const resetMarginRes = await controller.call('set_page_style', {
+    pageNumber: 5,
+    resetMargins: true,
+  });
+  assert.equal(resetMarginRes.ok, true);
+  assert.equal(getProject().pages.find((p) => p.pageNumber === 5)!.style.marginTopMm, undefined);
+
+  // Enable edge-as-cut mode and verify get_imposition_plan returns live printerEdgeSafety
+  const edgeCfg = await controller.call('update_booklet_settings', {
+    cutLineStyle: 'dotted',
+    cutLineGapPt: 1.4,
+    nupUsePrinterMarginsAsPageMargins: true,
+    printerMarginMm: 6,
+  });
+  assert.equal(edgeCfg.ok, true);
+  const impEdge = await controller.call('get_imposition_plan', { includeBleed: true });
+  assert.equal(impEdge.ok, true);
+  if (impEdge.ok) {
+    const data = impEdge.result as {
+      a4DuplexPlan: {
+        cutLineStyle: string;
+        cutLineGapPt: number;
+        nupUsePrinterMarginsAsPageMargins: boolean;
+        printerEdgeSafety: { flushEdgesCount: number; hasIssues: boolean } | null;
+      };
+    };
+    assert.equal(data.a4DuplexPlan.cutLineStyle, 'dotted');
+    assert.equal(data.a4DuplexPlan.cutLineGapPt, 1.4);
+    assert.equal(data.a4DuplexPlan.nupUsePrinterMarginsAsPageMargins, true);
+    assert.ok(data.a4DuplexPlan.printerEdgeSafety !== null);
+  }
+
+  // Export smart PDF with explicit v1.3.0 cutting/anchor overrides forwards them cleanly
   const expOverride = await controller.call('export_file', {
     format: 'smart-pdf',
     nupOnA4: true,
@@ -315,6 +368,8 @@ test('controller executes read, A9 format/imposition, edits with Undo/Redo, manu
     printerMarginMm: 10,
     cutLineStyle: 'dash-dot',
     cutLineWidthPt: 0.4,
+    cutLineGapPt: 1.8,
+    nupUsePrinterMarginsAsPageMargins: true,
     creepMode: 'shift-content',
   });
   assert.equal(expOverride.ok, true);
@@ -331,15 +386,27 @@ test('controller executes read, A9 format/imposition, edits with Undo/Redo, manu
   assert.equal(opts?.printerMarginMm, 10);
   assert.equal(opts?.cutLineStyle, 'dash-dot');
   assert.equal(opts?.cutLineWidthPt, 0.4);
+  assert.equal(opts?.cutLineGapPt, 1.8);
+  assert.equal(opts?.nupUsePrinterMarginsAsPageMargins, true);
   assert.equal(opts?.creepMode, 'shift-content');
 
-  // Read-only sync + active A4/cut defaults exposed in get_project_summary / getState()
+  // Read-only sync + active A4/cut/cut-line defaults exposed in get_project_summary / getState()
   const sumRes = await controller.call('get_project_summary');
   assert.equal(sumRes.ok, true);
   if (sumRes.ok) {
     const snap = sumRes.result as {
       sync: { state: string; linkedToCloud: boolean; dirtyPagesCount: number; conflictCount: number };
-      project: { creepMode: string; nupCutMode: string; nupLayoutMode: string; nupCopies: number; nupAnchor: string };
+      project: {
+        creepMode: string;
+        nupCutMode: string;
+        nupLayoutMode: string;
+        nupCopies: number;
+        nupAnchor: string;
+        cutLineStyle: string;
+        cutLineWidthPt: number;
+        cutLineGapPt: number;
+        nupUsePrinterMarginsAsPageMargins: boolean;
+      };
     };
     assert.equal(snap.sync.state, 'local');
     assert.equal(snap.sync.linkedToCloud, false);
@@ -350,6 +417,9 @@ test('controller executes read, A9 format/imposition, edits with Undo/Redo, manu
     assert.equal(snap.project.nupLayoutMode, 'repeat-columns');
     assert.equal(snap.project.nupCopies, 4);
     assert.equal(snap.project.nupAnchor, 'bottom-left');
+    assert.equal(snap.project.cutLineStyle, 'dotted');
+    assert.equal(snap.project.cutLineGapPt, 1.4);
+    assert.equal(snap.project.nupUsePrinterMarginsAsPageMargins, true);
   }
 
   // Subscriber notifications fire cleanly

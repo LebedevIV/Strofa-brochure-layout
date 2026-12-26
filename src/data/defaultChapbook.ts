@@ -10,6 +10,11 @@ import {
   generateShareCode,
   getRecommendedSettingsForFormat,
 } from '../utils/imposition';
+import {
+  CURRENT_CUT_LINE_STYLE_VERSION,
+  DEFAULT_DOTTED_LINE,
+  getActiveDefaultCutLinePreset,
+} from '../utils/cutLinePresets';
 
 export const DEFAULT_BOOKLET_SETTINGS: BookletSettings = {
   formatId: 'a5-half',
@@ -25,6 +30,10 @@ export const DEFAULT_BOOKLET_SETTINGS: BookletSettings = {
   showCropMarks: true,
   showFoldLine: true,
   showPageNumbers: true,
+  cutLineStyle: DEFAULT_DOTTED_LINE.style,
+  cutLineWidthPt: DEFAULT_DOTTED_LINE.widthPt,
+  cutLineGapPt: DEFAULT_DOTTED_LINE.gapPt,
+  cutLineStyleVersion: CURRENT_CUT_LINE_STYLE_VERSION,
   headerText: 'Шёпот бумаги',
   footerText: '',
   paperTint: '#FAF7F0',
@@ -33,6 +42,27 @@ export const DEFAULT_BOOKLET_SETTINGS: BookletSettings = {
   defaultLineHeight: 1.48,
   defaultTextColor: '#1D1B18',
 };
+
+function resolveInitialCutLineSettings(): Pick<
+  BookletSettings,
+  'cutLineStyle' | 'cutLineWidthPt' | 'cutLineGapPt' | 'cutLineStyleVersion'
+> {
+  const savedDefault = getActiveDefaultCutLinePreset();
+  if (savedDefault) {
+    return {
+      cutLineStyle: savedDefault.style,
+      cutLineWidthPt: savedDefault.widthPt,
+      cutLineGapPt: savedDefault.gapPt,
+      cutLineStyleVersion: CURRENT_CUT_LINE_STYLE_VERSION,
+    };
+  }
+  return {
+    cutLineStyle: DEFAULT_DOTTED_LINE.style,
+    cutLineWidthPt: DEFAULT_DOTTED_LINE.widthPt,
+    cutLineGapPt: DEFAULT_DOTTED_LINE.gapPt,
+    cutLineStyleVersion: CURRENT_CUT_LINE_STYLE_VERSION,
+  };
+}
 
 const SEED_POEMS: Partial<Record<number, Omit<ChapbookPage, 'pageNumber'>>> = {
   1: {
@@ -356,7 +386,7 @@ export function createSeedChapbookProject(ownerId = 'local', ownerName = 'Авт
     ownerName,
     shareCode: generateShareCode(8),
     isShared: false,
-    settings: { ...DEFAULT_BOOKLET_SETTINGS },
+    settings: { ...DEFAULT_BOOKLET_SETTINGS, ...resolveInitialCutLineSettings() },
     pages,
     isCloud: false,
     updatedAtMs: Date.now(),
@@ -377,6 +407,7 @@ export function createEmptyChapbookProject(
   const recommended = getRecommendedSettingsForFormat(formatId);
   const nextSettings: BookletSettings = {
     ...DEFAULT_BOOKLET_SETTINGS,
+    ...resolveInitialCutLineSettings(),
     ...recommended,
     formatId,
     sheetCount: safeSheets,

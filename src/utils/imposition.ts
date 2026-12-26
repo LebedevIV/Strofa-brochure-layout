@@ -14,6 +14,11 @@ import type {
   PaperFormatId,
 } from '../types/chapbook';
 import { CHAPBOOK_FONTS, PAPER_FORMATS } from '../types/chapbook';
+import {
+  CURRENT_CUT_LINE_STYLE_VERSION,
+  getDefaultCutLineGapPt,
+  getDefaultCutLineWidthPt,
+} from './cutLinePresets';
 
 export const MIN_SHEETS = 1;
 export const MAX_SHEETS = 25;
@@ -88,6 +93,7 @@ export function getEffectiveCreepMode(settings: Pick<BookletSettings, 'creepMode
 
 export function isValidCutLineStyle(value: unknown): value is CutLineStyle {
   return (
+    value === 'dotted' ||
     value === 'dashed' ||
     value === 'dash-dot' ||
     value === 'solid' ||
@@ -120,8 +126,10 @@ export interface EffectiveA4CutSettings {
   sharedCutOuterBleed: boolean;
   cutLineStyle: CutLineStyle;
   cutLineWidthPt: number;
+  cutLineGapPt: number;
   cutLinesExtendToMargin: boolean;
   printerMarginMm: number;
+  nupUsePrinterMarginsAsPageMargins: boolean;
   nupGapMm: number; // Saved gap (used in 'with-bleed')
   effectiveGapMm: number; // 0 in 'shared-cut', nupGapMm in 'with-bleed'
   layoutMode: A4LayoutMode;
@@ -141,8 +149,10 @@ export function getEffectiveA4CutSettings(
     nupSharedCutOuterBleed?: boolean;
     cutLineStyle?: CutLineStyle;
     cutLineWidthPt?: number;
+    cutLineGapPt?: number;
     cutLinesExtendToMargin?: boolean;
     printerMarginMm?: number;
+    nupUsePrinterMarginsAsPageMargins?: boolean;
     nupGapMm?: number;
     nupStripMode?: boolean;
     nupLayoutMode?: A4LayoutMode;
@@ -164,14 +174,36 @@ export function getEffectiveA4CutSettings(
     overrides?.nupSharedCutOuterBleed !== undefined
       ? Boolean(overrides.nupSharedCutOuterBleed)
       : Boolean(settings.nupSharedCutOuterBleed);
+  const isLegacyStyleVersion =
+    (settings.cutLineStyleVersion ?? 0) < CURRENT_CUT_LINE_STYLE_VERSION;
   const rawStyle = overrides?.cutLineStyle ?? settings.cutLineStyle;
-  const cutLineStyle: CutLineStyle = isValidCutLineStyle(rawStyle)
-    ? rawStyle
-    : settings.showCropMarks
-      ? 'dashed'
-      : 'none';
+  let cutLineStyle: CutLineStyle;
+  if (isValidCutLineStyle(rawStyle)) {
+    // Migrate legacy projects (pre-v2) using old 'dashed' default to dense 'dotted'
+    cutLineStyle =
+      overrides?.cutLineStyle === undefined && isLegacyStyleVersion && rawStyle === 'dashed'
+        ? 'dotted'
+        : rawStyle;
+  } else {
+    cutLineStyle = settings.showCropMarks ? 'dotted' : 'none';
+  }
   const cutLineWidthPt = Number(
-    clampNumber(overrides?.cutLineWidthPt ?? settings.cutLineWidthPt ?? 0.3, 0.1, 1.2).toFixed(2)
+    clampNumber(
+      overrides?.cutLineWidthPt ??
+        settings.cutLineWidthPt ??
+        getDefaultCutLineWidthPt(cutLineStyle),
+      0.1,
+      1.2
+    ).toFixed(2)
+  );
+  const cutLineGapPt = Number(
+    clampNumber(
+      overrides?.cutLineGapPt ??
+        settings.cutLineGapPt ??
+        getDefaultCutLineGapPt(cutLineStyle),
+      0.4,
+      8
+    ).toFixed(2)
   );
   const cutLinesExtendToMargin =
     overrides?.cutLinesExtendToMargin !== undefined
@@ -182,6 +214,10 @@ export function getEffectiveA4CutSettings(
   const printerMarginMm = Number(
     clampNumber(overrides?.printerMarginMm ?? settings.printerMarginMm ?? 8, 0, 25).toFixed(1)
   );
+  const nupUsePrinterMarginsAsPageMargins =
+    overrides?.nupUsePrinterMarginsAsPageMargins !== undefined
+      ? Boolean(overrides.nupUsePrinterMarginsAsPageMargins)
+      : Boolean(settings.nupUsePrinterMarginsAsPageMargins);
   const defaultGap = creepMode === 'trim-width' ? 0 : 3;
   const nupGapMm = Number(
     clampNumber(overrides?.nupGapMm ?? settings.nupGapMm ?? defaultGap, 0, 12).toFixed(1)
@@ -222,8 +258,10 @@ export function getEffectiveA4CutSettings(
     sharedCutOuterBleed,
     cutLineStyle,
     cutLineWidthPt,
+    cutLineGapPt,
     cutLinesExtendToMargin,
     printerMarginMm,
+    nupUsePrinterMarginsAsPageMargins,
     nupGapMm,
     effectiveGapMm,
     layoutMode,
@@ -546,6 +584,48 @@ export function resolveFontCssFamily(fontName: string): string {
   return found ? found.cssFamily : "'Cormorant Garamond', Georgia, serif";
 }
 
+export interface ResolvedPageMargins {
+  topMm: number;
+  bottomMm: number;
+  innerMm: number;
+  outerMm: number;
+  overridden: {
+    top: boolean;
+    bottom: boolean;
+    inner: boolean;
+    outer: boolean;
+  };
+  hasAnyOverride: boolean;
+}
+
+/**
+ * Resolves effective page margins with per-page overrides inheriting from booklet defaults.
+ */
+export function resolvePageMargins(
+  page: Pick<ChapbookPage, 'style'>,
+  settings: Pick<BookletSettings, 'marginTopMm' | 'marginBottomMm' | 'marginInnerMm' | 'marginOuterMm'>
+): ResolvedPageMargins {
+  const st = page.style || {};
+  const hasTop = typeof st.marginTopMm === 'number' && Number.isFinite(st.marginTopMm);
+  const hasBottom = typeof st.marginBottomMm === 'number' && Number.isFinite(st.marginBottomMm);
+  const hasInner = typeof st.marginInnerMm === 'number' && Number.isFinite(st.marginInnerMm);
+  const hasOuter = typeof st.marginOuterMm === 'number' && Number.isFinite(st.marginOuterMm);
+
+  return {
+    topMm: hasTop ? clampNumber(st.marginTopMm as number, 0, 60) : settings.marginTopMm,
+    bottomMm: hasBottom ? clampNumber(st.marginBottomMm as number, 0, 60) : settings.marginBottomMm,
+    innerMm: hasInner ? clampNumber(st.marginInnerMm as number, 0, 60) : settings.marginInnerMm,
+    outerMm: hasOuter ? clampNumber(st.marginOuterMm as number, 0, 60) : settings.marginOuterMm,
+    overridden: {
+      top: hasTop,
+      bottom: hasBottom,
+      inner: hasInner,
+      outer: hasOuter,
+    },
+    hasAnyOverride: hasTop || hasBottom || hasInner || hasOuter,
+  };
+}
+
 export function resolvePageStyle(
   page: ChapbookPage,
   settings: BookletSettings
@@ -667,6 +747,18 @@ export function sanitizePageStyle(style: PageStyleOverrides): PageStyleOverrides
   }
   if (style.letterSpacingEm !== undefined) clean.letterSpacingEm = clampNumber(style.letterSpacingEm, -0.05, 0.4);
   if (style.dropCap !== undefined) clean.dropCap = Boolean(style.dropCap);
+  if (typeof style.marginTopMm === 'number' && Number.isFinite(style.marginTopMm)) {
+    clean.marginTopMm = Number(clampNumber(style.marginTopMm, 0, 60).toFixed(1));
+  }
+  if (typeof style.marginBottomMm === 'number' && Number.isFinite(style.marginBottomMm)) {
+    clean.marginBottomMm = Number(clampNumber(style.marginBottomMm, 0, 60).toFixed(1));
+  }
+  if (typeof style.marginInnerMm === 'number' && Number.isFinite(style.marginInnerMm)) {
+    clean.marginInnerMm = Number(clampNumber(style.marginInnerMm, 0, 60).toFixed(1));
+  }
+  if (typeof style.marginOuterMm === 'number' && Number.isFinite(style.marginOuterMm)) {
+    clean.marginOuterMm = Number(clampNumber(style.marginOuterMm, 0, 60).toFixed(1));
+  }
   return clean;
 }
 
@@ -747,9 +839,21 @@ export function sanitizeImportedChapbookProject<T extends {
     safe.settings.creepMode === 'trim-width' || safe.settings.creepMode === 'shift-content'
       ? safe.settings.creepMode
       : undefined;
-  const safeCutLineStyle: CutLineStyle | undefined = isValidCutLineStyle(safe.settings.cutLineStyle)
+  const rawCutStyle = isValidCutLineStyle(safe.settings.cutLineStyle)
     ? safe.settings.cutLineStyle
     : undefined;
+  const safeStyleVersion =
+    typeof safe.settings.cutLineStyleVersion === 'number' && Number.isFinite(safe.settings.cutLineStyleVersion)
+      ? Math.round(clampNumber(safe.settings.cutLineStyleVersion, 1, 10))
+      : undefined;
+  const didMigrateLegacyDashed =
+    (safeStyleVersion ?? 0) < CURRENT_CUT_LINE_STYLE_VERSION && rawCutStyle === 'dashed';
+  const safeCutLineStyle: CutLineStyle | undefined = didMigrateLegacyDashed
+    ? 'dotted'
+    : rawCutStyle;
+  const effectiveStyleVersion = didMigrateLegacyDashed
+    ? CURRENT_CUT_LINE_STYLE_VERSION
+    : safeStyleVersion;
   const safeResizeStrategy: A4ResizeStrategy | undefined =
     safe.settings.resizeStrategy === 'pad-margins' || safe.settings.resizeStrategy === 'reflow'
       ? safe.settings.resizeStrategy
@@ -778,14 +882,21 @@ export function sanitizeImportedChapbookProject<T extends {
       defaultTextColor: safeDefaultTextColor,
       ...(safeCreepMode ? { creepMode: safeCreepMode } : {}),
       ...(safeCutLineStyle ? { cutLineStyle: safeCutLineStyle } : {}),
+      ...(effectiveStyleVersion ? { cutLineStyleVersion: effectiveStyleVersion } : {}),
       ...(typeof safe.settings.cutLineWidthPt === 'number'
         ? { cutLineWidthPt: Number(clampNumber(safe.settings.cutLineWidthPt, 0.1, 1.2).toFixed(2)) }
+        : {}),
+      ...(typeof safe.settings.cutLineGapPt === 'number' && Number.isFinite(safe.settings.cutLineGapPt)
+        ? { cutLineGapPt: Number(clampNumber(safe.settings.cutLineGapPt, 0.4, 8).toFixed(2)) }
         : {}),
       ...(typeof safe.settings.cutLinesExtendToMargin === 'boolean'
         ? { cutLinesExtendToMargin: safe.settings.cutLinesExtendToMargin }
         : {}),
       ...(typeof safe.settings.printerMarginMm === 'number'
         ? { printerMarginMm: Number(clampNumber(safe.settings.printerMarginMm, 0, 25).toFixed(1)) }
+        : {}),
+      ...(typeof safe.settings.nupUsePrinterMarginsAsPageMargins === 'boolean'
+        ? { nupUsePrinterMarginsAsPageMargins: safe.settings.nupUsePrinterMarginsAsPageMargins }
         : {}),
       ...(typeof safe.settings.nupGapMm === 'number'
         ? { nupGapMm: Number(clampNumber(safe.settings.nupGapMm, 0, 12).toFixed(1)) }
