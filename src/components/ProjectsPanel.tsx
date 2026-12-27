@@ -15,24 +15,35 @@ import {
   LogOut,
   Plus,
   RotateCcw,
-  Share2,
   Trash2,
   Upload,
   UserPlus,
-  Users,
 } from 'lucide-react';
 import type {
   ChapbookProject,
   CloudProjectSummary,
   CollaboratorPresence,
+  CollaboratorRole,
 } from '../types/chapbook';
 import { PAPER_FORMATS } from '../types/chapbook';
+import {
+  formatManualCode,
+  normalizeInviteKey,
+  parseInviteFromUserInput,
+  ROLE_LABELS_RU,
+  ROLE_SHORT_DESCRIPTIONS_RU,
+  type InviteKind,
+  type InvitePreview,
+  type ProjectInvite,
+  type ShareableRole,
+} from '../utils/collabRoles';
 import { exportChapbookToDocx } from '../utils/docxExporter';
 import type { ProjectBackupSnapshot } from '../utils/historyStack';
 import { sanitizeImportedChapbookProject } from '../utils/imposition';
 import { triggerBlobDownload } from '../utils/pdfExporter';
 import { extractProjectFromPdfBytes } from '../utils/pdfProjectArchive';
 import { isRunningStandaloneHtml } from '../utils/standaloneHtml';
+import { ShareProjectSection } from './ShareProjectSection';
 
 interface ProjectsPanelProps {
   user: User | null;
@@ -41,6 +52,9 @@ interface ProjectsPanelProps {
   cloudProjects: CloudProjectSummary[];
   loadingCloudList: boolean;
   collaborators: CollaboratorPresence[];
+  currentCloudRole: CollaboratorRole;
+  projectInvites: ProjectInvite[];
+  loadingInvites: boolean;
   syncStatus: string;
   snapshots: ProjectBackupSnapshot[];
   initialJoinProjectId?: string;
@@ -52,8 +66,20 @@ interface ProjectsPanelProps {
   onLoadDemoProject: () => void;
   onOpenCloudProject: (projectId: string) => void;
   onDeleteCloudProject: (projectId: string) => Promise<void>;
-  onToggleSharing: (enabled: boolean) => Promise<void>;
-  onJoinSharedProject: (projectId: string, inviteCode: string) => Promise<void>;
+  onCreateInvite: (opts: {
+    kind: InviteKind;
+    role: ShareableRole;
+    label: string;
+    maxUses: number;
+    expiresAtMs: number | null;
+  }) => Promise<ProjectInvite>;
+  onToggleInviteEnabled: (invite: ProjectInvite, enabled: boolean) => Promise<void>;
+  onRotateInvite: (invite: ProjectInvite) => Promise<ProjectInvite>;
+  onDeleteInvite: (inviteKey: string) => Promise<void>;
+  onChangeMemberRole: (memberUid: string, role: ShareableRole) => Promise<void>;
+  onRemoveMember: (memberUid: string) => Promise<void>;
+  onInspectInvite: (projectId: string, inviteKey: string) => Promise<InvitePreview>;
+  onJoinSharedProject: (projectId: string, inviteKey: string) => Promise<{ role: ShareableRole; upgraded: boolean }>;
   onOpenStandaloneExport: () => void;
   onOpenBulkImport: () => void;
   onImportJsonProject: (imported: ChapbookProject) => void;
@@ -72,6 +98,9 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
   cloudProjects,
   loadingCloudList,
   collaborators,
+  currentCloudRole,
+  projectInvites,
+  loadingInvites,
   syncStatus,
   snapshots,
   initialJoinProjectId = '',
@@ -83,7 +112,13 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
   onLoadDemoProject,
   onOpenCloudProject,
   onDeleteCloudProject,
-  onToggleSharing,
+  onCreateInvite,
+  onToggleInviteEnabled,
+  onRotateInvite,
+  onDeleteInvite,
+  onChangeMemberRole,
+  onRemoveMember,
+  onInspectInvite,
   onJoinSharedProject,
   onOpenStandaloneExport,
   onOpenBulkImport,
@@ -102,12 +137,18 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
 
   const [joinId, setJoinId] = useState(initialJoinProjectId);
   const [joinCode, setJoinCode] = useState(initialJoinCode);
+  const [joinPreview, setJoinPreview] = useState<InvitePreview | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const isOwner = !currentProject.isCloud || currentProject.ownerId === user?.uid;
+  React.useEffect(() => {
+    if (initialJoinProjectId) setJoinId(initialJoinProjectId);
+    if (initialJoinCode) setJoinCode(initialJoinCode);
+    if (initialJoinProjectId || initialJoinCode) setJoinPreview(null);
+  }, [initialJoinProjectId, initialJoinCode]);
+
   const isLocalFileMode =
     typeof window !== 'undefined' && window.location.protocol === 'file:';
   const isStandalone = isRunningStandaloneHtml();
@@ -186,15 +227,35 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
     }
   };
 
-  const handleCopyInvite = async () => {
-    const baseUrl = `${window.location.origin}${window.location.pathname}`;
-    const link = `${baseUrl}?project=${encodeURIComponent(currentProject.id)}&code=${encodeURIComponent(currentProject.shareCode)}`;
+  const handleJoinIdChange = (raw: string) => {
+    const parsed = parseInviteFromUserInput(raw);
+    if (parsed && parsed.projectId && parsed.key) {
+      setJoinId(parsed.projectId);
+      setJoinCode(parsed.key);
+      setJoinPreview(null);
+      setErrorText(null);
+      setFeedback('Ссылка-приглашение распознана — проверьте ключ и подключитесь.');
+      return;
+    }
+    setJoinId(raw);
+    setJoinPreview(null);
+  };
+
+  const handlePreviewInvite = async () => {
+    if (!joinId.trim() || !joinCode.trim()) {
+      setErrorText('Вставьте ссылку #join или укажите ID проекта и ключ / одноразовый код.');
+      return;
+    }
+    setBusyAction('preview');
+    setErrorText(null);
+    setJoinPreview(null);
     try {
-      await navigator.clipboard.writeText(link);
-      setFeedback('Ссылка-приглашение скопирована в буфер обмена.');
-      setTimeout(() => setFeedback(null), 3500);
+      const preview = await onInspectInvite(joinId.trim(), normalizeInviteKey(joinCode));
+      setJoinPreview(preview);
     } catch {
-      setFeedback(`ID: ${currentProject.id} · Код: ${currentProject.shareCode}`);
+      setErrorText('Приглашение недействительно, истекло, отключено или уже использовано.');
+    } finally {
+      setBusyAction(null);
     }
   };
 
@@ -214,22 +275,27 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
   const handleJoinSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!joinId.trim() || !joinCode.trim()) {
-      setErrorText('Укажите ID проекта и код приглашения.');
+      setErrorText('Укажите ID проекта и ключ / одноразовый код приглашения.');
       return;
     }
     setBusyAction('join');
     setErrorText(null);
     try {
-      await onJoinSharedProject(joinId.trim(), joinCode.trim());
-      setFeedback('Вы подключились к совместному проекту.');
+      const result = await onJoinSharedProject(joinId.trim(), normalizeInviteKey(joinCode));
+      setFeedback(
+        result.upgraded
+          ? `Ваша роль повышена до «${ROLE_LABELS_RU[result.role]}».`
+          : `Вы подключились к проекту с ролью «${ROLE_LABELS_RU[result.role]}».`
+      );
       setJoinId('');
       setJoinCode('');
+      setJoinPreview(null);
     } catch (err) {
-      setErrorText(
-        err instanceof Error
-          ? 'Не удалось подключиться. Проверьте ID проекта, код приглашения и открыт ли доступ.'
-          : 'Ошибка подключения.'
-      );
+      if (err instanceof Error && err.message === 'ALREADY_HAS_EQUAL_OR_HIGHER_ROLE') {
+        setErrorText('У вас уже есть такая же или более высокая роль в этом проекте.');
+      } else {
+        setErrorText('Не удалось подключиться. Проверьте ID проекта, ключ/код, срок действия и лимит активаций.');
+      }
     } finally {
       setBusyAction(null);
     }
@@ -554,81 +620,25 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
                 </button>
               </div>
             ) : (
-              <div className="space-y-4 pt-3 border-t border-[#E6E3DA] dark:border-[#222228]">
-                {/* Sharing Controls (Owner Only) */}
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 text-xs font-medium">
-                    <Share2 className="w-3.5 h-3.5 text-[#C85A32]" />
-                    <span>Совместное редактирование</span>
-                  </div>
-                  {isOwner ? (
-                    <label className="inline-flex items-center gap-2 text-xs cursor-pointer">
-                      <span>{currentProject.isShared ? 'Доступ открыт' : 'Только я'}</span>
-                      <input
-                        type="checkbox"
-                        checked={currentProject.isShared}
-                        onChange={(e) => void onToggleSharing(e.target.checked)}
-                        className="accent-[#C85A32] w-4 h-4"
-                      />
-                    </label>
-                  ) : (
-                    <span className="text-xs text-[#6B6760] dark:text-[#9A9AA6]">Режим соавтора</span>
-                  )}
-                </div>
-
-                {currentProject.isShared && (
-                  <div className="p-3 rounded-lg bg-[#F4F2EC] dark:bg-[#1A1A21] space-y-2 text-xs">
-                    <div className="flex items-center justify-between gap-2 font-mono-tabular">
-                      <span className="text-[#6B6760] dark:text-[#9A9AA6]">ID проекта:</span>
-                      <span className="truncate font-medium">{currentProject.id}</span>
-                    </div>
-                    <div className="flex items-center justify-between gap-2 font-mono-tabular">
-                      <span className="text-[#6B6760] dark:text-[#9A9AA6]">Код приглашения:</span>
-                      <span className="font-semibold text-[#C85A32] dark:text-[#F08860]">
-                        {currentProject.shareCode}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => void handleCopyInvite()}
-                      className="w-full mt-1 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-[#DDD9CE] dark:border-[#2D2D38] bg-white dark:bg-[#131317] hover:border-[#C85A32] transition-colors cursor-pointer"
-                    >
-                      <Link2 className="w-3.5 h-3.5" />
-                      <span>Скопировать ссылку-приглашение</span>
-                    </button>
-                  </div>
-                )}
-
-                {/* Active Collaborators List */}
-                <div className="space-y-2">
-                  <div className="flex items-center gap-1.5 text-xs font-medium text-[#4A4741] dark:text-[#C5C5CE]">
-                    <Users className="w-3.5 h-3.5" />
-                    <span>Участники ({collaborators.length})</span>
-                  </div>
-                  <div className="space-y-1.5">
-                    {collaborators.map((m) => (
-                      <div
-                        key={m.uid}
-                        className="flex items-center justify-between text-xs py-1 border-b border-[#EFECE5] dark:border-[#1E1E25] last:border-none"
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span
-                            className="w-2.5 h-2.5 rounded-full shrink-0"
-                            style={{ backgroundColor: m.color }}
-                          />
-                          <span className="truncate font-medium">{m.displayName}</span>
-                          <span className="text-[11px] text-[#6B6760] dark:text-[#8E8E98]">
-                            {m.role === 'owner' ? 'Владелец' : 'Соавтор'}
-                          </span>
-                        </div>
-                        <span className="text-[11px] font-mono-tabular text-[#6B6760] dark:text-[#9A9AA6]">
-                          Стр. {m.activePageNumber}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
+              <ShareProjectSection
+                projectId={currentProject.id}
+                currentRole={currentCloudRole}
+                currentUid={user?.uid || null}
+                invites={projectInvites}
+                loadingInvites={loadingInvites}
+                collaborators={collaborators}
+                onCreateInvite={onCreateInvite}
+                onToggleInviteEnabled={onToggleInviteEnabled}
+                onRotateInvite={onRotateInvite}
+                onDeleteInvite={onDeleteInvite}
+                onChangeMemberRole={onChangeMemberRole}
+                onRemoveMember={onRemoveMember}
+                onNotify={(msg) => {
+                  setErrorText(null);
+                  setFeedback(msg);
+                }}
+                onError={(msg) => setErrorText(msg)}
+              />
             )}
           </div>
 
@@ -708,40 +718,70 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
             >
               <div className="flex items-center gap-2">
                 <UserPlus className="w-4 h-4 text-[#C85A32]" />
-                <h2 className="text-sm font-semibold">Присоединиться к проекту соавтора</h2>
+                <h2 className="text-sm font-semibold">Присоединиться по ссылке, QR или коду</h2>
               </div>
+              <p className="text-[11px] text-[#5C5952] dark:text-[#9E9EA8] leading-snug">
+                Вставьте ссылку <span className="font-mono-tabular">#join?…</span> в первое поле или введите ID проекта и одноразовый код <span className="font-mono-tabular">XXXXX-XXXXX</span>.
+              </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <input
                   type="text"
                   value={joinId}
-                  onChange={(e) => setJoinId(e.target.value)}
-                  placeholder="ID проекта (chapbook_…)"
-                  aria-label="ID проекта соавтора"
+                  onChange={(e) => handleJoinIdChange(e.target.value)}
+                  placeholder="ID проекта или полная ссылка"
+                  aria-label="ID проекта или ссылка приглашения"
                   className="px-3 py-1.5 text-xs font-mono-tabular rounded-lg border border-[#DDD9CE] dark:border-[#2B2B34] bg-[#FAF9F6] dark:bg-[#1A1A20]"
                 />
                 <input
                   type="text"
                   value={joinCode}
-                  onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
-                  placeholder="Код приглашения"
-                  aria-label="Код приглашения"
+                  onChange={(e) => {
+                    setJoinCode(e.target.value.toUpperCase());
+                    setJoinPreview(null);
+                  }}
+                  placeholder="Ключ или код (XXXXX-XXXXX)"
+                  aria-label="Ключ или одноразовый код приглашения"
                   className="px-3 py-1.5 text-xs font-mono-tabular uppercase rounded-lg border border-[#DDD9CE] dark:border-[#2B2B34] bg-[#FAF9F6] dark:bg-[#1A1A20]"
                 />
               </div>
-              <button
-                type="submit"
-                disabled={!user || busyAction === 'join'}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg border border-[#C85A32] text-[#C85A32] dark:text-[#F08860] hover:bg-[#C85A32]/10 disabled:opacity-40 transition-colors cursor-pointer"
-              >
-                <Copy className="w-3.5 h-3.5" />
-                <span>
-                  {!user
-                    ? 'Войдите через Google для совместной работы'
-                    : busyAction === 'join'
-                      ? 'Подключение…'
-                      : 'Присоединиться и открыть'}
-                </span>
-              </button>
+
+              {joinPreview && (
+                <div className="p-3 rounded-lg border border-[#2E7D6B]/30 bg-[#2E7D6B]/10 text-xs space-y-1">
+                  <div className="font-medium text-[#206656] dark:text-[#7CD3BE]">
+                    Приглашение активно · роль: {ROLE_LABELS_RU[joinPreview.role]}
+                  </div>
+                  <div className="text-[11px] text-[#3A3731] dark:text-[#C8C8D2]">
+                    {ROLE_SHORT_DESCRIPTIONS_RU[joinPreview.role]}
+                    {joinPreview.kind === 'code' ? ` (код ${formatManualCode(joinPreview.key)})` : ''}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={!user || busyAction !== null || !joinId.trim() || !joinCode.trim()}
+                  onClick={() => void handlePreviewInvite()}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-[#DDD9CE] dark:border-[#2B2B34] hover:border-[#C85A32] disabled:opacity-40 transition-colors cursor-pointer"
+                >
+                  <Link2 className="w-3.5 h-3.5" />
+                  <span>{busyAction === 'preview' ? 'Проверка…' : 'Проверить ключ'}</span>
+                </button>
+                <button
+                  type="submit"
+                  disabled={!user || busyAction !== null}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg border border-[#C85A32] text-[#C85A32] dark:text-[#F08860] hover:bg-[#C85A32]/10 disabled:opacity-40 transition-colors cursor-pointer"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>
+                    {!user
+                      ? 'Войдите через Google для совместной работы'
+                      : busyAction === 'join'
+                        ? 'Подключение…'
+                        : 'Присоединиться и открыть'}
+                  </span>
+                </button>
+              </div>
             </form>
           </div>
         </section>
@@ -785,7 +825,7 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
                           {item.title}
                         </h3>
                         <span className="text-[11px] text-[#6B6760] dark:text-[#8E8E98] shrink-0">
-                          {item.role === 'owner' ? 'Мой' : 'Соавтор'}
+                          {ROLE_LABELS_RU[item.role]}
                         </span>
                       </div>
                       <div className="text-xs text-[#6B6760] dark:text-[#9A9AA6] font-mono-tabular">

@@ -2,7 +2,7 @@
   "entities": {
     "ChapbookProject": {
       "title": "ChapbookProject",
-      "description": "Poetry chapbook project with global print layout, imposition settings, and sharing configuration.",
+      "description": "Poetry chapbook project with global print layout, imposition/A4/cut-line settings, and sharing toggle.",
       "type": "object",
       "properties": {
         "id": {
@@ -45,7 +45,7 @@
         },
         "settings": {
           "type": "object",
-          "description": "Global print format, sheet count, margins, creep, bleed, headers/footers, and default typography."
+          "description": "Global print format, sheet count, margins, creep/creepMode, bleed, cut-line style/width/gap/version/extend, printer margins, edge-as-cut mode, A4 N-up layout/copies/anchor/offsets/cut mode, resize strategy, headers/footers, and default typography."
         },
         "updatedBy": {
           "type": "string",
@@ -107,7 +107,7 @@
         },
         "style": {
           "type": "object",
-          "description": "Per-page typography and decoration overrides (supports A7/A8/A9 micro-format sizes from 3.5pt)."
+          "description": "Per-page typography, margins, and decoration overrides (supports A7/A8/A9 micro-format sizes from 3.5pt)."
         },
         "illustration": {
           "type": "object",
@@ -136,9 +136,73 @@
         "updatedAt"
       ]
     },
+    "ProjectInvite": {
+      "title": "ProjectInvite",
+      "description": "Role-scoped secret invite link key (26 chars, ~130-bit) or short one-time manual code (10 chars, ~50-bit, maxUses >= 1). Isolated from readable parent project and member docs.",
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 40,
+          "pattern": "^[A-Z0-9]+$"
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["link", "code"]
+        },
+        "role": {
+          "type": "string",
+          "enum": ["viewer", "editor", "typesetter"]
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "maxUses": {
+          "type": "integer"
+        },
+        "usedCount": {
+          "type": "integer"
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "key",
+        "kind",
+        "role",
+        "label",
+        "enabled",
+        "maxUses",
+        "usedCount",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
     "ProjectMember": {
       "title": "ProjectMember",
-      "description": "Active collaborator membership and presence state for a chapbook project (no PII).",
+      "description": "Active collaborator membership and presence state for a chapbook project (no PII and no invite secrets).",
       "type": "object",
       "properties": {
         "uid": {
@@ -154,13 +218,14 @@
         },
         "role": {
           "type": "string",
-          "enum": ["owner", "editor"]
+          "enum": ["owner", "typesetter", "editor", "viewer"]
         },
         "inviteCode": {
           "type": "string",
           "minLength": 6,
           "maxLength": 16,
-          "pattern": "^[A-Z0-9]+$"
+          "pattern": "^[A-Z0-9]+$",
+          "description": "Legacy optional field retained strictly for backward compatibility with pre-v2 member documents."
         },
         "activePageNumber": {
           "type": "integer"
@@ -184,7 +249,6 @@
         "uid",
         "displayName",
         "role",
-        "inviteCode",
         "activePageNumber",
         "color",
         "joinedAt",
@@ -193,7 +257,7 @@
     },
     "UserProjectRef": {
       "title": "UserProjectRef",
-      "description": "Private index of shared projects joined by a user.",
+      "description": "Private index of shared projects joined by a user, optionally holding the invite key used during atomic join validation.",
       "type": "object",
       "properties": {
         "projectId": {
@@ -209,7 +273,12 @@
         },
         "role": {
           "type": "string",
-          "enum": ["owner", "editor"]
+          "enum": ["owner", "typesetter", "editor", "viewer"]
+        },
+        "joinedInviteKey": {
+          "type": "string",
+          "maxLength": 40,
+          "pattern": "^[A-Z0-9]*$"
         },
         "joinedAt": {
           "type": "string",
@@ -226,15 +295,19 @@
   "firestore": {
     "/projects/{projectId}": {
       "schema": { "$ref": "#/entities/ChapbookProject" },
-      "description": "Poetry chapbook projects owned by a user and optionally shared with collaborators."
+      "description": "Poetry chapbook projects owned by a user and optionally shared with collaborators via /invites."
     },
     "/projects/{projectId}/pages/{pageId}": {
       "schema": { "$ref": "#/entities/ChapbookPage" },
-      "description": "Individual pages within a chapbook project for granular real-time collaborative editing."
+      "description": "Individual pages within a chapbook project for role-gated real-time collaborative editing."
+    },
+    "/projects/{projectId}/invites/{inviteKey}": {
+      "schema": { "$ref": "#/entities/ProjectInvite" },
+      "description": "Role-scoped secret invite link keys and short one-time manual codes. List is strictly owner-only."
     },
     "/projects/{projectId}/members/{memberUid}": {
       "schema": { "$ref": "#/entities/ProjectMember" },
-      "description": "Collaborator memberships and live active-page presence for a project."
+      "description": "Collaborator memberships and live active-page presence for a project (no invite secrets stored here)."
     },
     "/users/{userId}/memberships/{projectId}": {
       "schema": { "$ref": "#/entities/UserProjectRef" },

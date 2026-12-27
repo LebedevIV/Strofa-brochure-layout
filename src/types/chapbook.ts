@@ -329,10 +329,12 @@ export interface PdfExportOptions {
   creepMode?: CreepMode;
 }
 
+export type CollaboratorRole = 'owner' | 'typesetter' | 'editor' | 'viewer';
+
 export interface CollaboratorPresence {
   uid: string;
   displayName: string;
-  role: 'owner' | 'editor';
+  role: CollaboratorRole;
   activePageNumber: number;
   color: string;
   updatedAtMs: number;
@@ -344,7 +346,7 @@ export interface CloudProjectSummary {
   author: string;
   sheetCount: number;
   formatId: PaperFormatId;
-  role: 'owner' | 'editor';
+  role: CollaboratorRole;
   isShared: boolean;
   shareCode?: string;
   updatedAtMs: number;

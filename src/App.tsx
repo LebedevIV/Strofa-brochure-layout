@@ -63,18 +63,38 @@ import {
 import {
   auth,
   createCloudProject,
+  createProjectInvite,
   deleteCloudProjectById,
+  deleteProjectInvite,
   fetchCloudProjectSnapshot,
-  joinSharedCloudProject,
+  inspectProjectInvite,
+  joinProjectWithInvite,
+  listProjectInvites,
   listUserCloudProjects,
+  removeCollaborator,
+  rotateProjectInvite,
   saveCloudPage,
+  saveCloudPageTextOnly,
   signInWithGoogle,
   signOutUser,
   subscribeToLiveCloudProject,
   syncCloudPageResize,
   updateCloudProjectFields,
   updateCollaboratorActivePage,
+  updateCollaboratorRole,
+  updateProjectInvite,
 } from './services/firebase';
+import {
+  canEditLayoutSettings,
+  canEditPageDesign,
+  canEditPageText,
+  clearInviteSecretFromUrl,
+  parseInviteFromHashOrSearch,
+  ROLE_LABELS_RU,
+  type InviteKind,
+  type ProjectInvite,
+  type ShareableRole,
+} from './utils/collabRoles';
 import {
   PAPER_FORMATS,
   type BookletSettings,
@@ -82,6 +102,7 @@ import {
   type ChapbookProject,
   type CloudProjectSummary,
   type CollaboratorPresence,
+  type CollaboratorRole,
   type WorkspaceTab,
 } from './types/chapbook';
 import { resizePagesForSheetCount, sanitizeImportedChapbookProject } from './utils/imposition';
@@ -166,9 +187,11 @@ function resolveInitialSession(): InitialSessionState {
   const recentProjects = migrateLegacyDraftIntoRecent(LOCAL_STORAGE_KEY);
   const embedded =
     typeof window !== 'undefined' ? window.__STROFA_EMBEDDED_STATE__?.project : undefined;
-  const hasInvite =
-    typeof window !== 'undefined' &&
-    Boolean(new URLSearchParams(window.location.search).get('project'));
+  const initialInvite =
+    typeof window !== 'undefined'
+      ? parseInviteFromHashOrSearch(window.location.hash, window.location.search)
+      : { projectId: '', key: '', source: 'none' as const };
+  const hasInvite = Boolean(initialInvite.projectId);
   const parsedHash =
     typeof window !== 'undefined' ? parseAppHash(window.location.hash) : { kind: 'none' as const };
 
@@ -417,23 +440,59 @@ function StudioApp() {
   const [loadingCloudList, setLoadingCloudList] = useState<boolean>(false);
   const [activeCloudId, setActiveCloudId] = useState<string | null>(null);
   const [collaborators, setCollaborators] = useState<CollaboratorPresence[]>([]);
+  const [projectInvites, setProjectInvites] = useState<ProjectInvite[]>([]);
+  const [loadingInvites, setLoadingInvites] = useState<boolean>(false);
   const [syncStatus, setSyncStatus] = useState<string>('Локальное автосохранение');
 
-  // Parse URL invite query (?project=...&code=...)
-  const inviteParams = useMemo(() => {
+  // Parse URL invite from preferred #join?project=...&key=... fragment (or legacy ?project=...&code=...)
+  const [inviteParams, setInviteParams] = useState<{ projectId: string; code: string }>(() => {
     if (typeof window === 'undefined') return { projectId: '', code: '' };
-    const sp = new URLSearchParams(window.location.search);
-    return {
-      projectId: sp.get('project') || '',
-      code: sp.get('code') || '',
-    };
-  }, []);
+    const parsed = parseInviteFromHashOrSearch(window.location.hash, window.location.search);
+    return { projectId: parsed.projectId, code: parsed.key };
+  });
 
   useEffect(() => {
     if (inviteParams.projectId) {
       setActiveTab('projects');
+      setShowStartScreen(false);
     }
   }, [inviteParams.projectId]);
+
+  const currentCloudRole = useMemo<CollaboratorRole>(() => {
+    if (!activeCloudId || !project.isCloud || !user) return 'owner';
+    if (project.ownerId === user.uid) return 'owner';
+    const liveMember = collaborators.find((m) => m.uid === user.uid);
+    if (liveMember) return liveMember.role;
+    const listSummary = cloudProjects.find((p) => p.id === activeCloudId);
+    if (listSummary) return listSummary.role;
+    return 'viewer';
+  }, [activeCloudId, project.isCloud, project.ownerId, user, collaborators, cloudProjects]);
+
+  const currentCloudRoleRef = useRef<CollaboratorRole>(currentCloudRole);
+  currentCloudRoleRef.current = currentCloudRole;
+
+  // Load owner-only invites whenever an owned cloud project is opened on the Projects tab
+  useEffect(() => {
+    if (!authReady || !user || !activeCloudId || currentCloudRole !== 'owner') {
+      setProjectInvites([]);
+      return;
+    }
+    let cancelled = false;
+    setLoadingInvites(true);
+    void listProjectInvites(activeCloudId)
+      .then((list) => {
+        if (!cancelled) setProjectInvites(list);
+      })
+      .catch(() => {
+        if (!cancelled) setProjectInvites([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingInvites(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, user, activeCloudId, currentCloudRole, activeTab]);
 
   // Listen to OS color-scheme changes for 'system' theme mode
   useEffect(() => {
@@ -1093,6 +1152,7 @@ function StudioApp() {
       oldCount: number,
       uid: string
     ) => {
+      if (!canEditLayoutSettings(currentCloudRoleRef.current)) return;
       markMirrorDirty(
         localProjectId,
         pages.map((p) => p.pageNumber),
@@ -1115,9 +1175,13 @@ function StudioApp() {
     [markMirrorDirty, clearMirrorDirty]
   );
 
-  // Schedule debounced Firestore writes (Quota Efficiency: >= 1.2s debounce, granular per-page)
+  // Schedule debounced Firestore writes (Quota Efficiency: >= 1.2s debounce, granular per-page, role-gated)
   const scheduleCloudPageSave = useCallback(
     (updatedPage: ChapbookPage) => {
+      const role = currentCloudRoleRef.current;
+      if (activeCloudId && !canEditPageText(role)) {
+        return;
+      }
       const localProjectId = currentProjectRef.current.id;
       markMirrorDirty(localProjectId, [updatedPage.pageNumber], false);
       if (!activeCloudId || !user) return;
@@ -1135,7 +1199,13 @@ function StudioApp() {
         pendingPageTimersRef.current.delete(updatedPage.pageNumber);
         pendingPagePayloadsRef.current.delete(updatedPage.pageNumber);
         try {
-          await saveCloudPage(activeCloudId, updatedPage, user.uid);
+          if (currentCloudRoleRef.current === 'editor') {
+            await saveCloudPageTextOnly(activeCloudId, updatedPage, user.uid);
+          } else if (canEditPageDesign(currentCloudRoleRef.current)) {
+            await saveCloudPage(activeCloudId, updatedPage, user.uid);
+          } else {
+            return;
+          }
           clearMirrorDirty(localProjectId, [updatedPage.pageNumber], false);
           setSyncStatus('Сохранено в облаке');
         } catch (err) {
@@ -1151,6 +1221,9 @@ function StudioApp() {
 
   const scheduleCloudMetaSave = useCallback(
     (nextProj: ChapbookProject) => {
+      if (activeCloudId && !canEditLayoutSettings(currentCloudRoleRef.current)) {
+        return;
+      }
       markMirrorDirty(nextProj.id, [], true);
       if (!activeCloudId || !user) return;
       if (pendingMetaTimerRef.current) window.clearTimeout(pendingMetaTimerRef.current);
@@ -1164,6 +1237,7 @@ function StudioApp() {
       pendingMetaTimerRef.current = window.setTimeout(async () => {
         pendingMetaTimerRef.current = null;
         pendingMetaPayloadRef.current = null;
+        if (!canEditLayoutSettings(currentCloudRoleRef.current)) return;
         try {
           await updateCloudProjectFields(
             activeCloudId,
@@ -1199,7 +1273,7 @@ function StudioApp() {
       window.clearTimeout(pendingMetaTimerRef.current);
       pendingMetaTimerRef.current = null;
       pendingMetaPayloadRef.current = null;
-      if (currentUidRef.current === uid) {
+      if (currentUidRef.current === uid && canEditLayoutSettings(currentCloudRoleRef.current)) {
         void updateCloudProjectFields(
           cloudId,
           {
@@ -1227,9 +1301,15 @@ function StudioApp() {
       }
       pendingPageTimersRef.current.clear();
       pendingPagePayloadsRef.current.clear();
+      const role = currentCloudRoleRef.current;
       for (const [pageNumber, entry] of entries) {
         if (currentUidRef.current !== entry.uid) continue;
-        void saveCloudPage(entry.cloudId, entry.page, entry.uid)
+        if (!canEditPageText(role)) continue;
+        const promise =
+          role === 'editor'
+            ? saveCloudPageTextOnly(entry.cloudId, entry.page, entry.uid)
+            : saveCloudPage(entry.cloudId, entry.page, entry.uid);
+        void promise
           .then(() => {
             clearMirrorDirty(entry.localProjectId, [pageNumber], false);
             setSyncStatus('Сохранено в облаке');
@@ -1374,11 +1454,22 @@ function StudioApp() {
     [updateProjectWithHistory, clearMirrorDirty, showToast]
   );
 
-  // Handlers
+  // Handlers (strictly gated by active cloud role: owner / typesetter / editor / viewer)
   const handleUpdatePage = useCallback(
     (pageNumber: number, patch: Partial<ChapbookPage>) => {
       const isStructuralPatch =
         'kind' in patch || 'illustration' in patch || 'style' in patch;
+      if (activeCloudId) {
+        const role = currentCloudRoleRef.current;
+        if (!canEditPageText(role)) {
+          showToast('В режиме «Читатель» правки в облачный проект недоступны.');
+          return;
+        }
+        if (isStructuralPatch && !canEditPageDesign(role)) {
+          showToast('В режиме «Редактор» можно менять только текст страниц. Для оформления нужна роль «Верстальщик».');
+          return;
+        }
+      }
       updateProjectWithHistory(
         (prev) => {
           const now = Date.now();
@@ -1398,7 +1489,7 @@ function StudioApp() {
         { coalesceKey: isStructuralPatch ? '' : `page:${pageNumber}` }
       );
     },
-    [scheduleCloudPageSave, updateProjectWithHistory]
+    [activeCloudId, scheduleCloudPageSave, showToast, updateProjectWithHistory]
   );
 
   const handleResetPageStyle = useCallback(
@@ -1410,6 +1501,10 @@ function StudioApp() {
 
   const handleUpdateProjectMeta = useCallback(
     (patch: { title?: string; author?: string }) => {
+      if (activeCloudId && !canEditLayoutSettings(currentCloudRoleRef.current)) {
+        showToast('Изменять название и автора сборника может только «Верстальщик» или «Владелец».');
+        return;
+      }
       updateProjectWithHistory(
         (prev) => {
           const next = { ...prev, ...patch, updatedAtMs: Date.now() };
@@ -1419,11 +1514,15 @@ function StudioApp() {
         { coalesceKey: 'meta' }
       );
     },
-    [scheduleCloudMetaSave, updateProjectWithHistory]
+    [activeCloudId, scheduleCloudMetaSave, showToast, updateProjectWithHistory]
   );
 
   const handleUpdateSettings = useCallback(
     (patch: Partial<BookletSettings>) => {
+      if (activeCloudId && !canEditLayoutSettings(currentCloudRoleRef.current)) {
+        showToast('Менять формат, поля и линии реза может только «Верстальщик» или «Владелец».');
+        return;
+      }
       const isTextOnly =
         Object.keys(patch).every((k) => k === 'headerText' || k === 'footerText');
       updateProjectWithHistory(
@@ -1439,11 +1538,15 @@ function StudioApp() {
         { coalesceKey: isTextOnly ? 'settings-text' : '' }
       );
     },
-    [scheduleCloudMetaSave, updateProjectWithHistory]
+    [activeCloudId, scheduleCloudMetaSave, showToast, updateProjectWithHistory]
   );
 
   const handleChangeSheetCount = useCallback(
     (rawSheets: number) => {
+      if (activeCloudId && !canEditLayoutSettings(currentCloudRoleRef.current)) {
+        showToast('Менять число листов может только «Верстальщик» или «Владелец».');
+        return;
+      }
       const clamped = Math.max(1, Math.min(25, Math.round(rawSheets)));
       updateProjectWithHistory((prev) => {
         if (clamped === prev.settings.sheetCount) return prev;
@@ -1469,11 +1572,15 @@ function StudioApp() {
       });
       setActivePageNumber((curr) => Math.min(curr, clamped * 4));
     },
-    [activeCloudId, user, scheduleCloudMetaSave, markMirrorDirty, runCloudPageResize, updateProjectWithHistory]
+    [activeCloudId, user, scheduleCloudMetaSave, markMirrorDirty, runCloudPageResize, showToast, updateProjectWithHistory]
   );
 
   const handleApplyBulkImport = useCallback(
     (nextProject: ChapbookProject, summaryText: string) => {
+      if (activeCloudId && !canEditLayoutSettings(currentCloudRoleRef.current)) {
+        showToast('Массовый импорт в облачный проект доступен только ролям «Верстальщик» и «Владелец».');
+        return;
+      }
       const prevCount = project.pages.length;
       setHasActiveProject(true);
       setShowStartScreen(false);
@@ -1507,13 +1614,31 @@ function StudioApp() {
   const handleApplyManuscript = useCallback(
     (nextProject: ChapbookProject, summaryText: string) => {
       const prevCount = project.pages.length;
+      if (activeCloudId) {
+        const role = currentCloudRoleRef.current;
+        if (!canEditPageText(role)) {
+          showToast('В режиме «Читатель» сохранение правок из рукописи в облако недоступно.');
+          return;
+        }
+        if (role === 'editor' && nextProject.pages.length !== prevCount) {
+          showToast('В режиме «Редактор» нельзя менять число листов — попросите роль «Верстальщик».');
+          return;
+        }
+      }
       setHasActiveProject(true);
       setShowStartScreen(false);
       updateProjectWithHistory(() => nextProject);
-      scheduleCloudMetaSave(nextProject);
       if (activeCloudId && user) {
-        runCloudPageResize(activeCloudId, nextProject.id, nextProject.pages, prevCount, user.uid);
+        if (currentCloudRoleRef.current === 'editor') {
+          for (const p of nextProject.pages) {
+            scheduleCloudPageSave(p);
+          }
+        } else {
+          scheduleCloudMetaSave(nextProject);
+          runCloudPageResize(activeCloudId, nextProject.id, nextProject.pages, prevCount, user.uid);
+        }
       } else {
+        scheduleCloudMetaSave(nextProject);
         markMirrorDirty(
           nextProject.id,
           nextProject.pages.map((p) => p.pageNumber),
@@ -1527,6 +1652,7 @@ function StudioApp() {
       activeCloudId,
       user,
       scheduleCloudMetaSave,
+      scheduleCloudPageSave,
       markMirrorDirty,
       runCloudPageResize,
       updateProjectWithHistory,
@@ -1657,6 +1783,10 @@ function StudioApp() {
 
   const handleRestoreSnapshot = useCallback(
     (snap: ProjectBackupSnapshot) => {
+      if (activeCloudId && !canEditLayoutSettings(currentCloudRoleRef.current)) {
+        showToast('Откат снимка в облачный проект доступен только ролям «Верстальщик» и «Владелец».');
+        return;
+      }
       const prevCount = project.pages.length;
       const restored: ChapbookProject = {
         ...snap.project,
@@ -1719,22 +1849,78 @@ function StudioApp() {
     await refreshCloudList(user.uid);
   };
 
-  const handleToggleSharing = async (enabled: boolean) => {
-    if (!user || !activeCloudId) return;
-    updateProjectWithHistory((prev) => ({ ...prev, isShared: enabled }), { skipHistory: true });
-    await updateCloudProjectFields(activeCloudId, { isShared: enabled }, user.uid);
-    await refreshCloudList(user.uid);
+  const handleCreateInvite = async (opts: {
+    kind: InviteKind;
+    role: ShareableRole;
+    label: string;
+    maxUses: number;
+    expiresAtMs: number | null;
+  }): Promise<ProjectInvite> => {
+    if (!user || !activeCloudId) {
+      throw new Error('NO_ACTIVE_CLOUD_PROJECT');
+    }
+    const created = await createProjectInvite(activeCloudId, opts, user.uid);
+    setProjectInvites((prev) => [created, ...prev]);
+    if (!project.isShared) {
+      updateProjectWithHistory((prev) => ({ ...prev, isShared: true }), { skipHistory: true });
+      await updateCloudProjectFields(activeCloudId, { isShared: true }, user.uid);
+    }
+    return created;
   };
 
-  const handleJoinSharedProject = async (projectId: string, inviteCode: string) => {
-    if (!user) return;
-    await joinSharedCloudProject(projectId, inviteCode, user);
+  const handleToggleInviteEnabled = async (invite: ProjectInvite, enabled: boolean) => {
+    if (!activeCloudId) return;
+    await updateProjectInvite(activeCloudId, invite.key, { enabled });
+    setProjectInvites((prev) =>
+      prev.map((item) => (item.key === invite.key ? { ...item, enabled, updatedAtMs: Date.now() } : item))
+    );
+  };
+
+  const handleRotateInvite = async (invite: ProjectInvite): Promise<ProjectInvite> => {
+    if (!user || !activeCloudId) {
+      throw new Error('NO_ACTIVE_CLOUD_PROJECT');
+    }
+    const fresh = await rotateProjectInvite(activeCloudId, invite, user.uid);
+    setProjectInvites((prev) => [fresh, ...prev.filter((item) => item.key !== invite.key)]);
+    return fresh;
+  };
+
+  const handleDeleteInvite = async (inviteKey: string) => {
+    if (!activeCloudId) return;
+    await deleteProjectInvite(activeCloudId, inviteKey);
+    setProjectInvites((prev) => prev.filter((item) => item.key !== inviteKey));
+  };
+
+  const handleChangeMemberRole = async (memberUid: string, nextRole: ShareableRole) => {
+    if (!activeCloudId) return;
+    await updateCollaboratorRole(activeCloudId, memberUid, nextRole);
+    setCollaborators((prev) =>
+      prev.map((m) => (m.uid === memberUid ? { ...m, role: nextRole } : m))
+    );
+  };
+
+  const handleRemoveMember = async (memberUid: string) => {
+    if (!activeCloudId) return;
+    await removeCollaborator(activeCloudId, memberUid);
+    setCollaborators((prev) => prev.filter((m) => m.uid !== memberUid));
+  };
+
+  const handleInspectInvite = async (projectId: string, inviteKey: string) => {
+    return inspectProjectInvite(projectId, inviteKey);
+  };
+
+  const handleJoinSharedProject = async (projectId: string, inviteKey: string) => {
+    if (!user) throw new Error('NOT_SIGNED_IN');
+    const result = await joinProjectWithInvite(projectId, inviteKey, user);
+    clearInviteSecretFromUrl();
+    setInviteParams({ projectId: '', code: '' });
     setHasActiveProject(true);
     setShowStartScreen(false);
     setActiveCloudId(projectId);
     setPageConflicts([]);
     await refreshCloudList(user.uid);
     setActiveTab('manuscript');
+    return result;
   };
 
   const handleOpenCloudProject = (projectId: string) => {
@@ -2036,6 +2222,13 @@ function StudioApp() {
   // Sync live URL #hash changes (Back/Forward or pasting a deep link into the address bar)
   useEffect(() => {
     const onHashChange = () => {
+      const invite = parseInviteFromHashOrSearch(window.location.hash, window.location.search);
+      if (invite.projectId && invite.key) {
+        setInviteParams({ projectId: invite.projectId, code: invite.key });
+        setShowStartScreen(false);
+        setActiveTab('projects');
+        return;
+      }
       const parsed = parseAppHash(window.location.hash);
       if (parsed.kind === 'start') {
         setShowStartScreen(true);
@@ -2346,8 +2539,10 @@ function StudioApp() {
                   <span className="hidden md:inline-flex items-center gap-1 text-[#2E7D6B] dark:text-[#66C7AF] whitespace-nowrap">
                     <Cloud className="w-3.5 h-3.5" />
                     {collaborators.length > 1
-                      ? `В облаке (${collaborators.length} уч.)`
-                      : syncStatus}
+                      ? `В облаке (${collaborators.length} уч. · ${ROLE_LABELS_RU[currentCloudRole]})`
+                      : currentCloudRole !== 'owner'
+                        ? `В облаке · ${ROLE_LABELS_RU[currentCloudRole]}`
+                        : syncStatus}
                   </span>
                 </>
               )}
@@ -2504,6 +2699,17 @@ function StudioApp() {
         </div>
       )}
 
+      {/* Subtle Cloud Role Notice for Reader / Text-Only Editor */}
+      {activeCloudId && project.isCloud && (currentCloudRole === 'viewer' || currentCloudRole === 'editor') && (
+        <div className="shrink-0 px-4 sm:px-6 py-1.5 bg-[#4F6CD9]/10 border-b border-[#4F6CD9]/25 text-[11px] sm:text-xs text-[#2E4396] dark:text-[#A9BAF9] flex items-center justify-between gap-2">
+          <span>
+            {currentCloudRole === 'viewer'
+              ? 'Роль «Читатель»: просмотр, спуск, 3D и экспорт PDF/DOCX/HTML. Облачные правки отключены.'
+              : 'Роль «Редактор»: можно править тексты страниц (заголовок, эпиграф, стихи, сноска). Формат, поля и стили защищены.'}
+          </span>
+        </div>
+      )}
+
       {/* Main Workspace Area */}
       <main className="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden relative">
         {toastNotice && (
@@ -2640,6 +2846,9 @@ function StudioApp() {
             cloudProjects={cloudProjects}
             loadingCloudList={loadingCloudList}
             collaborators={collaborators}
+            currentCloudRole={currentCloudRole}
+            projectInvites={projectInvites}
+            loadingInvites={loadingInvites}
             syncStatus={syncStatus}
             snapshots={snapshots}
             initialJoinProjectId={inviteParams.projectId}
@@ -2666,7 +2875,13 @@ function StudioApp() {
             onLoadDemoProject={handleOpenDemoProject}
             onOpenCloudProject={handleOpenCloudProject}
             onDeleteCloudProject={handleDeleteCloudProject}
-            onToggleSharing={handleToggleSharing}
+            onCreateInvite={handleCreateInvite}
+            onToggleInviteEnabled={handleToggleInviteEnabled}
+            onRotateInvite={handleRotateInvite}
+            onDeleteInvite={handleDeleteInvite}
+            onChangeMemberRole={handleChangeMemberRole}
+            onRemoveMember={handleRemoveMember}
+            onInspectInvite={handleInspectInvite}
             onJoinSharedProject={handleJoinSharedProject}
             onOpenStandaloneExport={() => openExportModal('html')}
             onOpenBulkImport={() => setBulkImportOpen(true)}

@@ -14,6 +14,7 @@ import {
   getDocFromServer,
   getDocs,
   getFirestore,
+  increment,
   initializeFirestore,
   limit,
   onSnapshot,
@@ -30,13 +31,38 @@ import {
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 import type {
+  A4AnchorPosition,
+  A4CutMode,
+  A4LayoutMode,
+  A4ResizeStrategy,
   BookletSettings,
   ChapbookPage,
   ChapbookProject,
   CloudProjectSummary,
   CollaboratorPresence,
+  CollaboratorRole,
+  CreepMode,
+  CutLineStyle,
 } from '../types/chapbook';
-import { clampNumber, isValidHexColor, sanitizePageIllustration, sanitizePageStyle } from '../utils/imposition';
+import {
+  clampNumber,
+  isValidHexColor,
+  sanitizePageIllustration,
+  sanitizePageStyle,
+} from '../utils/imposition';
+import {
+  generateInviteLinkKey,
+  generateManualOneTimeCode,
+  isValidCollaboratorRole,
+  isValidInviteKeyFormat,
+  isValidShareableRole,
+  normalizeInviteKey,
+  roleRank,
+  type InviteKind,
+  type InvitePreview,
+  type ProjectInvite,
+  type ShareableRole,
+} from '../utils/collabRoles';
 
 const app = initializeApp(firebaseConfig);
 function initResilientFirestore(): Firestore {
@@ -126,8 +152,28 @@ export async function signOutUser(): Promise<void> {
   await signOut(auth);
 }
 
+const VALID_CREEP_MODES: readonly CreepMode[] = ['shift-content', 'trim-width'];
+const VALID_CUT_LINE_STYLES: readonly CutLineStyle[] = [
+  'dotted',
+  'dashed',
+  'dash-dot',
+  'solid',
+  'corner-ticks',
+  'none',
+];
+const VALID_LAYOUT_MODES: readonly A4LayoutMode[] = ['repeat-columns', 'strip', 'grid'];
+const VALID_ANCHORS: readonly A4AnchorPosition[] = [
+  'center',
+  'top-left',
+  'top-right',
+  'bottom-left',
+  'bottom-right',
+];
+const VALID_CUT_MODES: readonly A4CutMode[] = ['shared-cut', 'with-bleed'];
+const VALID_RESIZE_STRATEGIES: readonly A4ResizeStrategy[] = ['pad-margins', 'reflow'];
+
 function sanitizeSettingsForFirestore(s: BookletSettings): BookletSettings {
-  return {
+  const out: BookletSettings = {
     formatId: s.formatId,
     sheetWidthMm: clampNumber(s.sheetWidthMm, 45, 600),
     sheetHeightMm: clampNumber(s.sheetHeightMm, 45, 600),
@@ -149,6 +195,66 @@ function sanitizeSettingsForFirestore(s: BookletSettings): BookletSettings {
     defaultLineHeight: clampNumber(s.defaultLineHeight, 1.0, 3.0),
     defaultTextColor: isValidHexColor(s.defaultTextColor) ? s.defaultTextColor : '#1D1B18',
   };
+
+  if (s.creepMode && VALID_CREEP_MODES.includes(s.creepMode)) {
+    out.creepMode = s.creepMode;
+  }
+  if (s.cutLineStyle && VALID_CUT_LINE_STYLES.includes(s.cutLineStyle)) {
+    out.cutLineStyle = s.cutLineStyle;
+  }
+  if (typeof s.cutLineWidthPt === 'number' && Number.isFinite(s.cutLineWidthPt)) {
+    out.cutLineWidthPt = clampNumber(s.cutLineWidthPt, 0.1, 1.5);
+  }
+  if (typeof s.cutLineGapPt === 'number' && Number.isFinite(s.cutLineGapPt)) {
+    out.cutLineGapPt = clampNumber(s.cutLineGapPt, 0.3, 10);
+  }
+  if (typeof s.cutLineStyleVersion === 'number' && Number.isFinite(s.cutLineStyleVersion)) {
+    out.cutLineStyleVersion = Math.round(clampNumber(s.cutLineStyleVersion, 1, 10));
+  }
+  if (typeof s.cutLinesExtendToMargin === 'boolean') {
+    out.cutLinesExtendToMargin = s.cutLinesExtendToMargin;
+  }
+  if (typeof s.printerMarginMm === 'number' && Number.isFinite(s.printerMarginMm)) {
+    out.printerMarginMm = clampNumber(s.printerMarginMm, 0, 25);
+  }
+  if (typeof s.nupUsePrinterMarginsAsPageMargins === 'boolean') {
+    out.nupUsePrinterMarginsAsPageMargins = s.nupUsePrinterMarginsAsPageMargins;
+  }
+  if (typeof s.nupGapMm === 'number' && Number.isFinite(s.nupGapMm)) {
+    out.nupGapMm = clampNumber(s.nupGapMm, 0, 15);
+  }
+  if (typeof s.nupStripMode === 'boolean') {
+    out.nupStripMode = s.nupStripMode;
+  }
+  if (s.nupLayoutMode && VALID_LAYOUT_MODES.includes(s.nupLayoutMode)) {
+    out.nupLayoutMode = s.nupLayoutMode;
+  }
+  if (typeof s.nupCopies === 'number' && Number.isFinite(s.nupCopies)) {
+    out.nupCopies = Math.round(clampNumber(s.nupCopies, 1, 100));
+  }
+  if (s.nupAnchor && VALID_ANCHORS.includes(s.nupAnchor)) {
+    out.nupAnchor = s.nupAnchor;
+  }
+  if (typeof s.nupAnchorOffsetXMm === 'number' && Number.isFinite(s.nupAnchorOffsetXMm)) {
+    out.nupAnchorOffsetXMm = clampNumber(s.nupAnchorOffsetXMm, 0, 250);
+  }
+  if (typeof s.nupAnchorOffsetYMm === 'number' && Number.isFinite(s.nupAnchorOffsetYMm)) {
+    out.nupAnchorOffsetYMm = clampNumber(s.nupAnchorOffsetYMm, 0, 200);
+  }
+  if (s.nupCutMode && VALID_CUT_MODES.includes(s.nupCutMode)) {
+    out.nupCutMode = s.nupCutMode;
+  }
+  if (typeof s.nupSharedCutInnerLine === 'boolean') {
+    out.nupSharedCutInnerLine = s.nupSharedCutInnerLine;
+  }
+  if (typeof s.nupSharedCutOuterBleed === 'boolean') {
+    out.nupSharedCutOuterBleed = s.nupSharedCutOuterBleed;
+  }
+  if (s.resizeStrategy && VALID_RESIZE_STRATEGIES.includes(s.resizeStrategy)) {
+    out.resizeStrategy = s.resizeStrategy;
+  }
+
+  return out;
 }
 
 function sanitizePagePayload(page: ChapbookPage, uid: string) {
@@ -176,6 +282,13 @@ function toMillis(ts: unknown): number {
   return Date.now();
 }
 
+function toNullableMillis(ts: unknown): number | null {
+  if (ts === null || ts === undefined) return null;
+  if (ts instanceof Timestamp) return ts.toMillis();
+  if (typeof ts === 'number' && Number.isFinite(ts)) return ts;
+  return null;
+}
+
 const PRESENCE_COLORS = ['#C85A32', '#2E7D6B', '#4F6CD9', '#B36B1F', '#8E54B5', '#2F8A9C'];
 
 export function pickCollaboratorColor(uid: string): string {
@@ -184,6 +297,24 @@ export function pickCollaboratorColor(uid: string): string {
     hash = (hash * 31 + uid.charCodeAt(i)) >>> 0;
   }
   return PRESENCE_COLORS[hash % PRESENCE_COLORS.length];
+}
+
+function mapInviteDoc(id: string, d: Record<string, unknown>): ProjectInvite {
+  const kind: InviteKind = d.kind === 'code' ? 'code' : 'link';
+  const role: ShareableRole = isValidShareableRole(d.role) ? d.role : 'viewer';
+  return {
+    key: String(d.key || id),
+    kind,
+    role,
+    label: String(d.label || ''),
+    enabled: Boolean(d.enabled),
+    maxUses: Number(d.maxUses || 0),
+    usedCount: Number(d.usedCount || 0),
+    expiresAtMs: toNullableMillis(d.expiresAt),
+    createdBy: String(d.createdBy || ''),
+    createdAtMs: toMillis(d.createdAt),
+    updatedAtMs: toMillis(d.updatedAt),
+  };
 }
 
 export async function listUserCloudProjects(uid: string): Promise<CloudProjectSummary[]> {
@@ -208,7 +339,6 @@ export async function listUserCloudProjects(uid: string): Promise<CloudProjectSu
         formatId: d.settings?.formatId || 'a5-half',
         role: 'owner',
         isShared: Boolean(d.isShared),
-        shareCode: String(d.shareCode || ''),
         updatedAtMs: toMillis(d.updatedAt),
       });
     });
@@ -216,7 +346,7 @@ export async function listUserCloudProjects(uid: string): Promise<CloudProjectSu
     handleFirestoreError(error, OperationType.LIST, projectsPath);
   }
 
-  // 2. Shared memberships
+  // 2. Shared memberships (always resolve authoritative role from /members/{uid})
   const membershipsPath = `users/${uid}/memberships`;
   try {
     const memSnap = await getDocs(query(collection(db, membershipsPath), limit(40)));
@@ -225,16 +355,23 @@ export async function listUserCloudProjects(uid: string): Promise<CloudProjectSu
       const pid = String(refData.projectId || refDoc.id);
       if (summaries.has(pid)) continue;
       try {
-        const projSnap = await getDoc(doc(db, 'projects', pid));
-        if (projSnap.exists()) {
+        const [projSnap, memberSnap] = await Promise.all([
+          getDoc(doc(db, 'projects', pid)),
+          getDoc(doc(db, `projects/${pid}/members/${uid}`)),
+        ]);
+        if (projSnap.exists() && memberSnap.exists()) {
           const d = projSnap.data();
+          const md = memberSnap.data();
+          const role: CollaboratorRole = isValidCollaboratorRole(md.role)
+            ? md.role
+            : 'viewer';
           summaries.set(pid, {
             id: pid,
             title: String(d.title || refData.title || 'Совместный проект'),
             author: String(d.author || ''),
             sheetCount: Number(d.settings?.sheetCount || 10),
             formatId: d.settings?.formatId || 'a5-half',
-            role: 'editor',
+            role,
             isShared: Boolean(d.isShared),
             updatedAtMs: toMillis(d.updatedAt),
           });
@@ -252,7 +389,7 @@ export async function listUserCloudProjects(uid: string): Promise<CloudProjectSu
 
 /**
  * Persists a complete chapbook project to Firestore (creates parent project first,
- * then writes owner membership and all pages in batch).
+ * then writes owner membership without any invite secret and all pages in batch).
  */
 export async function createCloudProject(
   project: ChapbookProject,
@@ -263,6 +400,8 @@ export async function createCloudProject(
   const projectPath = `projects/${project.id}`;
 
   const cleanSettings = sanitizeSettingsForFirestore(project.settings);
+  // Legacy shareCode field is retained strictly as a non-authorizing placeholder matching regex rules
+  const legacyPlaceholder = (project.shareCode || 'INVITEONLY').replace(/[^A-Z0-9]/g, '').slice(0, 16) || 'INVITEONLY';
   const projectDoc = {
     id: project.id,
     title: (project.title.trim() || 'Без названия').slice(0, 120),
@@ -270,7 +409,7 @@ export async function createCloudProject(
     author: String(project.author || '').slice(0, 100),
     ownerId: uid,
     ownerName: displayName,
-    shareCode: project.shareCode,
+    shareCode: legacyPlaceholder.length >= 6 ? legacyPlaceholder : 'INVITEONLY',
     isShared: Boolean(project.isShared),
     settings: cleanSettings,
     updatedBy: uid,
@@ -293,7 +432,6 @@ export async function createCloudProject(
       uid,
       displayName,
       role: 'owner',
-      inviteCode: project.shareCode,
       activePageNumber: 1,
       color: pickCollaboratorColor(uid),
       joinedAt: serverTimestamp(),
@@ -314,6 +452,7 @@ export async function createCloudProject(
     ...project,
     ownerId: uid,
     ownerName: displayName,
+    shareCode: projectDoc.shareCode,
     settings: cleanSettings,
     isCloud: true,
     updatedAtMs: Date.now(),
@@ -364,6 +503,30 @@ export async function saveCloudPage(
   }
 }
 
+/**
+ * Restricted text-only page update for the `editor` role.
+ * Matches firestore.rules affectedKeys allowlist strictly.
+ */
+export async function saveCloudPageTextOnly(
+  projectId: string,
+  page: ChapbookPage,
+  uid: string
+): Promise<void> {
+  const path = `projects/${projectId}/pages/page_${page.pageNumber}`;
+  try {
+    await updateDoc(doc(db, path), {
+      title: String(page.title || '').slice(0, 200),
+      epigraph: String(page.epigraph || '').slice(0, 500),
+      body: String(page.body || '').slice(0, 12000),
+      footerNote: String(page.footerNote || '').slice(0, 200),
+      updatedBy: uid,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 export async function syncCloudPageResize(
   projectId: string,
   pages: ChapbookPage[],
@@ -387,55 +550,354 @@ export async function syncCloudPageResize(
   }
 }
 
-export async function joinSharedCloudProject(
+// --- Invite Management (Owner Only) ---
+
+export async function listProjectInvites(projectId: string): Promise<ProjectInvite[]> {
+  const path = `projects/${projectId}/invites`;
+  try {
+    const snap = await getDocs(query(collection(db, path), limit(50)));
+    const list: ProjectInvite[] = [];
+    snap.forEach((docSnap) => {
+      list.push(mapInviteDoc(docSnap.id, docSnap.data()));
+    });
+    return list.sort((a, b) => b.createdAtMs - a.createdAtMs);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export interface CreateInviteOptions {
+  kind: InviteKind;
+  role: ShareableRole;
+  label?: string;
+  maxUses?: number; // 0 = unlimited for link; 1..10 for code (default 1)
+  expiresAtMs?: number | null;
+}
+
+export async function createProjectInvite(
   projectId: string,
-  inviteCode: string,
-  user: User
+  opts: CreateInviteOptions,
+  ownerUid: string
+): Promise<ProjectInvite> {
+  const key = opts.kind === 'code' ? generateManualOneTimeCode() : generateInviteLinkKey();
+  const maxUses =
+    opts.kind === 'code'
+      ? Math.round(clampNumber(opts.maxUses ?? 1, 1, 10))
+      : Math.round(clampNumber(opts.maxUses ?? 0, 0, 50));
+  const label = String(opts.label || '').trim().slice(0, 60);
+  const expiresAt =
+    typeof opts.expiresAtMs === 'number' && Number.isFinite(opts.expiresAtMs)
+      ? Timestamp.fromMillis(opts.expiresAtMs)
+      : null;
+
+  const path = `projects/${projectId}/invites/${key}`;
+  try {
+    await setDoc(doc(db, path), {
+      key,
+      kind: opts.kind,
+      role: opts.role,
+      label,
+      enabled: true,
+      maxUses,
+      usedCount: 0,
+      expiresAt,
+      createdBy: ownerUid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    const now = Date.now();
+    return {
+      key,
+      kind: opts.kind,
+      role: opts.role,
+      label,
+      enabled: true,
+      maxUses,
+      usedCount: 0,
+      expiresAtMs: opts.expiresAtMs ?? null,
+      createdBy: ownerUid,
+      createdAtMs: now,
+      updatedAtMs: now,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateProjectInvite(
+  projectId: string,
+  inviteKey: string,
+  patch: Partial<{
+    label: string;
+    enabled: boolean;
+    maxUses: number;
+    expiresAtMs: number | null;
+  }>
 ): Promise<void> {
+  const cleanKey = normalizeInviteKey(inviteKey);
+  const path = `projects/${projectId}/invites/${cleanKey}`;
+  const payload: Record<string, unknown> = {
+    updatedAt: serverTimestamp(),
+  };
+  if (patch.label !== undefined) payload.label = patch.label.trim().slice(0, 60);
+  if (patch.enabled !== undefined) payload.enabled = Boolean(patch.enabled);
+  if (patch.maxUses !== undefined) payload.maxUses = Math.round(clampNumber(patch.maxUses, 0, 50));
+  if (patch.expiresAtMs !== undefined) {
+    payload.expiresAt =
+      typeof patch.expiresAtMs === 'number' && Number.isFinite(patch.expiresAtMs)
+        ? Timestamp.fromMillis(patch.expiresAtMs)
+        : null;
+  }
+
+  try {
+    await updateDoc(doc(db, path), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteProjectInvite(
+  projectId: string,
+  inviteKey: string
+): Promise<void> {
+  const cleanKey = normalizeInviteKey(inviteKey);
+  const path = `projects/${projectId}/invites/${cleanKey}`;
+  try {
+    await deleteDoc(doc(db, path));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+/**
+ * Atomically replaces an invite key with a fresh secret carrying the same role, kind,
+ * label, and expiration duration (revoking the old secret immediately).
+ */
+export async function rotateProjectInvite(
+  projectId: string,
+  oldInvite: ProjectInvite,
+  ownerUid: string
+): Promise<ProjectInvite> {
+  const newKey =
+    oldInvite.kind === 'code' ? generateManualOneTimeCode() : generateInviteLinkKey();
+  const durationMs =
+    oldInvite.expiresAtMs !== null
+      ? Math.max(60 * 60 * 1000, oldInvite.expiresAtMs - oldInvite.createdAtMs)
+      : null;
+  const nextExpiresAtMs = durationMs !== null ? Date.now() + durationMs : null;
+  const maxUses =
+    oldInvite.kind === 'code'
+      ? Math.round(clampNumber(oldInvite.maxUses || 1, 1, 10))
+      : Math.round(clampNumber(oldInvite.maxUses || 0, 0, 50));
+
+  const newRef = doc(db, `projects/${projectId}/invites/${newKey}`);
+  const oldRef = doc(db, `projects/${projectId}/invites/${oldInvite.key}`);
+  const batchPath = `projects/${projectId}/invites`;
+  try {
+    const batch = writeBatch(db);
+    batch.set(newRef, {
+      key: newKey,
+      kind: oldInvite.kind,
+      role: oldInvite.role,
+      label: oldInvite.label,
+      enabled: true,
+      maxUses,
+      usedCount: 0,
+      expiresAt: nextExpiresAtMs !== null ? Timestamp.fromMillis(nextExpiresAtMs) : null,
+      createdBy: ownerUid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    batch.delete(oldRef);
+    await batch.commit();
+    const now = Date.now();
+    return {
+      key: newKey,
+      kind: oldInvite.kind,
+      role: oldInvite.role,
+      label: oldInvite.label,
+      enabled: true,
+      maxUses,
+      usedCount: 0,
+      expiresAtMs: nextExpiresAtMs,
+      createdBy: ownerUid,
+      createdAtMs: now,
+      updatedAtMs: now,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, batchPath);
+  }
+}
+
+/**
+ * Exact-key lookup to preview invite role/status without exposing project content.
+ */
+export async function inspectProjectInvite(
+  projectId: string,
+  rawInviteKey: string
+): Promise<InvitePreview> {
   const cleanId = projectId.trim();
-  const cleanCode = inviteCode.trim().toUpperCase();
-  const uid = user.uid;
-  const displayName = (user.displayName || 'Соавтор').slice(0, 80);
-
-  const memberDocPath = `projects/${cleanId}/members/${uid}`;
-  try {
-    await setDoc(doc(db, memberDocPath), {
-      uid,
-      displayName,
-      role: 'editor',
-      inviteCode: cleanCode,
-      activePageNumber: 1,
-      color: pickCollaboratorColor(uid),
-      joinedAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, memberDocPath);
+  const cleanKey = normalizeInviteKey(rawInviteKey);
+  if (!cleanId || !isValidInviteKeyFormat(cleanKey)) {
+    throw new Error('INVALID_INVITE_FORMAT');
   }
-
-  // Now that we are a member, read project title and store in private memberships index
-  const projPath = `projects/${cleanId}`;
-  let title = 'Совместная микрокнижка';
+  const path = `projects/${cleanId}/invites/${cleanKey}`;
   try {
-    const projSnap = await getDoc(doc(db, projPath));
-    if (projSnap.exists()) {
-      title = String(projSnap.data().title || title).slice(0, 120);
+    const snap = await getDocFromServer(doc(db, path));
+    if (!snap.exists()) {
+      throw new Error('INVITE_NOT_FOUND');
     }
+    const inv = mapInviteDoc(snap.id, snap.data());
+    return {
+      projectId: cleanId,
+      key: inv.key,
+      kind: inv.kind,
+      role: inv.role,
+      label: inv.label,
+      enabled: inv.enabled,
+      maxUses: inv.maxUses,
+      usedCount: inv.usedCount,
+      expiresAtMs: inv.expiresAtMs,
+    };
   } catch (error) {
-    handleFirestoreError(error, OperationType.GET, projPath);
+    if (error instanceof Error && (error.message === 'INVALID_INVITE_FORMAT' || error.message === 'INVITE_NOT_FOUND')) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+/**
+ * Atomically redeems a role-scoped invite link key or short one-time manual code.
+ * Stores the invite key ONLY inside the user's private `/users/{uid}/memberships/{projectId}`
+ * doc — never in the shared `/projects/{projectId}/members/{uid}` collection.
+ */
+export async function joinProjectWithInvite(
+  projectId: string,
+  rawInviteKey: string,
+  user: User
+): Promise<{ role: ShareableRole; upgraded: boolean }> {
+  const cleanId = projectId.trim();
+  const cleanKey = normalizeInviteKey(rawInviteKey);
+  if (!cleanId || !isValidInviteKeyFormat(cleanKey)) {
+    throw new Error('INVALID_INVITE_FORMAT');
   }
 
-  const refPath = `users/${uid}/memberships/${cleanId}`;
+  const uid = user.uid;
+  const displayName = (user.displayName || 'Участник').slice(0, 80);
+
+  // 1. Validate invite via exact-key read (rules enforce enabled, unexpired, unused)
+  const preview = await inspectProjectInvite(cleanId, cleanKey);
+
+  // 2. Check if user is already a member (to handle role upgrade vs initial join)
+  let existingRole: CollaboratorRole | null = null;
   try {
-    await setDoc(doc(db, refPath), {
+    const existingMember = await getDoc(doc(db, `projects/${cleanId}/members/${uid}`));
+    if (existingMember.exists()) {
+      const r = existingMember.data().role;
+      if (isValidCollaboratorRole(r)) existingRole = r;
+    }
+  } catch {
+    existingRole = null;
+  }
+
+  if (existingRole === 'owner') {
+    return { role: preview.role, upgraded: false };
+  }
+  if (existingRole && roleRank(existingRole) >= roleRank(preview.role)) {
+    throw new Error('ALREADY_HAS_EQUAL_OR_HIGHER_ROLE');
+  }
+
+  const upgraded = Boolean(existingRole);
+  const memberRef = doc(db, `projects/${cleanId}/members/${uid}`);
+  const membershipRef = doc(db, `users/${uid}/memberships/${cleanId}`);
+  const inviteRef = doc(db, `projects/${cleanId}/invites/${cleanKey}`);
+  const batchPath = `projects/${cleanId}/members/${uid}`;
+
+  try {
+    const batch = writeBatch(db);
+    if (upgraded) {
+      batch.update(memberRef, {
+        displayName,
+        role: preview.role,
+        color: pickCollaboratorColor(uid),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      batch.set(memberRef, {
+        uid,
+        displayName,
+        role: preview.role,
+        activePageNumber: 1,
+        color: pickCollaboratorColor(uid),
+        joinedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    batch.set(membershipRef, {
       projectId: cleanId,
-      title,
-      role: 'editor',
+      title: 'Совместная микрокнижка',
+      role: preview.role,
+      joinedInviteKey: cleanKey,
       joinedAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+
+    // Always increment usedCount atomically so owners see accurate stats and maxUses is enforced
+    batch.update(inviteRef, {
+      usedCount: increment(1),
+      updatedAt: serverTimestamp(),
+    });
+
+    await batch.commit();
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, refPath);
+    handleFirestoreError(error, OperationType.WRITE, batchPath);
+  }
+
+  // 3. Best-effort sync of real project title into private membership index
+  try {
+    const projSnap = await getDoc(doc(db, `projects/${cleanId}`));
+    if (projSnap.exists()) {
+      const title = String(projSnap.data().title || 'Совместная микрокнижка').slice(0, 120);
+      await updateDoc(membershipRef, {
+        title,
+        role: preview.role,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch {
+    // Non-fatal: title will refresh on next open
+  }
+
+  return { role: preview.role, upgraded };
+}
+
+export async function updateCollaboratorRole(
+  projectId: string,
+  memberUid: string,
+  newRole: ShareableRole
+): Promise<void> {
+  const path = `projects/${projectId}/members/${memberUid}`;
+  try {
+    await updateDoc(doc(db, path), {
+      role: newRole,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function removeCollaborator(
+  projectId: string,
+  memberUid: string
+): Promise<void> {
+  const path = `projects/${projectId}/members/${memberUid}`;
+  try {
+    await deleteDoc(doc(db, path));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
 
@@ -448,7 +910,7 @@ export async function updateCollaboratorActivePage(
   const path = `projects/${projectId}/members/${uid}`;
   try {
     await updateDoc(doc(db, path), {
-      displayName: (displayName || 'Соавтор').slice(0, 80),
+      displayName: (displayName || 'Участник').slice(0, 80),
       activePageNumber: Math.round(clampNumber(activePageNumber, 1, 100)),
       color: pickCollaboratorColor(uid),
       updatedAt: serverTimestamp(),
@@ -461,29 +923,23 @@ export async function updateCollaboratorActivePage(
 export async function deleteCloudProjectById(projectId: string): Promise<void> {
   const path = `projects/${projectId}`;
   try {
-    // Best-effort cleanup of pages and members subcollections before deleting parent
-    // (Firestore rules require owner access & existing parent during subcollection deletes)
     const cleanupBatch = writeBatch(db);
     let pendingOps = 0;
 
-    try {
-      const pagesSnap = await getDocs(query(collection(db, `${path}/pages`), limit(100)));
-      pagesSnap.forEach((docSnap) => {
-        cleanupBatch.delete(docSnap.ref);
-        pendingOps += 1;
-      });
-    } catch {
-      // Proceed to delete parent even if subcollection read fails
-    }
-
-    try {
-      const membersSnap = await getDocs(query(collection(db, `${path}/members`), limit(50)));
-      membersSnap.forEach((docSnap) => {
-        cleanupBatch.delete(docSnap.ref);
-        pendingOps += 1;
-      });
-    } catch {
-      // Proceed to delete parent even if subcollection read fails
+    for (const [sub, maxDocs] of [
+      ['pages', 100],
+      ['invites', 50],
+      ['members', 50],
+    ] as const) {
+      try {
+        const snap = await getDocs(query(collection(db, `${path}/${sub}`), limit(maxDocs)));
+        snap.forEach((docSnap) => {
+          cleanupBatch.delete(docSnap.ref);
+          pendingOps += 1;
+        });
+      } catch {
+        // Proceed even if a subcollection read fails
+      }
     }
 
     if (pendingOps > 0) {
@@ -660,10 +1116,11 @@ export function subscribeToLiveCloudProject(
       const members: CollaboratorPresence[] = [];
       snap.forEach((docSnap) => {
         const d = docSnap.data();
+        const role: CollaboratorRole = isValidCollaboratorRole(d.role) ? d.role : 'viewer';
         members.push({
           uid: String(d.uid || docSnap.id),
           displayName: String(d.displayName || 'Участник'),
-          role: d.role === 'owner' ? 'owner' : 'editor',
+          role,
           activePageNumber: Number(d.activePageNumber || 1),
           color: String(d.color || '#C85A32'),
           updatedAtMs: toMillis(d.updatedAt),
