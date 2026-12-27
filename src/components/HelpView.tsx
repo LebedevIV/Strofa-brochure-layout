@@ -10,6 +10,7 @@ import {
   Image as ImageIcon,
   Keyboard,
   Lightbulb,
+  Link2,
 } from 'lucide-react';
 import {
   getImpositionDiagramSvg,
@@ -25,10 +26,18 @@ import {
   type HelpPdfProgress,
 } from '../utils/helpExporter';
 import { triggerBlobDownload } from '../utils/pdfExporter';
+import {
+  copyDeepLinkToClipboard,
+  formatHelpSectionHash,
+  getHelpSectionDomId,
+  setUrlHashSilently,
+  type HelpSectionId,
+} from '../utils/deepLinks';
 import { AgentApiHelpSection } from './AgentApiHelpSection';
 
 interface HelpViewProps {
   isDarkTheme: boolean;
+  targetSection?: { id: HelpSectionId; seq: number } | null;
   onJumpToEditor: () => void;
   onJumpTo3D: () => void;
   onOpenStandaloneExport: () => void;
@@ -68,6 +77,7 @@ const HelpIllustration: React.FC<{
 
 export const HelpView: React.FC<HelpViewProps> = ({
   isDarkTheme,
+  targetSection = null,
   onJumpToEditor,
   onJumpTo3D,
   onOpenStandaloneExport,
@@ -78,11 +88,15 @@ export const HelpView: React.FC<HelpViewProps> = ({
   const [pdfProgress, setPdfProgress] = useState<HelpPdfProgress | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [highlightedId, setHighlightedId] = useState<HelpSectionId | null>(null);
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const sectionRefs = useRef<Record<string, HTMLElement | null>>({});
-  const mobileBtnRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const mobileBtnRefs = useRef<Record<string, HTMLElement | null>>({});
   const programmaticScrollUntilRef = useRef<number>(0);
+  const highlightTimerRef = useRef<number | null>(null);
+  const feedbackTimerRef = useRef<number | null>(null);
 
   const diagrams = useMemo(
     () => ({
@@ -191,13 +205,77 @@ export const HelpView: React.FC<HelpViewProps> = ({
     }
   };
 
+  const showBriefFeedback = useCallback((msg: string) => {
+    setFeedback(msg);
+    if (feedbackTimerRef.current) window.clearTimeout(feedbackTimerRef.current);
+    feedbackTimerRef.current = window.setTimeout(() => setFeedback(null), 2600);
+  }, []);
+
+  const flashSectionHighlight = useCallback((id: HelpSectionId) => {
+    setHighlightedId(id);
+    if (highlightTimerRef.current) window.clearTimeout(highlightTimerRef.current);
+    highlightTimerRef.current = window.setTimeout(() => setHighlightedId(null), 1800);
+  }, []);
+
+  const scrollToSection = useCallback(
+    (id: HelpSectionId, options?: { updateHash?: boolean; behavior?: ScrollBehavior; highlight?: boolean }) => {
+      const updateHash = options?.updateHash !== false;
+      const behavior = options?.behavior ?? 'smooth';
+      setActiveChapterId(id);
+      programmaticScrollUntilRef.current = Date.now() + (behavior === 'smooth' ? 650 : 250);
+      if (updateHash) {
+        setUrlHashSilently(formatHelpSectionHash(id));
+      }
+      const el = sectionRefs.current[id] || document.getElementById(getHelpSectionDomId(id));
+      if (el) {
+        el.scrollIntoView({ behavior, block: 'start' });
+        if (options?.highlight) flashSectionHighlight(id);
+      }
+    },
+    [flashSectionHighlight]
+  );
+
+  const copyAnchorLink = useCallback(
+    async (hash: string, label: string, key: string, sectionId?: HelpSectionId) => {
+      setUrlHashSilently(hash);
+      if (sectionId) {
+        scrollToSection(sectionId, { updateHash: false, behavior: 'smooth', highlight: true });
+      }
+      const url = await copyDeepLinkToClipboard(hash);
+      setCopiedId(key);
+      showBriefFeedback(
+        url ? `Ссылка на «${label}» скопирована (${hash}).` : `Адрес раздела обновлён (${hash}).`
+      );
+      window.setTimeout(() => {
+        setCopiedId((prev) => (prev === key ? null : prev));
+      }, 2000);
+    },
+    [scrollToSection, showBriefFeedback]
+  );
+
+  useEffect(() => {
+    if (!targetSection) return;
+    const raf = window.requestAnimationFrame(() => {
+      scrollToSection(targetSection.id, { updateHash: false, behavior: 'smooth', highlight: true });
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [targetSection, scrollToSection]);
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current) window.clearTimeout(highlightTimerRef.current);
+      if (feedbackTimerRef.current) window.clearTimeout(feedbackTimerRef.current);
+    };
+  }, []);
+
+  const extraJumpItems: Array<{ id: HelpSectionId; shortLabel: string }> = [
+    { id: 'shortcuts', shortLabel: 'Клавиши' },
+    { id: 'agent-api', shortLabel: 'API' },
+    { id: 'colophon', shortLabel: 'Колофон' },
+  ];
+
   const scrollToChapter = (id: string) => {
-    setActiveChapterId(id);
-    programmaticScrollUntilRef.current = Date.now() + 550;
-    const el = sectionRefs.current[id] || document.getElementById(`help-section-${id}`);
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
+    scrollToSection(id as HelpSectionId, { updateHash: true, behavior: 'smooth' });
   };
 
   return (
@@ -213,11 +291,27 @@ export const HelpView: React.FC<HelpViewProps> = ({
             <div className="text-xs font-medium text-[#6B6760] dark:text-[#9A9AA6]">
               Иллюстрированное руководство · {HELP_CHAPTERS.length} разделов · схемы спуска и печати
             </div>
-            <h1 className="font-editorial text-3xl sm:text-4xl font-semibold tracking-tight text-balance">
-              Справка по вёрстке и печати в «Строфе»
+            <h1 className="group font-editorial text-3xl sm:text-4xl font-semibold tracking-tight text-balance flex items-center gap-2 flex-wrap">
+              <span>Справка по вёрстке и печати в «Строфе»</span>
+              <a
+                href="#help"
+                onClick={(e) => {
+                  e.preventDefault();
+                  void copyAnchorLink('#help', 'Справка', 'help-root');
+                }}
+                title="Скопировать ссылку на справку (#help)"
+                aria-label="Скопировать ссылку на справку (#help)"
+                className="inline-flex items-center justify-center w-8 h-8 rounded-lg text-[#8A857A] dark:text-[#787886] hover:text-[#C85A32] dark:hover:text-[#F08860] hover:bg-[#C85A32]/10 focus:opacity-100 opacity-75 sm:opacity-45 sm:group-hover:opacity-100 transition-all shrink-0"
+              >
+                {copiedId === 'help-root' ? (
+                  <Check className="w-4 h-4 text-[#2E7D6B]" />
+                ) : (
+                  <Link2 className="w-4 h-4" />
+                )}
+              </a>
             </h1>
             <p className="text-sm text-[#5C5952] dark:text-[#A1A1AE] leading-relaxed">
-              Начните со сквозного примера сборки макета A7 с нуля, а затем обращайтесь к разделам по мере надобности: вкладка «Рукопись» со своим разделителем и AI-разбивкой, WYSIWYG-редактор и иллюстрации, голосовое управление, спуск в накидку (Модель 2, «Копии в столбец»), печать на A4 («Один рез (встык)», метки ▸/⊕, калибровка X/Y), 3D-проверка, умный PDF, Word (.docx), автосинхронизация и HTML-копия.
+              Начните со сквозного примера сборки макета A7 с нуля, а затем обращайтесь к разделам по мере надобности — у каждого раздела есть кнопка копирования точной <span className="font-mono-tabular text-[#C85A32] dark:text-[#F08860]">#ссылки</span> для отправки другому человеку.
             </p>
           </div>
 
@@ -281,15 +375,19 @@ export const HelpView: React.FC<HelpViewProps> = ({
         <div className="lg:hidden sticky top-0 z-20 -mx-4 px-4 py-2.5 mt-4 bg-[#F6F5F1]/95 dark:bg-[#0B0B0D]/95 backdrop-blur-xs border-b border-[#E3DFD4] dark:border-[#1E1E26] flex items-center gap-2 overflow-x-auto">
           {HELP_CHAPTERS.map((ch) => {
             const isActive = activeChapterId === ch.id;
+            const href = formatHelpSectionHash(ch.id as HelpSectionId);
             return (
-              <button
+              <a
                 key={ch.id}
                 ref={(node) => {
                   mobileBtnRefs.current[ch.id] = node;
                 }}
-                type="button"
+                href={href}
                 aria-current={isActive ? 'location' : undefined}
-                onClick={() => scrollToChapter(ch.id)}
+                onClick={(e) => {
+                  e.preventDefault();
+                  scrollToChapter(ch.id);
+                }}
                 className={`px-3 py-1.5 text-xs rounded-lg border whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   isActive
                     ? 'border-[#C85A32] bg-[#C85A32]/12 text-[#C85A32] dark:text-[#F08860] font-medium'
@@ -297,7 +395,32 @@ export const HelpView: React.FC<HelpViewProps> = ({
                 }`}
               >
                 {ch.number}. {ch.title.split(' ').slice(0, 2).join(' ').replace(/[,.:;]+$/, '')}
-              </button>
+              </a>
+            );
+          })}
+          {extraJumpItems.map((item) => {
+            const isActive = activeChapterId === item.id;
+            const href = formatHelpSectionHash(item.id);
+            return (
+              <a
+                key={item.id}
+                ref={(node) => {
+                  mobileBtnRefs.current[item.id] = node;
+                }}
+                href={href}
+                aria-current={isActive ? 'location' : undefined}
+                onClick={(e) => {
+                  e.preventDefault();
+                  scrollToSection(item.id, { updateHash: true, behavior: 'smooth', highlight: true });
+                }}
+                className={`px-3 py-1.5 text-xs rounded-lg border whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  isActive
+                    ? 'border-[#C85A32] bg-[#C85A32]/12 text-[#C85A32] dark:text-[#F08860] font-medium'
+                    : 'border-[#DDD9CE] dark:border-[#27272E] bg-[#FAF9F6] dark:bg-[#14141A] text-[#5C5952] dark:text-[#A1A1AA]'
+                }`}
+              >
+                {item.shortLabel}
+              </a>
             );
           })}
         </div>
@@ -312,13 +435,17 @@ export const HelpView: React.FC<HelpViewProps> = ({
               </div>
               {HELP_CHAPTERS.map((ch) => {
                 const isActive = activeChapterId === ch.id;
+                const href = formatHelpSectionHash(ch.id as HelpSectionId);
                 return (
-                  <button
+                  <a
                     key={ch.id}
-                    type="button"
+                    href={href}
                     data-toc-chapter={ch.id}
                     aria-current={isActive ? 'location' : undefined}
-                    onClick={() => scrollToChapter(ch.id)}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      scrollToChapter(ch.id);
+                    }}
                     className={`w-full text-left px-3 py-2 rounded-lg text-xs transition-colors flex items-start gap-2 cursor-pointer ${
                       isActive
                         ? 'bg-[#C85A32]/12 text-[#C85A32] dark:text-[#F08860] font-medium'
@@ -327,7 +454,7 @@ export const HelpView: React.FC<HelpViewProps> = ({
                   >
                     <span className="font-mono-tabular opacity-75 shrink-0">{ch.number}.</span>
                     <span className="leading-snug">{ch.title}</span>
-                  </button>
+                  </a>
                 );
               })}
             </nav>
@@ -336,14 +463,17 @@ export const HelpView: React.FC<HelpViewProps> = ({
               <div className="text-xs font-semibold text-[#6B6760] dark:text-[#8E8E9B]">
                 Быстрый переход
               </div>
-              <button
-                type="button"
-                onClick={() => scrollToChapter('walkthrough')}
+              <a
+                href="#help-walkthrough"
+                onClick={(e) => {
+                  e.preventDefault();
+                  scrollToSection('walkthrough', { updateHash: true, behavior: 'smooth', highlight: true });
+                }}
                 className="w-full flex items-center gap-2 px-3 py-2 text-xs rounded-lg border border-[#C85A32]/50 bg-[#C85A32]/8 text-[#9E411F] dark:text-[#F29C78] hover:border-[#C85A32] transition-colors font-medium cursor-pointer"
               >
                 <Lightbulb className="w-3.5 h-3.5 text-[#C85A32] shrink-0" />
                 <span>Сквозной пример A7</span>
-              </button>
+              </a>
               <button
                 type="button"
                 onClick={onJumpToEditor}
@@ -368,47 +498,102 @@ export const HelpView: React.FC<HelpViewProps> = ({
                 <Code2 className="w-3.5 h-3.5 text-[#C85A32]" />
                 <span>HTML-копия программы</span>
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const el = document.getElementById('help-section-agent-api');
-                  if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              <a
+                href="#help-shortcuts"
+                onClick={(e) => {
+                  e.preventDefault();
+                  scrollToSection('shortcuts', { updateHash: true, behavior: 'smooth', highlight: true });
+                }}
+                className="w-full flex items-center gap-2 px-3 py-2 text-xs rounded-lg border border-[#DDD9CE] dark:border-[#27272E] hover:border-[#C85A32] transition-colors cursor-pointer"
+              >
+                <Keyboard className="w-3.5 h-3.5 text-[#C85A32]" />
+                <span>Горячие клавиши</span>
+              </a>
+              <a
+                href="#help-agent-api"
+                onClick={(e) => {
+                  e.preventDefault();
+                  scrollToSection('agent-api', { updateHash: true, behavior: 'smooth', highlight: true });
                 }}
                 className="w-full flex items-center gap-2 px-3 py-2 text-xs rounded-lg border border-[#DDD9CE] dark:border-[#27272E] hover:border-[#C85A32] transition-colors cursor-pointer"
               >
                 <Code2 className="w-3.5 h-3.5 text-[#2E7D6B]" />
                 <span>API и скилы для агентов</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const el = document.getElementById('help-section-colophon');
-                  if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              </a>
+              <a
+                href="#help-colophon"
+                onClick={(e) => {
+                  e.preventDefault();
+                  scrollToSection('colophon', { updateHash: true, behavior: 'smooth', highlight: true });
                 }}
                 className="w-full flex items-center gap-2 px-3 py-2 text-xs rounded-lg border border-[#DDD9CE] dark:border-[#27272E] hover:border-[#C85A32] transition-colors cursor-pointer"
               >
                 <Feather className="w-3.5 h-3.5 text-[#C85A32]" />
                 <span>Колофон и благодарности</span>
-              </button>
+              </a>
             </div>
           </aside>
 
           {/* Main Illustrated Guide Content */}
           <article className="space-y-12 min-w-0">
-            {HELP_CHAPTERS.map((ch) => (
+            {HELP_CHAPTERS.map((ch) => {
+              const sectionId = ch.id as HelpSectionId;
+              const hash = formatHelpSectionHash(sectionId);
+              const isHighlighted = highlightedId === sectionId;
+              return (
               <section
                 key={ch.id}
                 ref={(node) => {
                   sectionRefs.current[ch.id] = node;
                 }}
-                id={`help-section-${ch.id}`}
-                className="scroll-mt-16 lg:scroll-mt-6 pb-10 border-b border-[#E3DFD4] dark:border-[#202028]"
+                id={getHelpSectionDomId(sectionId)}
+                className={`scroll-mt-16 lg:scroll-mt-6 -mx-2 px-2 pt-2 sm:-mx-3 sm:px-3 pb-10 border-b border-[#E3DFD4] dark:border-[#202028] rounded-xl transition-all duration-500 ${
+                  isHighlighted
+                    ? 'bg-[#C85A32]/[0.045] dark:bg-[#C85A32]/[0.09] ring-1 ring-[#C85A32]/40'
+                    : ''
+                }`}
               >
-                <div className="text-xs font-mono-tabular font-semibold text-[#C85A32] dark:text-[#F08860] mb-1.5">
-                  Раздел {ch.number}
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <div className="text-xs font-mono-tabular font-semibold text-[#C85A32] dark:text-[#F08860]">
+                    Раздел {ch.number}
+                  </div>
+                  <a
+                    href={hash}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      void copyAnchorLink(hash, ch.title, ch.id, sectionId);
+                    }}
+                    title={`Скопировать ссылку на раздел (${hash})`}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-mono-tabular text-[#7A756B] dark:text-[#8E8E9E] hover:text-[#C85A32] dark:hover:text-[#F08860] hover:bg-[#C85A32]/10 transition-colors shrink-0"
+                  >
+                    {copiedId === ch.id ? (
+                      <>
+                        <Check className="w-3 h-3 text-[#2E7D6B]" />
+                        <span>Скопировано</span>
+                      </>
+                    ) : (
+                      <>
+                        <Link2 className="w-3 h-3" />
+                        <span className="hidden sm:inline">{hash}</span>
+                        <span className="sm:hidden">#</span>
+                      </>
+                    )}
+                  </a>
                 </div>
-                <h2 className="font-editorial text-2xl sm:text-3xl font-semibold tracking-tight text-balance">
-                  {ch.title}
+                <h2 className="group font-editorial text-2xl sm:text-3xl font-semibold tracking-tight text-balance flex items-center gap-2 flex-wrap">
+                  <span>{ch.title}</span>
+                  <a
+                    href={hash}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      void copyAnchorLink(hash, ch.title, ch.id, sectionId);
+                    }}
+                    title={`Скопировать ссылку (${hash})`}
+                    aria-label={`Скопировать ссылку на раздел «${ch.title}»`}
+                    className="inline-flex items-center justify-center w-7 h-7 rounded-md text-[#8A857A] dark:text-[#787886] hover:text-[#C85A32] dark:hover:text-[#F08860] hover:bg-[#C85A32]/10 opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition-all shrink-0"
+                  >
+                    <Link2 className="w-4 h-4" />
+                  </a>
                 </h2>
                 <p className="mt-2 text-sm text-[#5C5952] dark:text-[#9E9EAB] leading-relaxed">
                   {ch.summary}
@@ -462,15 +647,55 @@ export const HelpView: React.FC<HelpViewProps> = ({
                   </div>
                 )}
               </section>
-            ))}
+              );
+            })}
 
             {/* Keyboard & Controls Quick Reference */}
-            <section className="pb-6 space-y-4">
-              <div className="flex items-center gap-2">
-                <Keyboard className="w-4 h-4 text-[#C85A32]" />
-                <h2 className="font-editorial text-2xl font-semibold">
-                  Быстрое управление и горячие клавиши
-                </h2>
+            <section
+              ref={(node) => {
+                sectionRefs.current.shortcuts = node;
+              }}
+              id={getHelpSectionDomId('shortcuts')}
+              className={`scroll-mt-16 lg:scroll-mt-6 -mx-2 px-2 pt-2 sm:-mx-3 sm:px-3 pb-6 space-y-4 rounded-xl transition-all duration-500 ${
+                highlightedId === 'shortcuts'
+                  ? 'bg-[#C85A32]/[0.045] dark:bg-[#C85A32]/[0.09] ring-1 ring-[#C85A32]/40'
+                  : ''
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2">
+                  <Keyboard className="w-4 h-4 text-[#C85A32]" />
+                  <h2 className="font-editorial text-2xl font-semibold">
+                    Быстрое управление и горячие клавиши
+                  </h2>
+                </div>
+                <a
+                  href="#help-shortcuts"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    void copyAnchorLink(
+                      '#help-shortcuts',
+                      'Горячие клавиши',
+                      'shortcuts',
+                      'shortcuts'
+                    );
+                  }}
+                  title="Скопировать ссылку на раздел (#help-shortcuts)"
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-mono-tabular text-[#7A756B] dark:text-[#8E8E9E] hover:text-[#C85A32] dark:hover:text-[#F08860] hover:bg-[#C85A32]/10 transition-colors shrink-0"
+                >
+                  {copiedId === 'shortcuts' ? (
+                    <>
+                      <Check className="w-3 h-3 text-[#2E7D6B]" />
+                      <span>Скопировано</span>
+                    </>
+                  ) : (
+                    <>
+                      <Link2 className="w-3 h-3" />
+                      <span className="hidden sm:inline">#help-shortcuts</span>
+                      <span className="sm:hidden">#</span>
+                    </>
+                  )}
+                </a>
               </div>
 
               <div className="rounded-xl border border-[#DDD9CE] dark:border-[#24242E] bg-[#FAF9F6] dark:bg-[#131318] overflow-hidden">
@@ -502,13 +727,29 @@ export const HelpView: React.FC<HelpViewProps> = ({
               </div>
             </section>
 
-            <AgentApiHelpSection />
+            <div
+              ref={(node) => {
+                sectionRefs.current['agent-api'] = node;
+              }}
+            >
+              <AgentApiHelpSection
+                isHighlighted={highlightedId === 'agent-api'}
+                onNavigateAnchor={() => setActiveChapterId('agent-api')}
+              />
+            </div>
 
             {/* Book-style Colophon & Acknowledgements */}
             <section
-              id="help-section-colophon"
+              ref={(node) => {
+                sectionRefs.current.colophon = node;
+              }}
+              id={getHelpSectionDomId('colophon')}
               aria-labelledby="help-colophon-heading"
-              className="scroll-mt-16 lg:scroll-mt-6 pt-4 pb-10"
+              className={`scroll-mt-16 lg:scroll-mt-6 -mx-2 px-2 sm:-mx-3 sm:px-3 pt-4 pb-10 rounded-xl transition-all duration-500 ${
+                highlightedId === 'colophon'
+                  ? 'bg-[#C85A32]/[0.045] dark:bg-[#C85A32]/[0.09] ring-1 ring-[#C85A32]/40'
+                  : ''
+              }`}
             >
               <div className="flex items-center gap-4 mb-8" aria-hidden="true">
                 <span className="h-px flex-1 bg-[#D8D3C6] dark:bg-[#262630]" />
@@ -524,9 +765,25 @@ export const HelpView: React.FC<HelpViewProps> = ({
                 </div>
                 <h2
                   id="help-colophon-heading"
-                  className="mt-2 font-editorial text-2xl sm:text-[28px] font-semibold tracking-tight text-[#171717] dark:text-[#F0EFEA]"
+                  className="mt-2 font-editorial text-2xl sm:text-[28px] font-semibold tracking-tight text-[#171717] dark:text-[#F0EFEA] inline-flex items-center justify-center gap-2 flex-wrap"
                 >
-                  {HELP_COLOPHON.heading}
+                  <span>{HELP_COLOPHON.heading}</span>
+                  <a
+                    href="#help-colophon"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      void copyAnchorLink('#help-colophon', 'Колофон', 'colophon', 'colophon');
+                    }}
+                    title="Скопировать ссылку на колофон (#help-colophon)"
+                    aria-label="Скопировать ссылку на колофон (#help-colophon)"
+                    className="inline-flex items-center justify-center w-7 h-7 rounded-md text-[#8A857A] dark:text-[#787886] hover:text-[#C85A32] dark:hover:text-[#F08860] hover:bg-[#C85A32]/10 transition-colors shrink-0"
+                  >
+                    {copiedId === 'colophon' ? (
+                      <Check className="w-4 h-4 text-[#2E7D6B]" />
+                    ) : (
+                      <Link2 className="w-4 h-4" />
+                    )}
+                  </a>
                 </h2>
                 <p className="mt-3 text-sm leading-relaxed text-[#524F49] dark:text-[#A4A4B0] text-balance">
                   {HELP_COLOPHON.dedication}

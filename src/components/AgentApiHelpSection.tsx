@@ -4,6 +4,7 @@ import {
   Copy,
   Download,
   FileJson,
+  Link2,
   ShieldCheck,
   Terminal,
 } from 'lucide-react';
@@ -15,6 +16,12 @@ import {
 } from '../agent/toolDefinitions';
 import { AGENT_DOWNLOADABLE_DOCS } from '../agent/agentDocsBundle';
 import { triggerBlobDownload } from '../utils/pdfExporter';
+import {
+  copyDeepLinkToClipboard,
+  formatHelpSectionHash,
+  getHelpSectionDomId,
+  setUrlHashSilently,
+} from '../utils/deepLinks';
 
 const CATEGORY_LABELS: Record<string, string> = {
   read: 'Чтение и проверка',
@@ -23,8 +30,17 @@ const CATEGORY_LABELS: Record<string, string> = {
   export: 'Экспорт и печать',
 };
 
-export const AgentApiHelpSection: React.FC = () => {
+interface AgentApiHelpSectionProps {
+  isHighlighted?: boolean;
+  onNavigateAnchor?: (sectionId: 'agent-api') => void;
+}
+
+export const AgentApiHelpSection: React.FC<AgentApiHelpSectionProps> = ({
+  isHighlighted = false,
+  onNavigateAnchor,
+}) => {
   const [copiedSchema, setCopiedSchema] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
   const [downloadNotice, setDownloadNotice] = useState<string | null>(null);
 
   const groupedTools = (['read', 'edit', 'navigate', 'export'] as const).map((cat) => ({
@@ -56,10 +72,29 @@ export const AgentApiHelpSection: React.FC = () => {
     window.setTimeout(() => setDownloadNotice(null), 2800);
   };
 
+  const sectionHash = formatHelpSectionHash('agent-api');
+
+  const handleCopyAnchor = async (e: React.MouseEvent<HTMLAnchorElement>) => {
+    e.preventDefault();
+    setUrlHashSilently(sectionHash);
+    if (onNavigateAnchor) onNavigateAnchor('agent-api');
+    const url = await copyDeepLinkToClipboard(sectionHash);
+    setCopiedLink(true);
+    setDownloadNotice(
+      url ? `Ссылка на раздел скопирована: ${sectionHash}` : `Адрес раздела обновлён: ${sectionHash}`
+    );
+    window.setTimeout(() => setCopiedLink(false), 2000);
+    window.setTimeout(() => setDownloadNotice(null), 2800);
+  };
+
   return (
     <section
-      id="help-section-agent-api"
-      className="scroll-mt-16 lg:scroll-mt-6 pt-8 pb-8 border-t border-[#E3DFD4] dark:border-[#202028] space-y-6"
+      id={getHelpSectionDomId('agent-api')}
+      className={`scroll-mt-16 lg:scroll-mt-6 -mx-2 px-2 sm:-mx-3 sm:px-3 pt-8 pb-8 border-t border-[#E3DFD4] dark:border-[#202028] space-y-6 rounded-xl transition-all duration-500 ${
+        isHighlighted
+          ? 'bg-[#C85A32]/[0.045] dark:bg-[#C85A32]/[0.09] ring-1 ring-[#C85A32]/40'
+          : ''
+      }`}
     >
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div className="space-y-1.5 max-w-2xl">
@@ -69,8 +104,17 @@ export const AgentApiHelpSection: React.FC = () => {
               {STROFA_AGENT_PROTOCOL} · v{STROFA_AGENT_API_VERSION}
             </span>
           </div>
-          <h2 className="font-editorial text-2xl sm:text-3xl font-semibold tracking-tight">
-            API, WebMCP и скилы для внешних ИИ-агентов
+          <h2 className="group font-editorial text-2xl sm:text-3xl font-semibold tracking-tight flex items-center gap-2 flex-wrap">
+            <span>API, WebMCP и скилы для внешних ИИ-агентов</span>
+            <a
+              href={sectionHash}
+              onClick={(e) => void handleCopyAnchor(e)}
+              title={`Скопировать ссылку на этот раздел (${sectionHash})`}
+              aria-label={`Скопировать ссылку на раздел API для агентов (${sectionHash})`}
+              className="inline-flex items-center justify-center w-7 h-7 rounded-md text-[#8A857A] dark:text-[#787886] hover:text-[#C85A32] dark:hover:text-[#F08860] hover:bg-[#C85A32]/10 focus:opacity-100 opacity-75 sm:opacity-45 sm:group-hover:opacity-100 transition-all shrink-0"
+            >
+              {copiedLink ? <Check className="w-4 h-4 text-[#2E7D6B]" /> : <Link2 className="w-4 h-4" />}
+            </a>
           </h2>
           <p className="text-sm text-[#5C5952] dark:text-[#9E9EAB] leading-relaxed">
             Интерфейс «Строфы» создан в первую очередь для человека, а для автоматизации

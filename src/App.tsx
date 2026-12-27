@@ -14,6 +14,7 @@ import {
   FolderOpen,
   HelpCircle,
   Layers,
+  Link2,
   Redo2,
   SlidersHorizontal,
   Undo2,
@@ -42,6 +43,15 @@ import {
   requestServerVoiceCommand,
   type AiStatusResponse,
 } from './services/aiClient';
+import {
+  copyDeepLinkToClipboard,
+  formatHelpSectionHash,
+  formatTabHash,
+  getWorkspaceTabLabel,
+  parseAppHash,
+  setUrlHashSilently,
+  type HelpSectionId,
+} from './utils/deepLinks';
 import {
   describeLocalVoiceCommand,
   type LocalVoiceCommand,
@@ -146,6 +156,7 @@ interface InitialSessionState {
   hasActiveProject: boolean;
   showStartScreen: boolean;
   initialTab: WorkspaceTab;
+  initialHelpSection: HelpSectionId | null;
   recentProjects: RecentProjectEntry[];
   autoOpenLastProject: boolean;
 }
@@ -158,6 +169,29 @@ function resolveInitialSession(): InitialSessionState {
   const hasInvite =
     typeof window !== 'undefined' &&
     Boolean(new URLSearchParams(window.location.search).get('project'));
+  const parsedHash =
+    typeof window !== 'undefined' ? parseAppHash(window.location.hash) : { kind: 'none' as const };
+
+  // 0. Explicit deep link to #help (or #help-*) opens Help directly even from a clean Start Screen
+  if (parsedHash.kind === 'tab' && parsedHash.tab === 'help') {
+    const latest = recentProjects[0];
+    const hasEmbedded = Boolean(embedded && isValidChapbookProject(embedded));
+    const chosen = hasEmbedded
+      ? { ...(embedded as ChapbookProject), isCloud: false }
+      : latest
+        ? { ...latest.project, isCloud: false }
+        : createSeedChapbookProject();
+    return {
+      project: chosen,
+      isDemo: hasEmbedded ? isDemoChapbookProject(chosen) : latest ? Boolean(latest.isDemo) : true,
+      hasActiveProject: hasEmbedded || Boolean(startupPrefs.autoOpenLastProject && latest),
+      showStartScreen: false,
+      initialTab: 'help',
+      initialHelpSection: parsedHash.helpSectionId ?? null,
+      recentProjects,
+      autoOpenLastProject: startupPrefs.autoOpenLastProject,
+    };
+  }
 
   // 1. Standalone HTML copy with embedded project always opens that exact book immediately
   if (embedded && isValidChapbookProject(embedded)) {
@@ -170,15 +204,16 @@ function resolveInitialSession(): InitialSessionState {
       project: chosen,
       isDemo: isDemoChapbookProject(chosen),
       hasActiveProject: true,
-      showStartScreen: false,
-      initialTab: 'manuscript',
+      showStartScreen: parsedHash.kind === 'start',
+      initialTab: parsedHash.kind === 'tab' && parsedHash.tab ? parsedHash.tab : 'manuscript',
+      initialHelpSection: null,
       recentProjects,
       autoOpenLastProject: startupPrefs.autoOpenLastProject,
     };
   }
 
-  // 2. Shared cloud invite link goes straight to Projects panel
-  if (hasInvite) {
+  // 2. Shared cloud invite link (or explicit #projects hash) goes straight to Projects panel
+  if (hasInvite || (parsedHash.kind === 'tab' && parsedHash.tab === 'projects')) {
     const latest = recentProjects[0];
     return {
       project: latest ? { ...latest.project, isCloud: false } : createSeedChapbookProject(),
@@ -186,6 +221,7 @@ function resolveInitialSession(): InitialSessionState {
       hasActiveProject: Boolean(latest),
       showStartScreen: false,
       initialTab: 'projects',
+      initialHelpSection: null,
       recentProjects,
       autoOpenLastProject: startupPrefs.autoOpenLastProject,
     };
@@ -198,8 +234,9 @@ function resolveInitialSession(): InitialSessionState {
       project: { ...latest.project, isCloud: false },
       isDemo: Boolean(latest.isDemo),
       hasActiveProject: true,
-      showStartScreen: false,
-      initialTab: 'manuscript',
+      showStartScreen: parsedHash.kind === 'start',
+      initialTab: parsedHash.kind === 'tab' && parsedHash.tab ? parsedHash.tab : 'manuscript',
+      initialHelpSection: null,
       recentProjects,
       autoOpenLastProject: true,
     };
@@ -214,7 +251,8 @@ function resolveInitialSession(): InitialSessionState {
     isDemo: fallbackLatest ? Boolean(fallbackLatest.isDemo) : true,
     hasActiveProject: false,
     showStartScreen: true,
-    initialTab: 'manuscript',
+    initialTab: parsedHash.kind === 'tab' && parsedHash.tab ? parsedHash.tab : 'manuscript',
+    initialHelpSection: null,
     recentProjects,
     autoOpenLastProject: startupPrefs.autoOpenLastProject,
   };
@@ -240,6 +278,15 @@ function StudioApp() {
   }, []);
   const [activeTab, setActiveTab] = useState<WorkspaceTab>(initialSession.initialTab);
   const [showStartScreen, setShowStartScreen] = useState<boolean>(initialSession.showStartScreen);
+  const [helpTargetSection, setHelpTargetSection] = useState<{
+    id: HelpSectionId;
+    seq: number;
+  } | null>(() =>
+    initialSession.initialHelpSection
+      ? { id: initialSession.initialHelpSection, seq: 1 }
+      : null
+  );
+  const helpTargetSeqRef = useRef<number>(2);
   const [hasActiveProject, setHasActiveProject] = useState<boolean>(initialSession.hasActiveProject);
   const [currentProjectIsDemo, setCurrentProjectIsDemo] = useState<boolean>(initialSession.isDemo);
   const currentProjectIsDemoRef = useRef<boolean>(currentProjectIsDemo);
@@ -1957,20 +2004,73 @@ function StudioApp() {
   ];
 
   const openWorkspaceTab = useCallback(
-    (tab: WorkspaceTab) => {
+    (tab: WorkspaceTab, options?: { helpSectionId?: HelpSectionId | null; updateHash?: boolean }) => {
+      const updateHash = options?.updateHash !== false;
       if (
         !hasActiveProject &&
         (tab === 'editor' || tab === 'manuscript' || tab === 'imposition' || tab === 'preview3d')
       ) {
         setShowStartScreen(true);
         setActiveTab(tab);
+        if (updateHash) setUrlHashSilently(formatTabHash(tab));
+        showToast(
+          `Откройте или создайте проект, чтобы перейти в раздел «${getWorkspaceTabLabel(tab)}».`
+        );
         return;
       }
       setShowStartScreen(false);
       setActiveTab(tab);
+      if (tab === 'help' && options?.helpSectionId) {
+        setHelpTargetSection({
+          id: options.helpSectionId,
+          seq: helpTargetSeqRef.current++,
+        });
+        if (updateHash) setUrlHashSilently(formatHelpSectionHash(options.helpSectionId));
+      } else if (updateHash) {
+        setUrlHashSilently(formatTabHash(tab));
+      }
     },
-    [hasActiveProject]
+    [hasActiveProject, showToast]
   );
+
+  // Sync live URL #hash changes (Back/Forward or pasting a deep link into the address bar)
+  useEffect(() => {
+    const onHashChange = () => {
+      const parsed = parseAppHash(window.location.hash);
+      if (parsed.kind === 'start') {
+        setShowStartScreen(true);
+        return;
+      }
+      if (parsed.kind === 'tab' && parsed.tab) {
+        openWorkspaceTab(parsed.tab, {
+          helpSectionId: parsed.helpSectionId ?? null,
+          updateHash: false,
+        });
+      }
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, [openWorkspaceTab]);
+
+  // Show one-time hint if user opened a deep link to a project-only tab with no open project
+  const initialHashHintShownRef = useRef(false);
+  useEffect(() => {
+    if (initialHashHintShownRef.current) return;
+    initialHashHintShownRef.current = true;
+    const parsed = parseAppHash(window.location.hash);
+    if (
+      !hasActiveProject &&
+      showStartScreen &&
+      parsed.kind === 'tab' &&
+      parsed.tab &&
+      parsed.tab !== 'help' &&
+      parsed.tab !== 'projects'
+    ) {
+      showToast(
+        `Откройте или создайте проект, чтобы перейти в раздел «${getWorkspaceTabLabel(parsed.tab)}».`
+      );
+    }
+  }, [hasActiveProject, showStartScreen, showToast]);
 
   const dispatchManuscriptAction = useCallback(
     (kind: ManuscriptExternalAction['kind']) => {
@@ -2122,10 +2222,12 @@ function StudioApp() {
           onOpenCloudProjects={() => {
             setShowStartScreen(false);
             setActiveTab('projects');
+            setUrlHashSilently('#projects');
           }}
           onOpenHelp={() => {
             setShowStartScreen(false);
             setActiveTab('help');
+            setUrlHashSilently('#help');
           }}
         />
         {toastNotice && (
@@ -2171,15 +2273,20 @@ function StudioApp() {
           Строфа
         </button>
 
-        {/* Zone 2: 5 clean single-line navigation links */}
+        {/* Zone 2: single-line #hash navigation links */}
         <nav aria-label="Разделы студии" className="hidden md:flex items-center gap-6 lg:gap-7">
           {navItems.map((item) => {
             const active = activeTab === item.id;
+            const href = formatTabHash(item.id);
             return (
-              <button
+              <a
                 key={item.id}
-                type="button"
-                onClick={() => openWorkspaceTab(item.id)}
+                href={href}
+                aria-current={active ? 'page' : undefined}
+                onClick={(e) => {
+                  e.preventDefault();
+                  openWorkspaceTab(item.id);
+                }}
                 className={`relative py-4 text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   active
                     ? 'text-[#171717] dark:text-white'
@@ -2190,7 +2297,7 @@ function StudioApp() {
                 {active && (
                   <span className="absolute left-0 right-0 bottom-0 h-[2px] bg-[#C85A32]" />
                 )}
-              </button>
+              </a>
             );
           })}
         </nav>
@@ -2250,6 +2357,26 @@ function StudioApp() {
               Проект не открыт
             </span>
           )}
+          <button
+            type="button"
+            onClick={() => {
+              const hash = formatTabHash(activeTab);
+              setUrlHashSilently(hash);
+              void copyDeepLinkToClipboard(hash).then((url) => {
+                showToast(
+                  url
+                    ? `Ссылка на раздел «${getWorkspaceTabLabel(activeTab)}» скопирована (${hash}).`
+                    : `Адрес раздела обновлён (${hash}).`
+                );
+              });
+            }}
+            title={`Скопировать ссылку на раздел «${getWorkspaceTabLabel(activeTab)}» (${formatTabHash(activeTab)})`}
+            aria-label={`Скопировать ссылку на текущий раздел (${formatTabHash(activeTab)})`}
+            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-mono-tabular text-[#7A756B] dark:text-[#8E8E9E] hover:text-[#C85A32] dark:hover:text-[#F08860] hover:bg-[#C85A32]/10 transition-colors shrink-0 cursor-pointer"
+          >
+            <Link2 className="w-3 h-3" />
+            <span className="hidden xl:inline">{formatTabHash(activeTab)}</span>
+          </button>
         </div>
 
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
@@ -2558,15 +2685,19 @@ function StudioApp() {
             onDeleteSnapshot={handleDeleteSnapshot}
             autoOpenLastProject={autoOpenLastProject}
             onToggleAutoOpenLastProject={handleToggleAutoOpenLastProject}
-            onOpenStartScreen={() => setShowStartScreen(true)}
+            onOpenStartScreen={() => {
+              setShowStartScreen(true);
+              setUrlHashSilently('#start');
+            }}
           />
         )}
 
         {activeTab === 'help' && (
           <HelpView
             isDarkTheme={isDark}
-            onJumpToEditor={() => setActiveTab('editor')}
-            onJumpTo3D={() => setActiveTab('preview3d')}
+            targetSection={helpTargetSection}
+            onJumpToEditor={() => openWorkspaceTab('editor')}
+            onJumpTo3D={() => openWorkspaceTab('preview3d')}
             onOpenStandaloneExport={() => openExportModal('html')}
           />
         )}

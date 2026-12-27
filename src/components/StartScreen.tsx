@@ -93,14 +93,17 @@ export const StartScreen: React.FC<StartScreenProps> = ({
         </span>
 
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={onOpenHelp}
+          <a
+            href="#help"
+            onClick={(e) => {
+              e.preventDefault();
+              onOpenHelp();
+            }}
             className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 text-xs font-medium rounded-md border border-[#DDD9CE] dark:border-[#2A2A33] text-[#4A4741] dark:text-[#C5C5CE] hover:border-[#C85A32] hover:text-[#171717] dark:hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <HelpCircle className="w-3.5 h-3.5 shrink-0" />
             <span>Справка</span>
-          </button>
+          </a>
 
           <button
             type="button"
