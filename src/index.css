@@ -58,6 +58,64 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Calm breathing halo for state-driven sequential hints (5 cycles, then steady accent border) */
+@keyframes strofa-guide-breathe {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(200, 90, 50, 0), 0 0 0 1px rgba(200, 90, 50, 0.45);
+  }
+  50% {
+    box-shadow: 0 0 0 4px rgba(200, 90, 50, 0.32), 0 0 0 1px rgba(200, 90, 50, 0.85);
+  }
+}
+
+@keyframes strofa-guide-breathe-dark {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(232, 122, 79, 0), 0 0 0 1px rgba(232, 122, 79, 0.5);
+  }
+  50% {
+    box-shadow: 0 0 0 4px rgba(232, 122, 79, 0.36), 0 0 0 1px rgba(232, 122, 79, 0.92);
+  }
+}
+
+.strofa-guide-pulse {
+  border-color: #C85A32 !important;
+  box-shadow: 0 0 0 1px rgba(200, 90, 50, 0.45);
+  animation: strofa-guide-breathe 2.8s ease-in-out 5;
+}
+
+.dark .strofa-guide-pulse {
+  border-color: #E87A4F !important;
+  box-shadow: 0 0 0 1px rgba(232, 122, 79, 0.5);
+  animation: strofa-guide-breathe-dark 2.8s ease-in-out 5;
+}
+
+.strofa-guide-static {
+  border-color: #C85A32 !important;
+  box-shadow: inset 0 0 0 1px rgba(200, 90, 50, 0.32);
+}
+
+.dark .strofa-guide-static {
+  border-color: #E87A4F !important;
+  box-shadow: inset 0 0 0 1px rgba(232, 122, 79, 0.38);
+}
+
+.strofa-guide-dot {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  background-color: #C85A32;
+  pointer-events: none;
+}
+
+.dark .strofa-guide-dot {
+  background-color: #F08860;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

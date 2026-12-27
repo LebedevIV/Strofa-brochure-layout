@@ -97,6 +97,8 @@ interface ProjectsPanelProps {
   onDeleteSnapshot: (snapshotId: string) => void;
   autoOpenLastProject?: boolean;
   onToggleAutoOpenLastProject?: (enabled: boolean) => void;
+  guidedHintsEnabled?: boolean;
+  onToggleGuidedHints?: (enabled: boolean) => void;
   onOpenStartScreen?: () => void;
 }
 
@@ -144,6 +146,8 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
   onDeleteSnapshot,
   autoOpenLastProject = false,
   onToggleAutoOpenLastProject,
+  guidedHintsEnabled = true,
+  onToggleGuidedHints,
   onOpenStartScreen,
 }) => {
   const [newTitle, setNewTitle] = useState('');
@@ -424,23 +428,66 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
           </div>
         )}
 
-        {(onToggleAutoOpenLastProject || onOpenStartScreen) && (
+        {(onToggleAutoOpenLastProject || onToggleGuidedHints || onOpenStartScreen) && (
           <section
-            aria-label="Параметры запуска"
-            className="px-4 sm:px-5 py-3.5 rounded-xl border border-[#DDD9CE] dark:border-[#24242C] bg-white dark:bg-[#131317] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            aria-label="Параметры запуска и подсказок"
+            className="px-4 sm:px-5 py-3.5 rounded-xl border border-[#DDD9CE] dark:border-[#24242C] bg-white dark:bg-[#131317] flex flex-col gap-3"
           >
-            {onToggleAutoOpenLastProject ? (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              {onToggleAutoOpenLastProject ? (
+                <label
+                  htmlFor="auto-open-last-project-panel"
+                  className="inline-flex items-start sm:items-center gap-3 text-xs cursor-pointer select-none"
+                >
+                  <span className="relative inline-flex items-center shrink-0 mt-0.5 sm:mt-0">
+                    <input
+                      id="auto-open-last-project-panel"
+                      type="checkbox"
+                      role="switch"
+                      checked={autoOpenLastProject}
+                      onChange={(e) => onToggleAutoOpenLastProject(e.target.checked)}
+                      className="sr-only peer"
+                    />
+                    <span className="w-9 h-5 rounded-full bg-[#D5D0C5] dark:bg-[#2B2B35] border border-[#C7C1B5] dark:border-[#3A3A47] transition-colors peer-checked:bg-[#C85A32] peer-checked:border-[#C85A32] peer-focus-visible:ring-2 peer-focus-visible:ring-[#C85A32]/50 peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-white dark:peer-focus-visible:ring-offset-[#131317]" />
+                    <span className="pointer-events-none absolute left-0.5 top-0.5 w-4 h-4 rounded-full bg-white shadow-sm transition-transform peer-checked:translate-x-4" />
+                  </span>
+                  <span className="space-y-0.5">
+                    <span className="block font-medium text-[#171717] dark:text-[#EDEDEA]">
+                      Загружать последний проект при запуске
+                    </span>
+                    <span className="block text-[11px] text-[#6B6760] dark:text-[#9494A0]">
+                      Когда выключено, программа открывает стартовый экран со списком недавних проектов.
+                    </span>
+                  </span>
+                </label>
+              ) : (
+                <div />
+              )}
+
+              {onOpenStartScreen && (
+                <button
+                  type="button"
+                  onClick={onOpenStartScreen}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-[#DDD9CE] dark:border-[#2B2B34] text-[#4A4741] dark:text-[#C5C5CE] hover:border-[#C85A32] hover:text-[#171717] dark:hover:text-white transition-colors whitespace-nowrap shrink-0 self-start sm:self-center cursor-pointer"
+                >
+                  <Clock className="w-3.5 h-3.5 text-[#C85A32]" />
+                  <span>Последние проекты</span>
+                </button>
+              )}
+            </div>
+
+            {onToggleGuidedHints && (
               <label
-                htmlFor="auto-open-last-project-panel"
-                className="inline-flex items-start sm:items-center gap-3 text-xs cursor-pointer select-none"
+                htmlFor="guided-hints-panel"
+                className="inline-flex items-start sm:items-center gap-3 text-xs cursor-pointer select-none pt-2 border-t border-[#ECE9DF] dark:border-[#202029]"
               >
                 <span className="relative inline-flex items-center shrink-0 mt-0.5 sm:mt-0">
                   <input
-                    id="auto-open-last-project-panel"
+                    id="guided-hints-panel"
                     type="checkbox"
                     role="switch"
-                    checked={autoOpenLastProject}
-                    onChange={(e) => onToggleAutoOpenLastProject(e.target.checked)}
+                    checked={guidedHintsEnabled}
+                    onChange={(e) => onToggleGuidedHints(e.target.checked)}
                     className="sr-only peer"
                   />
                   <span className="w-9 h-5 rounded-full bg-[#D5D0C5] dark:bg-[#2B2B35] border border-[#C7C1B5] dark:border-[#3A3A47] transition-colors peer-checked:bg-[#C85A32] peer-checked:border-[#C85A32] peer-focus-visible:ring-2 peer-focus-visible:ring-[#C85A32]/50 peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-white dark:peer-focus-visible:ring-offset-[#131317]" />
@@ -448,26 +495,13 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
                 </span>
                 <span className="space-y-0.5">
                   <span className="block font-medium text-[#171717] dark:text-[#EDEDEA]">
-                    Загружать последний проект при запуске
+                    Подсказки шагов
                   </span>
                   <span className="block text-[11px] text-[#6B6760] dark:text-[#9494A0]">
-                    Когда выключено, программа открывает стартовый экран со списком недавних проектов.
+                    Мягко подсвечивает следующее действие в «Рукописи», при настройке края A4, ручной печати и устаревшем снимке.
                   </span>
                 </span>
               </label>
-            ) : (
-              <div />
-            )}
-
-            {onOpenStartScreen && (
-              <button
-                type="button"
-                onClick={onOpenStartScreen}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-[#DDD9CE] dark:border-[#2B2B34] text-[#4A4741] dark:text-[#C5C5CE] hover:border-[#C85A32] hover:text-[#171717] dark:hover:text-white transition-colors whitespace-nowrap shrink-0 self-start sm:self-center cursor-pointer"
-              >
-                <Clock className="w-3.5 h-3.5 text-[#C85A32]" />
-                <span>Последние проекты</span>
-              </button>
             )}
           </section>
         )}
@@ -692,6 +726,8 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
                 collaborators={collaborators}
                 publishedView={publishedView}
                 loadingPublishedView={loadingPublishedView}
+                projectUpdatedAtMs={currentProject.updatedAtMs}
+                guidedHintsEnabled={guidedHintsEnabled}
                 onPublishView={onPublishView}
                 onRotateView={onRotateView}
                 onDeleteView={onDeleteView}

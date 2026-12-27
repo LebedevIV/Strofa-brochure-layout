@@ -103,6 +103,11 @@ import {
   type ShareableRole,
 } from './utils/collabRoles';
 import {
+  loadGuidedHintsEnabled,
+  saveGuidedHintsEnabled,
+  shouldHighlightPostApplyTab,
+} from './utils/guidedHints';
+import {
   PAPER_FORMATS,
   type BookletSettings,
   type ChapbookPage,
@@ -329,6 +334,10 @@ function StudioApp() {
   const [autoOpenLastProject, setAutoOpenLastProject] = useState<boolean>(
     initialSession.autoOpenLastProject
   );
+  const [guidedHintsEnabled, setGuidedHintsEnabled] = useState<boolean>(() =>
+    loadGuidedHintsEnabled()
+  );
+  const [suggestEditorTab, setSuggestEditorTab] = useState<boolean>(false);
   const [history, setHistory] = useState<HistoryState<ChapbookProject>>(() =>
     createHistoryState(initialSession.project)
   );
@@ -687,6 +696,20 @@ function StudioApp() {
     const saved = saveStartupPrefs({ autoOpenLastProject: enabled });
     setAutoOpenLastProject(saved.autoOpenLastProject);
   }, []);
+
+  const handleToggleGuidedHints = useCallback((enabled: boolean) => {
+    const saved = saveGuidedHintsEnabled(enabled);
+    setGuidedHintsEnabled(saved);
+    if (!saved) {
+      setSuggestEditorTab(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (activeTab === 'editor' || activeTab === 'imposition') {
+      setSuggestEditorTab(false);
+    }
+  }, [activeTab]);
 
   const activateProject = useCallback(
     (
@@ -1748,6 +1771,7 @@ function StudioApp() {
           true
         );
       }
+      setSuggestEditorTab(true);
       showToast(summaryText);
     },
     [
@@ -2623,10 +2647,12 @@ function StudioApp() {
         <StartScreen
           recentProjects={recentProjects}
           autoOpenLastProject={autoOpenLastProject}
+          guidedHintsEnabled={guidedHintsEnabled}
           themeMode={themeMode}
           onCycleTheme={handleCycleTheme}
           onOpenStandaloneExport={() => openExportModal('html')}
           onToggleAutoOpenLastProject={handleToggleAutoOpenLastProject}
+          onToggleGuidedHints={handleToggleGuidedHints}
           onNewProject={() => setNewProjectModalOpen(true)}
           onOpenProjectFile={() => openFileInputRef.current?.click()}
           onOpenDemoProject={handleOpenDemoProject}
@@ -2654,6 +2680,7 @@ function StudioApp() {
           isDarkTheme={isDark}
           isOpen={exportModalOpen}
           initialTab="html"
+          guidedHintsEnabled={guidedHintsEnabled}
           onClose={() => setExportModalOpen(false)}
         />
         <NewProjectModal
@@ -2691,11 +2718,15 @@ function StudioApp() {
           {navItems.map((item) => {
             const active = activeTab === item.id;
             const href = formatTabHash(item.id);
+            const hlEditor =
+              item.id === 'editor' &&
+              shouldHighlightPostApplyTab(suggestEditorTab, activeTab, guidedHintsEnabled);
             return (
               <a
                 key={item.id}
                 href={href}
                 aria-current={active ? 'page' : undefined}
+                title={hlEditor ? 'Рукопись применена — перейдите в редактор страниц' : undefined}
                 onClick={(e) => {
                   e.preventDefault();
                   openWorkspaceTab(item.id);
@@ -2703,10 +2734,18 @@ function StudioApp() {
                 className={`relative py-4 text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   active
                     ? 'text-[#171717] dark:text-white'
-                    : 'text-[#625E57] dark:text-[#9696A2] hover:text-[#171717] dark:hover:text-white'
+                    : hlEditor
+                      ? 'text-[#A63F1E] dark:text-[#F49A74] font-semibold'
+                      : 'text-[#625E57] dark:text-[#9696A2] hover:text-[#171717] dark:hover:text-white'
                 }`}
               >
                 {item.label}
+                {hlEditor && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-3 -right-2.5 w-2 h-2 rounded-full bg-[#C85A32] dark:bg-[#F08860]"
+                  />
+                )}
                 {active && (
                   <span className="absolute left-0 right-0 bottom-0 h-[2px] bg-[#C85A32]" />
                 )}
@@ -2902,14 +2941,18 @@ function StudioApp() {
             <button
               type="button"
               onClick={() => handleKeepLocalConflict(pageConflicts[0])}
-              className="px-2.5 py-1 rounded-md bg-[#C85A32] text-white font-medium hover:bg-[#B24B26] cursor-pointer"
+              className={`px-2.5 py-1 rounded-md border border-transparent bg-[#C85A32] text-white font-medium hover:bg-[#B24B26] cursor-pointer ${
+                guidedHintsEnabled ? 'strofa-guide-static' : ''
+              }`}
             >
               Оставить мою версию
             </button>
             <button
               type="button"
               onClick={() => handleAcceptRemoteConflict(pageConflicts[0])}
-              className="px-2.5 py-1 rounded-md border border-[#B4532A]/45 text-[#7A3015] dark:text-[#F4B494] hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+              className={`px-2.5 py-1 rounded-md border border-[#B4532A]/45 text-[#7A3015] dark:text-[#F4B494] hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer ${
+                guidedHintsEnabled ? 'strofa-guide-static font-medium' : ''
+              }`}
             >
               {pageConflicts[0].remoteUpdatedBy === 'Другое устройство'
                 ? 'Принять облачную версию'
@@ -3046,6 +3089,8 @@ function StudioApp() {
             sourceFilename={manuscriptDraft?.filename ?? null}
             aiStatus={aiStatus}
             externalAction={manuscriptAction}
+            guidedHintsEnabled={guidedHintsEnabled}
+            onDisableGuidedHints={() => handleToggleGuidedHints(false)}
             onApplyManuscript={handleApplyManuscript}
             onDraftChange={(text, filename) => setManuscriptDraft({ text, filename })}
             onNotify={showToast}
@@ -3067,6 +3112,7 @@ function StudioApp() {
               setActiveTab('editor');
             }}
             onOpenPdfExport={() => openExportModal('pdf')}
+            guidedHintsEnabled={guidedHintsEnabled}
           />
         )}
 
@@ -3156,6 +3202,8 @@ function StudioApp() {
             onDeleteSnapshot={handleDeleteSnapshot}
             autoOpenLastProject={autoOpenLastProject}
             onToggleAutoOpenLastProject={handleToggleAutoOpenLastProject}
+            guidedHintsEnabled={guidedHintsEnabled}
+            onToggleGuidedHints={handleToggleGuidedHints}
             onOpenStartScreen={() => {
               setShowStartScreen(true);
               setUrlHashSilently('#start');
@@ -3182,6 +3230,9 @@ function StudioApp() {
         {navItems.map((item) => {
           const active = activeTab === item.id;
           const IconComp = item.icon;
+          const hlEditor =
+            item.id === 'editor' &&
+            shouldHighlightPostApplyTab(suggestEditorTab, activeTab, guidedHintsEnabled);
           return (
             <button
               key={item.id}
@@ -3189,7 +3240,7 @@ function StudioApp() {
               onClick={() => openWorkspaceTab(item.id)}
               aria-current={active ? 'page' : undefined}
               className={`relative flex flex-col items-center justify-center gap-0.5 min-h-[54px] py-1.5 text-[10px] font-medium transition-colors cursor-pointer ${
-                active
+                active || hlEditor
                   ? 'text-[#C85A32] dark:text-[#F08860]'
                   : 'text-[#625E57] dark:text-[#9696A2]'
               }`}
@@ -3198,6 +3249,12 @@ function StudioApp() {
                 <span
                   aria-hidden="true"
                   className="absolute top-0 left-3 right-3 h-[2px] rounded-b-xs bg-[#C85A32]"
+                />
+              )}
+              {hlEditor && (
+                <span
+                  aria-hidden="true"
+                  className="absolute top-2 right-3 w-2 h-2 rounded-full bg-[#C85A32] dark:bg-[#F08860]"
                 />
               )}
               <IconComp className="w-4 h-4 shrink-0" />
@@ -3214,6 +3271,7 @@ function StudioApp() {
         isDarkTheme={isDark}
         isOpen={exportModalOpen}
         initialTab={exportModalTab}
+        guidedHintsEnabled={guidedHintsEnabled}
         onClose={() => setExportModalOpen(false)}
         onJumpToPage={(pageNum) => {
           setActivePageNumber(pageNum);

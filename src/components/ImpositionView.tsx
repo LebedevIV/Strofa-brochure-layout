@@ -25,6 +25,7 @@ interface ImpositionViewProps {
   onChangeSheetCount: (newSheetCount: number) => void;
   onSelectPageAndEdit: (pageNumber: number) => void;
   onOpenPdfExport: () => void;
+  guidedHintsEnabled?: boolean;
 }
 
 interface MiniImposedHalfProps {
@@ -112,6 +113,7 @@ export const ImpositionView: React.FC<ImpositionViewProps> = ({
   onChangeSheetCount,
   onSelectPageAndEdit,
   onOpenPdfExport,
+  guidedHintsEnabled = true,
 }) => {
   const creepMode = getEffectiveCreepMode(settings);
   const sheets = useMemo(
@@ -232,6 +234,7 @@ export const ImpositionView: React.FC<ImpositionViewProps> = ({
           pages={pages}
           settings={settings}
           onUpdateSettings={onUpdateSettings}
+          guidedHintsEnabled={guidedHintsEnabled}
         />
 
         {/* Physical Sheets List */}

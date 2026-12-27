@@ -40,6 +40,7 @@ import {
   exportFullAppAsStandaloneHtml,
   isRunningStandaloneHtml,
 } from '../utils/standaloneHtml';
+import { getDuplexPrintHintTargets } from '../utils/guidedHints';
 
 export type ExportModalTab = 'pdf' | 'docx' | 'html';
 
@@ -49,6 +50,7 @@ interface PdfExportModalProps {
   isDarkTheme: boolean;
   isOpen: boolean;
   initialTab?: ExportModalTab;
+  guidedHintsEnabled?: boolean;
   onClose: () => void;
   onJumpToPage?: (pageNumber: number) => void;
 }
@@ -59,6 +61,7 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
   isDarkTheme,
   isOpen,
   initialTab = 'pdf',
+  guidedHintsEnabled = true,
   onClose,
   onJumpToPage,
 }) => {
@@ -904,40 +907,54 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
                       </span>
                     </div>
 
-                    <div className="grid grid-cols-3 gap-1.5">
-                      <button
-                        type="button"
-                        disabled={exporting}
-                        onClick={() => void handleDirectPrint('test-sheet')}
-                        className="px-2 py-1.5 text-[11px] font-medium rounded-md border border-[#DDD9CE] dark:border-[#2B2B34] bg-white dark:bg-[#131317] hover:border-[#C85A32] disabled:opacity-50 transition-colors whitespace-nowrap cursor-pointer"
-                      >
-                        Пробный лист 1
-                      </button>
-                      <button
-                        type="button"
-                        disabled={exporting}
-                        onClick={() => void handleDirectPrint('fronts')}
-                        className={`px-2 py-1.5 text-[11px] font-medium rounded-md border transition-colors whitespace-nowrap disabled:opacity-50 cursor-pointer ${
-                          lastPrintedFronts
-                            ? 'border-[#2E7D6B] bg-[#2E7D6B]/10 text-[#236355] dark:text-[#7CD3BE]'
-                            : 'border-[#DDD9CE] dark:border-[#2B2B34] bg-white dark:bg-[#131317] hover:border-[#C85A32]'
-                        }`}
-                      >
-                        1. Все лица ({a4SheetCount})
-                      </button>
-                      <button
-                        type="button"
-                        disabled={exporting}
-                        onClick={() => void handleDirectPrint('backs')}
-                        className={`px-2 py-1.5 text-[11px] font-medium rounded-md border transition-colors whitespace-nowrap disabled:opacity-50 cursor-pointer ${
-                          lastPrintedFronts
-                            ? 'border-[#C85A32] bg-[#C85A32]/12 text-[#A63F1E] dark:text-[#F49A74]'
-                            : 'border-[#DDD9CE] dark:border-[#2B2B34] bg-white dark:bg-[#131317] hover:border-[#C85A32]'
-                        }`}
-                      >
-                        2. Оборот ({a4SheetCount})
-                      </button>
-                    </div>
+                    {(() => {
+                      const printHints = getDuplexPrintHintTargets({
+                        isManualDuplex: (options.duplexMethod ?? 'manual') === 'manual',
+                        lastPrintedFronts,
+                        enabled: guidedHintsEnabled,
+                      });
+                      const hlTest = printHints.includes('test-sheet');
+                      const hlFronts = printHints.includes('fronts');
+                      const hlBacks = printHints.includes('backs');
+                      return (
+                        <div className="grid grid-cols-3 gap-1.5">
+                          <button
+                            type="button"
+                            disabled={exporting}
+                            onClick={() => void handleDirectPrint('test-sheet')}
+                            className={`px-2 py-1.5 text-[11px] font-medium rounded-md border border-[#DDD9CE] dark:border-[#2B2B34] bg-white dark:bg-[#131317] hover:border-[#C85A32] disabled:opacity-50 transition-colors whitespace-nowrap cursor-pointer ${
+                              hlTest ? 'strofa-guide-pulse' : ''
+                            }`}
+                          >
+                            Пробный лист 1
+                          </button>
+                          <button
+                            type="button"
+                            disabled={exporting}
+                            onClick={() => void handleDirectPrint('fronts')}
+                            className={`px-2 py-1.5 text-[11px] font-medium rounded-md border transition-colors whitespace-nowrap disabled:opacity-50 cursor-pointer ${
+                              lastPrintedFronts
+                                ? 'border-[#2E7D6B] bg-[#2E7D6B]/10 text-[#236355] dark:text-[#7CD3BE]'
+                                : 'border-[#DDD9CE] dark:border-[#2B2B34] bg-white dark:bg-[#131317] hover:border-[#C85A32]'
+                            } ${hlFronts ? 'strofa-guide-pulse' : ''}`}
+                          >
+                            1. Все лица ({a4SheetCount})
+                          </button>
+                          <button
+                            type="button"
+                            disabled={exporting}
+                            onClick={() => void handleDirectPrint('backs')}
+                            className={`px-2 py-1.5 text-[11px] font-medium rounded-md border transition-colors whitespace-nowrap disabled:opacity-50 cursor-pointer ${
+                              lastPrintedFronts
+                                ? 'border-[#C85A32] bg-[#C85A32]/12 text-[#A63F1E] dark:text-[#F49A74]'
+                                : 'border-[#DDD9CE] dark:border-[#2B2B34] bg-white dark:bg-[#131317] hover:border-[#C85A32]'
+                            } ${hlBacks ? 'strofa-guide-pulse' : ''}`}
+                          >
+                            2. Оборот ({a4SheetCount})
+                          </button>
+                        </div>
+                      );
+                    })()}
                   </div>
                 </div>
               )}

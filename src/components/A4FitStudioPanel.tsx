@@ -55,12 +55,14 @@ import {
 } from '../utils/cutLinePresets';
 import { exportPrinterMarginsTestPdfBlob, triggerBlobDownload } from '../utils/pdfExporter';
 import { printPdfBlobDirectly } from '../utils/directPrint';
+import { getEdgeAsCutHintTarget } from '../utils/guidedHints';
 import { CREEP_PER_SHEET_MAX_MM } from './PrintLayoutFields';
 
 interface A4FitStudioPanelProps {
   pages: ChapbookPage[];
   settings: BookletSettings;
   onUpdateSettings: (patch: Partial<BookletSettings>) => void;
+  guidedHintsEnabled?: boolean;
 }
 
 const CUT_LINE_OPTIONS: Array<{ id: CutLineStyle; label: string }> = [
@@ -90,6 +92,7 @@ export const A4FitStudioPanel: React.FC<A4FitStudioPanelProps> = ({
   pages,
   settings,
   onUpdateSettings,
+  guidedHintsEnabled = true,
 }) => {
   const effCut = useMemo(() => getEffectiveA4CutSettings(settings), [settings]);
   const [previewSheetIdx, setPreviewSheetIdx] = useState(0);
@@ -1585,7 +1588,15 @@ export const A4FitStudioPanel: React.FC<A4FitStudioPanelProps> = ({
                       <button
                         type="button"
                         onClick={handleApplyRecommendedMargins}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-md border border-[#C85A32] bg-[#C85A32]/10 text-[#9E3E1C] dark:text-[#F09A7A] hover:bg-[#C85A32]/18 transition-colors cursor-pointer"
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-md border border-[#C85A32] bg-[#C85A32]/10 text-[#9E3E1C] dark:text-[#F09A7A] hover:bg-[#C85A32]/18 transition-colors cursor-pointer ${
+                          getEdgeAsCutHintTarget(
+                            effCut.nupUsePrinterMarginsAsPageMargins,
+                            edgeSafety.hasIssues,
+                            guidedHintsEnabled
+                          )
+                            ? 'strofa-guide-pulse'
+                            : ''
+                        }`}
                       >
                         <Check className="w-3 h-3" />
                         <span>

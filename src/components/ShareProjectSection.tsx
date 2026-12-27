@@ -29,6 +29,7 @@ import {
   type ShareableRole,
 } from '../utils/collabRoles';
 import { buildLocalQrMatrix } from '../utils/qrSvg';
+import { isPublicSnapshotStale } from '../utils/guidedHints';
 
 const TTL_OPTIONS: Array<{ id: InviteTtlPreset; label: string }> = [
   { id: '1h', label: '1 час' },
@@ -82,6 +83,8 @@ interface ShareProjectSectionProps {
   collaborators: CollaboratorPresence[];
   publishedView: PublishedSharedViewSummary | null;
   loadingPublishedView: boolean;
+  projectUpdatedAtMs?: number;
+  guidedHintsEnabled?: boolean;
   onPublishView: () => Promise<PublishedSharedViewSummary>;
   onRotateView: (current: PublishedSharedViewSummary) => Promise<PublishedSharedViewSummary>;
   onDeleteView: (shareKey: string) => Promise<void>;
@@ -112,6 +115,8 @@ export const ShareProjectSection: React.FC<ShareProjectSectionProps> = ({
   collaborators,
   publishedView,
   loadingPublishedView,
+  projectUpdatedAtMs = 0,
+  guidedHintsEnabled = true,
   onPublishView,
   onRotateView,
   onDeleteView,
@@ -311,10 +316,20 @@ export const ShareProjectSection: React.FC<ShareProjectSectionProps> = ({
                         setBusyKey(null);
                       }
                     }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[#DDD9CE] dark:border-[#2D2D38] bg-white dark:bg-[#131317] hover:border-[#2E7D6B] text-[11px] cursor-pointer"
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[#DDD9CE] dark:border-[#2D2D38] bg-white dark:bg-[#131317] hover:border-[#2E7D6B] text-[11px] cursor-pointer ${
+                      guidedHintsEnabled && isPublicSnapshotStale(publishedView, projectUpdatedAtMs)
+                        ? 'strofa-guide-pulse font-medium text-[#A63F1E] dark:text-[#F49A74]'
+                        : ''
+                    }`}
                   >
                     <RefreshCw className="w-3 h-3" />
-                    <span>{busyKey === 'pub-refresh' ? 'Обновление…' : 'Обновить снимок'}</span>
+                    <span>
+                      {busyKey === 'pub-refresh'
+                        ? 'Обновление…'
+                        : guidedHintsEnabled && isPublicSnapshotStale(publishedView, projectUpdatedAtMs)
+                          ? 'Обновить снимок •'
+                          : 'Обновить снимок'}
+                    </span>
                   </button>
 
                   <button

@@ -36,6 +36,7 @@ import {
   type HistoryState,
 } from '../utils/historyStack';
 import { calculateSheetCountFromPages, MAX_SHEETS } from '../utils/imposition';
+import { computeManuscriptHints } from '../utils/guidedHints';
 
 export interface ManuscriptExternalAction {
   id: number;
@@ -48,6 +49,8 @@ interface ManuscriptViewProps {
   sourceFilename?: string | null;
   aiStatus?: AiStatusResponse;
   externalAction?: ManuscriptExternalAction | null;
+  guidedHintsEnabled?: boolean;
+  onDisableGuidedHints?: () => void;
   onApplyManuscript: (nextProject: ChapbookProject, summaryText: string) => void;
   onJumpToPage: (pageNumber: number) => void;
   onDraftChange?: (text: string, filename: string | null) => void;
@@ -60,6 +63,8 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
   sourceFilename: initialFilename,
   aiStatus,
   externalAction,
+  guidedHintsEnabled = true,
+  onDisableGuidedHints,
   onApplyManuscript,
   onJumpToPage,
   onDraftChange,
@@ -202,6 +207,24 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
   }, [blocks.length, insertStartPage, project.settings.sheetCount]);
 
   const isDirty = rawText.trim().length > 0 && rawText !== lastAppliedText;
+
+  const manuscriptHints = useMemo(
+    () =>
+      computeManuscriptHints({
+        rawText,
+        blocksCount: blocks.length,
+        isDirty,
+        enabled: guidedHintsEnabled,
+        aiAvailable: Boolean(aiStatus?.available),
+      }),
+    [rawText, blocks.length, isDirty, guidedHintsEnabled, aiStatus?.available]
+  );
+  const hlTextarea = manuscriptHints.targets.includes('textarea');
+  const hlUpload = manuscriptHints.targets.includes('upload');
+  const hlDelimiter = manuscriptHints.targets.includes('delimiter');
+  const hlInsertBreak = manuscriptHints.targets.includes('insert-break');
+  const hlApply = manuscriptHints.targets.includes('apply');
+  const hlMobileMenu = manuscriptHints.mobileMenuDot && !mobileMenuOpen;
 
   const commitText = (
     nextText: string,
@@ -543,7 +566,9 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
             onClick={handleInsertBreak}
             title={`Вставить разрыв страницы (${activeDelimiter}) в позиции курсора`}
             aria-label="Разрыв страницы"
-            className="inline-flex items-center gap-1 px-2 py-1.5 text-[11px] font-medium rounded-lg border border-[#C85A32]/50 bg-[#C85A32]/10 text-[#A63F1E] dark:text-[#F49A74] active:bg-[#C85A32]/20 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className={`inline-flex items-center gap-1 px-2 py-1.5 text-[11px] font-medium rounded-lg border border-[#C85A32]/50 bg-[#C85A32]/10 text-[#A63F1E] dark:text-[#F49A74] active:bg-[#C85A32]/20 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              hlInsertBreak ? 'strofa-guide-pulse' : ''
+            }`}
           >
             <Scissors className="w-3.5 h-3.5 shrink-0" />
             <span>Разрыв</span>
@@ -594,14 +619,15 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
               aria-expanded={mobileMenuOpen}
               aria-haspopup="menu"
               aria-label="Дополнительные действия с рукописью"
-              className={`inline-flex items-center gap-1 px-1.5 py-1.5 text-[11px] font-medium rounded-lg border transition-colors whitespace-nowrap cursor-pointer ${
+              className={`relative inline-flex items-center gap-1 px-1.5 py-1.5 text-[11px] font-medium rounded-lg border transition-colors whitespace-nowrap cursor-pointer ${
                 mobileMenuOpen
                   ? 'border-[#C85A32] bg-[#C85A32]/10 text-[#C85A32] dark:text-[#F49A74]'
                   : 'border-[#DDD9CE] dark:border-[#2A2A33] text-[#4A4741] dark:text-[#C5C5CE]'
-              }`}
+              } ${hlMobileMenu ? 'strofa-guide-pulse' : ''}`}
             >
               <MoreHorizontal className="w-3.5 h-3.5" />
               <span className="hidden min-[440px]:inline">Ещё</span>
+              {hlMobileMenu && <span className="strofa-guide-dot" aria-hidden="true" />}
             </button>
 
             {mobileMenuOpen && (
@@ -618,7 +644,9 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
                     setMobileMenuOpen(false);
                     fileInputRef.current?.click();
                   }}
-                  className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-medium rounded-lg hover:bg-black/5 dark:hover:bg-white/5 text-left cursor-pointer disabled:opacity-50"
+                  className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs font-medium rounded-lg border border-transparent hover:bg-black/5 dark:hover:bg-white/5 text-left cursor-pointer disabled:opacity-50 ${
+                    hlUpload ? 'strofa-guide-pulse bg-[#C85A32]/8' : ''
+                  }`}
                 >
                   <Upload className="w-4 h-4 text-[#C85A32] shrink-0" />
                   <span>{readingFile ? 'Чтение файла…' : 'Загрузить файл (.docx, .md, .txt)'}</span>
@@ -671,7 +699,13 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
                 <div className="my-1 border-t border-[#E5E2D8] dark:border-[#24242E]" />
 
                 <div className="px-3 py-1.5 space-y-1.5">
-                  <label className="block text-[11px] text-[#6B6760] dark:text-[#9A9AA6]">
+                  <label
+                    className={`block text-[11px] ${
+                      hlDelimiter
+                        ? 'font-semibold text-[#A63F1E] dark:text-[#F49A74]'
+                        : 'text-[#6B6760] dark:text-[#9A9AA6]'
+                    }`}
+                  >
                     Разделитель страниц (на отдельной строке)
                   </label>
                   <input
@@ -681,7 +715,9 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
                     onChange={(e) => handleDelimiterChange(e.target.value)}
                     maxLength={32}
                     placeholder="---"
-                    className="w-full px-2.5 py-1.5 text-xs font-mono-tabular rounded-lg border border-[#DDD9CE] dark:border-[#2A2A33] bg-white dark:bg-[#191922] text-[#171717] dark:text-[#EDEDEA] focus:outline-none focus:border-[#C85A32]"
+                    className={`w-full px-2.5 py-1.5 text-xs font-mono-tabular rounded-lg border border-[#DDD9CE] dark:border-[#2A2A33] bg-white dark:bg-[#191922] text-[#171717] dark:text-[#EDEDEA] focus:outline-none focus:border-[#C85A32] ${
+                      hlDelimiter ? 'strofa-guide-pulse' : ''
+                    }`}
                   />
                 </div>
 
@@ -724,7 +760,9 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
           disabled={blocks.length === 0}
           onClick={() => applyToBooklet(false)}
           aria-label={`Применить в макет (${blocks.length})`}
-          className="inline-flex items-center gap-1 px-2 py-1.5 text-[11px] font-medium rounded-lg bg-[#C85A32] text-white active:bg-[#B24B26] disabled:opacity-45 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          className={`inline-flex items-center gap-1 px-2 py-1.5 text-[11px] font-medium rounded-lg border border-transparent bg-[#C85A32] text-white active:bg-[#B24B26] disabled:opacity-45 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            hlApply ? 'strofa-guide-pulse' : ''
+          }`}
         >
           {isDirty ? <ArrowUpToLine className="w-3.5 h-3.5 shrink-0" /> : <Check className="w-3.5 h-3.5 shrink-0" />}
           <span className="hidden min-[380px]:inline">В макет</span>
@@ -739,7 +777,9 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
             type="button"
             disabled={readingFile}
             onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-[#DDD9CE] dark:border-[#2A2A33] hover:border-[#C85A32] transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-[#DDD9CE] dark:border-[#2A2A33] hover:border-[#C85A32] transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50 ${
+              hlUpload ? 'strofa-guide-pulse' : ''
+            }`}
           >
             <Upload className="w-3.5 h-3.5 text-[#C85A32]" />
             <span>{readingFile ? 'Чтение…' : 'Загрузить файл'}</span>
@@ -762,7 +802,9 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
             onMouseDown={(e) => e.preventDefault()}
             onClick={handleInsertBreak}
             title={`Вставить разрыв страницы (${activeDelimiter}) в позиции курсора (Ctrl+Enter)`}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-[#C85A32]/50 bg-[#C85A32]/10 text-[#A63F1E] dark:text-[#F49A74] hover:bg-[#C85A32]/18 transition-colors whitespace-nowrap cursor-pointer"
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-[#C85A32]/50 bg-[#C85A32]/10 text-[#A63F1E] dark:text-[#F49A74] hover:bg-[#C85A32]/18 transition-colors whitespace-nowrap cursor-pointer ${
+              hlInsertBreak ? 'strofa-guide-pulse' : ''
+            }`}
           >
             <Scissors className="w-3.5 h-3.5" />
             <span>Разрыв страницы</span>
@@ -781,10 +823,14 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
           </button>
 
           <label
-            className="inline-flex items-center gap-1.5 text-xs text-[#6B6760] dark:text-[#9A9AA6]"
+            className={`inline-flex items-center gap-1.5 text-xs transition-colors ${
+              hlDelimiter
+                ? 'font-semibold text-[#A63F1E] dark:text-[#F49A74]'
+                : 'text-[#6B6760] dark:text-[#9A9AA6]'
+            }`}
             title="Последовательность символов на отдельной строке, по которой текст автоматически разбивается на страницы"
           >
-            <span className="hidden 2xl:inline">Делить по:</span>
+            <span className={hlDelimiter ? 'inline' : 'hidden 2xl:inline'}>Делить по:</span>
             <input
               type="text"
               aria-label="Символы-разделители страниц"
@@ -792,7 +838,9 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
               onChange={(e) => handleDelimiterChange(e.target.value)}
               maxLength={32}
               placeholder="---"
-              className="w-16 px-2 py-1.5 font-mono-tabular text-xs rounded-lg border border-[#DDD9CE] dark:border-[#2A2A33] bg-white dark:bg-[#16161D] text-[#171717] dark:text-[#EDEDEA] focus:outline-none focus:border-[#C85A32]"
+              className={`w-16 px-2 py-1.5 font-mono-tabular text-xs rounded-lg border border-[#DDD9CE] dark:border-[#2A2A33] bg-white dark:bg-[#16161D] text-[#171717] dark:text-[#EDEDEA] focus:outline-none focus:border-[#C85A32] ${
+                hlDelimiter ? 'strofa-guide-pulse font-semibold' : ''
+              }`}
             />
           </label>
 
@@ -874,7 +922,9 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
             type="button"
             disabled={blocks.length === 0}
             onClick={() => applyToBooklet(false)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-[#C85A32] text-white hover:bg-[#B24B26] disabled:opacity-45 transition-colors whitespace-nowrap cursor-pointer"
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-transparent bg-[#C85A32] text-white hover:bg-[#B24B26] disabled:opacity-45 transition-colors whitespace-nowrap cursor-pointer ${
+              hlApply ? 'strofa-guide-pulse' : ''
+            }`}
           >
             {isDirty ? <ArrowUpToLine className="w-3.5 h-3.5" /> : <Check className="w-3.5 h-3.5" />}
             <span>Применить ({blocks.length})</span>
@@ -942,15 +992,34 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
               'Вставьте сюда сплошной текст сборника или загрузите файл .docx / .md / .txt.\n\nПоставьте курсор между стихами и нажмите «Разрыв страницы» (Ctrl+Enter) — появится разделитель:\n\n---\n\n# Название второго стихотворения\n> Необязательный эпиграф\n\nСтрока первая…\nСтрока вторая…\n\n*2026*'
             }
             aria-label="Непрерывный текст рукописи"
-            className="flex-1 min-h-0 w-full p-4 sm:p-6 bg-white dark:bg-[#111116] text-[#1D1B18] dark:text-[#ECECF0] font-mono-tabular text-[13px] leading-[22px] focus:outline-none resize-none"
+            className={`flex-1 min-h-0 w-full p-4 sm:p-6 bg-white dark:bg-[#111116] text-[#1D1B18] dark:text-[#ECECF0] font-mono-tabular text-[13px] leading-[22px] border border-transparent focus:outline-none resize-none ${
+              hlTextarea ? 'strofa-guide-static' : ''
+            }`}
           />
 
           <div className="shrink-0 px-4 sm:px-6 py-2 border-t border-[#EAE7DE] dark:border-[#1D1D24] bg-[#FAF9F6] dark:bg-[#101014] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#6B6760] dark:text-[#9696A4]">
-            <span>
+            <span className="inline-flex items-center gap-2 min-w-0">
               {errorMsg ? (
                 <span className="text-[#C43E2F] dark:text-[#F07163]">{errorMsg}</span>
               ) : statusMessage ? (
                 <span className="text-[#2E7D6B] dark:text-[#66C7AF]">{statusMessage}</span>
+              ) : manuscriptHints.hintText ? (
+                <>
+                  <span className="font-medium text-[#A63F1E] dark:text-[#F49A74]">
+                    {manuscriptHints.hintText}
+                  </span>
+                  {onDisableGuidedHints && (
+                    <button
+                      type="button"
+                      onClick={onDisableGuidedHints}
+                      title="Скрыть подсказки шагов (можно вернуть в «Проектах» или на старте)"
+                      aria-label="Скрыть подсказки шагов"
+                      className="text-[11px] text-[#7A756B] dark:text-[#8E8E9E] hover:text-[#171717] dark:hover:text-white underline underline-offset-2 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      Скрыть
+                    </button>
+                  )}
+                </>
               ) : (
                 <>
                   Разделитель <code className="font-mono-tabular">{activeDelimiter}</code> задаёт точную границу страниц ·{' '}

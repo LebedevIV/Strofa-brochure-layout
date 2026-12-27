@@ -12,15 +12,18 @@ import {
 import { PAPER_FORMATS } from '../types/chapbook';
 import type { RecentProjectEntry } from '../utils/recentProjects';
 import type { ThemeMode } from '../utils/themePreference';
+import { getStartScreenHintTargets } from '../utils/guidedHints';
 import { ThemeCycleButton } from './ThemeCycleButton';
 
 interface StartScreenProps {
   recentProjects: RecentProjectEntry[];
   autoOpenLastProject: boolean;
+  guidedHintsEnabled?: boolean;
   themeMode: ThemeMode;
   onCycleTheme: () => void;
   onOpenStandaloneExport: () => void;
   onToggleAutoOpenLastProject: (enabled: boolean) => void;
+  onToggleGuidedHints?: (enabled: boolean) => void;
   onNewProject: () => void;
   onOpenProjectFile: () => void;
   onOpenDemoProject: () => void;
@@ -72,10 +75,12 @@ function formatUpdatedAt(timestampMs: number): { label: string; full: string } {
 export const StartScreen: React.FC<StartScreenProps> = ({
   recentProjects,
   autoOpenLastProject,
+  guidedHintsEnabled = true,
   themeMode,
   onCycleTheme,
   onOpenStandaloneExport,
   onToggleAutoOpenLastProject,
+  onToggleGuidedHints,
   onNewProject,
   onOpenProjectFile,
   onOpenDemoProject,
@@ -84,6 +89,9 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   onOpenCloudProjects,
   onOpenHelp,
 }) => {
+  const startHints = getStartScreenHintTargets(recentProjects.length, guidedHintsEnabled);
+  const hlNewProject = startHints.includes('new-project');
+  const hlDemoProject = startHints.includes('demo-project');
   return (
     <div className="h-dvh w-screen flex flex-col overflow-hidden bg-[#F6F5F1] dark:bg-[#0B0B0D] text-[#171717] dark:text-[#EDEDEA]">
       {/* Minimal calm header matching Strofa brand */}
@@ -141,7 +149,9 @@ export const StartScreen: React.FC<StartScreenProps> = ({
             <button
               type="button"
               onClick={onNewProject}
-              className="group text-left p-5 rounded-xl bg-[#C85A32] hover:bg-[#B24B26] text-white transition-colors flex flex-col justify-start gap-3.5 cursor-pointer"
+              className={`group text-left p-5 rounded-xl border border-transparent bg-[#C85A32] hover:bg-[#B24B26] text-white transition-colors flex flex-col justify-start gap-3.5 cursor-pointer ${
+                hlNewProject ? 'strofa-guide-pulse' : ''
+              }`}
             >
               <FilePlus2 className="w-5 h-5 opacity-95 shrink-0" />
               <div className="space-y-1">
@@ -171,7 +181,9 @@ export const StartScreen: React.FC<StartScreenProps> = ({
             <button
               type="button"
               onClick={onOpenDemoProject}
-              className="group text-left p-5 rounded-xl border-2 border-[#C85A32]/55 dark:border-[#C85A32]/65 bg-[#FAF2EC] dark:bg-[#1B1513] hover:bg-[#F5E7DD] dark:hover:bg-[#231A16] hover:border-[#C85A32] transition-colors flex flex-col justify-start gap-3.5 cursor-pointer"
+              className={`group text-left p-5 rounded-xl border-2 border-[#C85A32]/55 dark:border-[#C85A32]/65 bg-[#FAF2EC] dark:bg-[#1B1513] hover:bg-[#F5E7DD] dark:hover:bg-[#231A16] hover:border-[#C85A32] transition-colors flex flex-col justify-start gap-3.5 cursor-pointer ${
+                hlDemoProject ? 'strofa-guide-pulse' : ''
+              }`}
             >
               <BookOpenText className="w-5 h-5 text-[#C85A32] dark:text-[#F2926D] shrink-0" />
               <div className="space-y-1">
@@ -282,8 +294,8 @@ export const StartScreen: React.FC<StartScreenProps> = ({
             )}
           </section>
 
-          {/* Startup Preference Toggle (no separate Settings screen needed) */}
-          <section className="pt-4 border-t border-[#E2DED3] dark:border-[#202027] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          {/* Startup Preference Toggles (no separate Settings screen needed) */}
+          <section className="pt-4 border-t border-[#E2DED3] dark:border-[#202027] flex flex-col gap-4">
             <label
               htmlFor="auto-open-last-project-start"
               className="inline-flex items-start sm:items-center gap-3 cursor-pointer select-none"
@@ -309,6 +321,34 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                 </span>
               </span>
             </label>
+
+            {onToggleGuidedHints && (
+              <label
+                htmlFor="guided-hints-start"
+                className="inline-flex items-start sm:items-center gap-3 cursor-pointer select-none"
+              >
+                <span className="relative inline-flex items-center shrink-0 mt-0.5 sm:mt-0">
+                  <input
+                    id="guided-hints-start"
+                    type="checkbox"
+                    role="switch"
+                    checked={guidedHintsEnabled}
+                    onChange={(e) => onToggleGuidedHints(e.target.checked)}
+                    className="sr-only peer"
+                  />
+                  <span className="w-9 h-5 rounded-full bg-[#D5D0C5] dark:bg-[#2B2B35] border border-[#C7C1B5] dark:border-[#3A3A47] transition-colors peer-checked:bg-[#C85A32] peer-checked:border-[#C85A32] peer-focus-visible:ring-2 peer-focus-visible:ring-[#C85A32]/50 peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-[#F6F5F1] dark:peer-focus-visible:ring-offset-[#0B0B0D]" />
+                  <span className="pointer-events-none absolute left-0.5 top-0.5 w-4 h-4 rounded-full bg-white shadow-sm transition-transform peer-checked:translate-x-4" />
+                </span>
+                <span className="space-y-0.5">
+                  <span className="block text-sm font-medium text-[#171717] dark:text-[#EAEAE6]">
+                    Подсказки шагов
+                  </span>
+                  <span className="block text-xs text-[#6B6760] dark:text-[#9494A0]">
+                    Мягко подсвечивает следующее действие (например, поле разделителя в «Рукописи» или оборот при печати).
+                  </span>
+                </span>
+              </label>
+            )}
           </section>
         </div>
       </main>
