@@ -30,6 +30,7 @@ import {
   copyDeepLinkToClipboard,
   formatHelpSectionHash,
   getHelpSectionDomId,
+  pushUrlHash,
   setUrlHashSilently,
   type HelpSectionId,
 } from '../utils/deepLinks';
@@ -218,13 +219,25 @@ export const HelpView: React.FC<HelpViewProps> = ({
   }, []);
 
   const scrollToSection = useCallback(
-    (id: HelpSectionId, options?: { updateHash?: boolean; behavior?: ScrollBehavior; highlight?: boolean }) => {
+    (
+      id: HelpSectionId,
+      options?: {
+        updateHash?: boolean;
+        historyMode?: 'push' | 'replace';
+        behavior?: ScrollBehavior;
+        highlight?: boolean;
+      }
+    ) => {
       const updateHash = options?.updateHash !== false;
       const behavior = options?.behavior ?? 'smooth';
       setActiveChapterId(id);
       programmaticScrollUntilRef.current = Date.now() + (behavior === 'smooth' ? 650 : 250);
       if (updateHash) {
-        setUrlHashSilently(formatHelpSectionHash(id));
+        if (options?.historyMode === 'push') {
+          pushUrlHash(formatHelpSectionHash(id));
+        } else {
+          setUrlHashSilently(formatHelpSectionHash(id));
+        }
       }
       const el = sectionRefs.current[id] || document.getElementById(getHelpSectionDomId(id));
       if (el) {
@@ -275,7 +288,11 @@ export const HelpView: React.FC<HelpViewProps> = ({
   ];
 
   const scrollToChapter = (id: string) => {
-    scrollToSection(id as HelpSectionId, { updateHash: true, behavior: 'smooth' });
+    scrollToSection(id as HelpSectionId, {
+      updateHash: true,
+      historyMode: 'push',
+      behavior: 'smooth',
+    });
   };
 
   return (

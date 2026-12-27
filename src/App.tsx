@@ -32,6 +32,7 @@ import { BulkImportModal } from './components/BulkImportModal';
 import { NewProjectModal, type NewProjectPayload } from './components/NewProjectModal';
 import { HelpView } from './components/HelpView';
 import { StartScreen } from './components/StartScreen';
+import { AccountMenuButton } from './components/AccountMenuButton';
 import { ThemeCycleButton } from './components/ThemeCycleButton';
 import {
   ManuscriptView,
@@ -49,6 +50,7 @@ import {
   formatTabHash,
   getWorkspaceTabLabel,
   parseAppHash,
+  pushUrlHash,
   setUrlHashSilently,
   type HelpSectionId,
 } from './utils/deepLinks';
@@ -452,6 +454,7 @@ function StudioApp() {
   // Firebase Auth & Collaboration State
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState<boolean>(false);
+  const [signingIn, setSigningIn] = useState<boolean>(false);
   const [cloudProjects, setCloudProjects] = useState<CloudProjectSummary[]>([]);
   const [loadingCloudList, setLoadingCloudList] = useState<boolean>(false);
   const [activeCloudId, setActiveCloudId] = useState<string | null>(null);
@@ -739,7 +742,11 @@ function StudioApp() {
       void persistRecentProjectsToIdb(next);
       void persistActiveDraftToIdb(normalized);
       setActivePageNumber(options.pageNumber);
-      setActiveTab(options.tab || 'manuscript');
+      const targetTab = options.tab || 'manuscript';
+      setActiveTab(targetTab);
+      if (typeof window !== 'undefined' && !parsePublicViewFromHash(window.location.hash)) {
+        pushUrlHash(formatTabHash(targetTab));
+      }
     },
     [updateProjectWithHistory]
   );
@@ -2428,16 +2435,69 @@ function StudioApp() {
     { id: 'help', label: 'Справка', mobileLabel: 'Справка', icon: HelpCircle },
   ];
 
+  const handleGoogleSignIn = useCallback(async () => {
+    setSigningIn(true);
+    try {
+      await signInWithGoogle();
+    } catch (err) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code || '')
+          : '';
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        return;
+      }
+      if (code === 'auth/popup-blocked') {
+        showToast('Браузер заблокировал окно входа. Разрешите всплывающие окна и повторите попытку.');
+        return;
+      }
+      if (code === 'auth/unauthorized-domain') {
+        showToast('Текущий домен не добавлен в список разрешённых доменов Firebase Authentication.');
+        return;
+      }
+      if (code === 'auth/operation-not-supported-in-this-environment') {
+        showToast('Вход через Google доступен только по https:// (не из локального файла).');
+        return;
+      }
+      showToast('Не удалось выполнить вход через Google. Попробуйте ещё раз.');
+    } finally {
+      setSigningIn(false);
+    }
+  }, [showToast]);
+
+  const handleSignOut = useCallback(async () => {
+    try {
+      await signOutUser();
+    } catch {
+      showToast('Не удалось выйти из аккаунта. Попробуйте ещё раз.');
+    }
+  }, [showToast]);
+
   const openWorkspaceTab = useCallback(
-    (tab: WorkspaceTab, options?: { helpSectionId?: HelpSectionId | null; updateHash?: boolean }) => {
+    (
+      tab: WorkspaceTab,
+      options?: {
+        helpSectionId?: HelpSectionId | null;
+        updateHash?: boolean;
+        historyMode?: 'push' | 'replace';
+      }
+    ) => {
       const updateHash = options?.updateHash !== false;
+      const writeHash = (hash: string) => {
+        if (!updateHash) return;
+        if (options?.historyMode === 'replace') {
+          setUrlHashSilently(hash);
+        } else {
+          pushUrlHash(hash);
+        }
+      };
       if (
         !hasActiveProject &&
         (tab === 'editor' || tab === 'manuscript' || tab === 'imposition' || tab === 'preview3d')
       ) {
         setShowStartScreen(true);
         setActiveTab(tab);
-        if (updateHash) setUrlHashSilently(formatTabHash(tab));
+        writeHash(formatTabHash(tab));
         showToast(
           `Откройте или создайте проект, чтобы перейти в раздел «${getWorkspaceTabLabel(tab)}».`
         );
@@ -2450,9 +2510,9 @@ function StudioApp() {
           id: options.helpSectionId,
           seq: helpTargetSeqRef.current++,
         });
-        if (updateHash) setUrlHashSilently(formatHelpSectionHash(options.helpSectionId));
-      } else if (updateHash) {
-        setUrlHashSilently(formatTabHash(tab));
+        writeHash(formatHelpSectionHash(options.helpSectionId));
+      } else {
+        writeHash(formatTabHash(tab));
       }
     },
     [hasActiveProject, showToast]
@@ -2460,7 +2520,7 @@ function StudioApp() {
 
   // Sync live URL #hash changes (Back/Forward or pasting a deep link into the address bar)
   useEffect(() => {
-    const onHashChange = () => {
+    const syncFromUrl = () => {
       const viewKey = parsePublicViewFromHash(window.location.hash);
       if (viewKey) {
         setPublicViewKey(viewKey);
@@ -2474,7 +2534,7 @@ function StudioApp() {
         return;
       }
       const parsed = parseAppHash(window.location.hash);
-      if (parsed.kind === 'start') {
+      if (parsed.kind === 'start' || parsed.kind === 'none') {
         setShowStartScreen(true);
         return;
       }
@@ -2485,8 +2545,12 @@ function StudioApp() {
         });
       }
     };
-    window.addEventListener('hashchange', onHashChange);
-    return () => window.removeEventListener('hashchange', onHashChange);
+    window.addEventListener('hashchange', syncFromUrl);
+    window.addEventListener('popstate', syncFromUrl);
+    return () => {
+      window.removeEventListener('hashchange', syncFromUrl);
+      window.removeEventListener('popstate', syncFromUrl);
+    };
   }, [openWorkspaceTab]);
 
   // Show one-time hint if user opened a deep link to a project-only tab with no open project
@@ -2649,6 +2713,11 @@ function StudioApp() {
           autoOpenLastProject={autoOpenLastProject}
           guidedHintsEnabled={guidedHintsEnabled}
           themeMode={themeMode}
+          user={user}
+          authReady={authReady}
+          signingIn={signingIn}
+          onSignIn={handleGoogleSignIn}
+          onSignOut={handleSignOut}
           onCycleTheme={handleCycleTheme}
           onOpenStandaloneExport={() => openExportModal('html')}
           onToggleAutoOpenLastProject={handleToggleAutoOpenLastProject}
@@ -2661,12 +2730,12 @@ function StudioApp() {
           onOpenCloudProjects={() => {
             setShowStartScreen(false);
             setActiveTab('projects');
-            setUrlHashSilently('#projects');
+            pushUrlHash('#projects');
           }}
           onOpenHelp={() => {
             setShowStartScreen(false);
             setActiveTab('help');
-            setUrlHashSilently('#help');
+            pushUrlHash('#help');
           }}
         />
         {toastNotice && (
@@ -2702,8 +2771,8 @@ function StudioApp() {
 
   return (
     <div className="h-dvh w-screen flex flex-col overflow-hidden bg-[#F6F5F1] dark:bg-[#0B0B0D] text-[#171717] dark:text-[#EDEDEA]">
-      {/* Top Bar — Strict 3-Zone Contract: [Brand] — [5 single-line nav links] — [1 primary CTA] */}
-      <header className="min-h-14 pt-[env(safe-area-inset-top,0px)] shrink-0 px-3.5 sm:px-6 border-b border-[#DDD9CE] dark:border-[#222228] bg-[#FAF9F6] dark:bg-[#101014] flex items-center justify-between gap-3 sm:gap-8">
+      {/* Top Bar — Brand — 6 single-line nav links — Account + 1 primary CTA */}
+      <header className="min-h-14 pt-[env(safe-area-inset-top,0px)] shrink-0 px-3 sm:px-5 lg:px-6 border-b border-[#DDD9CE] dark:border-[#222228] bg-[#FAF9F6] dark:bg-[#101014] flex items-center justify-between gap-2 sm:gap-3 lg:gap-6">
         {/* Zone 1: Brand wordmark only */}
         <button
           type="button"
@@ -2714,7 +2783,7 @@ function StudioApp() {
         </button>
 
         {/* Zone 2: single-line #hash navigation links */}
-        <nav aria-label="Разделы студии" className="hidden md:flex items-center gap-6 lg:gap-7">
+        <nav aria-label="Разделы студии" className="hidden md:flex items-center gap-2.5 lg:gap-6">
           {navItems.map((item) => {
             const active = activeTab === item.id;
             const href = formatTabHash(item.id);
@@ -2731,7 +2800,7 @@ function StudioApp() {
                   e.preventDefault();
                   openWorkspaceTab(item.id);
                 }}
-                className={`relative py-4 text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`relative py-4 text-[13px] lg:text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   active
                     ? 'text-[#171717] dark:text-white'
                     : hlEditor
@@ -2754,26 +2823,39 @@ function StudioApp() {
           })}
         </nav>
 
-        {/* Zone 3: 1 Primary CTA */}
-        {hasActiveProject ? (
-          <button
-            type="button"
-            onClick={() => openExportModal('pdf')}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-medium rounded-lg bg-[#C85A32] text-white hover:bg-[#B24B26] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <FileDown className="w-4 h-4" />
-            <span>Экспорт</span>
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={() => setNewProjectModalOpen(true)}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-medium rounded-lg bg-[#C85A32] text-white hover:bg-[#B24B26] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <FilePlus2 className="w-4 h-4" />
-            <span>Новый проект</span>
-          </button>
-        )}
+        {/* Zone 3: Account trigger + 1 Primary CTA */}
+        <div className="flex items-center gap-2 shrink-0">
+          <AccountMenuButton
+            user={user}
+            authReady={authReady}
+            signingIn={signingIn}
+            syncStatus={project.isCloud ? syncStatus : undefined}
+            labelBreakpoint="lg"
+            onSignIn={handleGoogleSignIn}
+            onSignOut={handleSignOut}
+            onOpenCloudProjects={() => openWorkspaceTab('projects')}
+          />
+
+          {hasActiveProject ? (
+            <button
+              type="button"
+              onClick={() => openExportModal('pdf')}
+              className="inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 text-xs sm:text-sm font-medium rounded-lg bg-[#C85A32] text-white hover:bg-[#B24B26] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <FileDown className="w-4 h-4 shrink-0" />
+              <span>Экспорт</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setNewProjectModalOpen(true)}
+              className="inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 text-xs sm:text-sm font-medium rounded-lg bg-[#C85A32] text-white hover:bg-[#B24B26] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <FilePlus2 className="w-4 h-4 shrink-0" />
+              <span>Новый проект</span>
+            </button>
+          )}
+        </div>
       </header>
 
       {/* Workspace Sub-Bar: Clean Unboxed Metadata + Undo/Redo + Bulk Import + HTML + Theme */}
@@ -3096,7 +3178,7 @@ function StudioApp() {
             onNotify={showToast}
             onJumpToPage={(pageNum) => {
               setActivePageNumber(pageNum);
-              setActiveTab('editor');
+              openWorkspaceTab('editor');
             }}
           />
         )}
@@ -3109,7 +3191,7 @@ function StudioApp() {
             onChangeSheetCount={handleChangeSheetCount}
             onSelectPageAndEdit={(pageNum) => {
               setActivePageNumber(pageNum);
-              setActiveTab('editor');
+              openWorkspaceTab('editor');
             }}
             onOpenPdfExport={() => openExportModal('pdf')}
             guidedHintsEnabled={guidedHintsEnabled}
@@ -3124,7 +3206,7 @@ function StudioApp() {
             isDarkTheme={isDark}
             onOpenPageInEditor={(pageNum) => {
               setActivePageNumber(pageNum);
-              setActiveTab('editor');
+              openWorkspaceTab('editor');
             }}
           />
         )}
@@ -3146,12 +3228,8 @@ function StudioApp() {
             snapshots={snapshots}
             initialJoinProjectId={inviteParams.projectId}
             initialJoinCode={inviteParams.code}
-            onSignIn={async () => {
-              await signInWithGoogle();
-            }}
-            onSignOut={async () => {
-              await signOutUser();
-            }}
+            onSignIn={handleGoogleSignIn}
+            onSignOut={handleSignOut}
             onSaveCurrentToCloud={handleSaveCurrentToCloud}
             onCreateNewProject={(title, author, sheetCount) => {
               const fresh = createEmptyChapbookProject(
@@ -3206,7 +3284,7 @@ function StudioApp() {
             onToggleGuidedHints={handleToggleGuidedHints}
             onOpenStartScreen={() => {
               setShowStartScreen(true);
-              setUrlHashSilently('#start');
+              pushUrlHash('#start');
             }}
           />
         )}
@@ -3275,7 +3353,7 @@ function StudioApp() {
         onClose={() => setExportModalOpen(false)}
         onJumpToPage={(pageNum) => {
           setActivePageNumber(pageNum);
-          setActiveTab('editor');
+          openWorkspaceTab('editor');
         }}
       />
 
@@ -3299,6 +3377,7 @@ function StudioApp() {
           setShowStartScreen(false);
           setManuscriptDraft({ text: rawText, filename });
           setActiveTab('manuscript');
+          pushUrlHash('#manuscript');
         }}
       />
     </div>

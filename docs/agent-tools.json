@@ -1,8 +1,8 @@
 {
   "protocol": "strofa.agent.v1",
-  "version": "1.2.0",
+  "version": "1.4.0",
   "name": "Strofa Poetry Chapbook Studio",
-  "description": "Client-side WYSIWYG poetry micro-booklet studio (A5–A9 page-first formats, Manuscript break editor, live mm margin/bleed guides, IndexedDB ↔ Firestore offline-first mirror sync, saddle-stitch imposition with Model 2 trim-width creep and reflow resize, A4 duplex N-up with repeat-columns/strip/grid, shared-cut flush mode, extended cut guides to printable margin, center/corner anchor, feed/registration marks and X/Y calibration, direct print, Smart PDF, Word .docx, GitHub Pages hosting, and self-contained HTML export).",
+  "description": "Client-side WYSIWYG poetry micro-booklet studio (A5–A9 page-first formats, Manuscript break editor, per-page margin overrides with bold canvas highlight and reset, live mm margin/bleed guides, IndexedDB ↔ Firestore offline-first mirror sync, multi-role cloud collaboration with owner/typesetter/editor/viewer RBAC, #join links & local SVG QR codes, opt-in anonymous guest invites, unauthenticated #view read-only snapshots, saddle-stitch imposition with Model 2 trim-width creep and reflow resize, A4 duplex N-up with repeat-columns/strip/grid, shared-cut flush mode, dense dotted cut lines with configurable spacing and named local default presets, printer margin calibration test sheet, edge-as-cut mode with safety analysis, extended cut guides to printable margin, center/corner anchor, feed/registration marks and X/Y calibration, direct print, Smart PDF, Word .docx, GitHub Pages hosting, and self-contained HTML export).",
   "transports": {
     "webmcp": [
       "document.modelContext.registerTool",
@@ -54,7 +54,7 @@
       "name": "get_project_summary",
       "title": "Сводка текущего проекта",
       "category": "read",
-      "description": "Returns metadata, geometry (page size, sheet size, bleed, creep, active A4 cut/layout/anchor defaults), page counts, active view, Undo/Redo state, and read-only offline/cloud mirror sync status.",
+      "description": "Returns metadata, geometry (page size, sheet size, bleed, creep, active A4 cut/layout/anchor/cut-line/edge-as-cut defaults), page counts, active view, Undo/Redo state, and read-only offline/cloud mirror sync status (including active collaborator role and isReadOnlyPublicView).",
       "readOnly": true,
       "usesUndoHistory": false,
       "inputSchema": {
@@ -116,7 +116,7 @@
       "name": "get_imposition_plan",
       "title": "План спуска полос и раскладки на A4",
       "category": "read",
-      "description": "Returns the saddle-stitch sheet imposition (front/back pairs, creep offset, centerfold) and live A4 duplex N-up layout metrics matching the active creepMode, nupCutMode, layoutMode, copies, printerMarginMm, and anchor settings.",
+      "description": "Returns the saddle-stitch sheet imposition (front/back pairs, creep offset, centerfold) and live A4 duplex N-up layout metrics matching the active creepMode, nupCutMode, cutLineStyle, cutLineGapPt, layoutMode, copies, printerMarginMm, nupUsePrinterMarginsAsPageMargins (plus live printerEdgeSafety report when enabled), and anchor settings.",
       "readOnly": true,
       "usesUndoHistory": false,
       "inputSchema": {
@@ -368,7 +368,7 @@
       "name": "set_page_style",
       "title": "Оформление конкретной страницы",
       "category": "edit",
-      "description": "Applies validated style overrides (font, size, lineHeight, alignment, ornament, colors, dropCap, header) or resets overrides to booklet defaults.",
+      "description": "Applies validated style overrides (font, size, lineHeight, alignment, ornament, colors, dropCap, header, per-page marginTopMm/Bottom/Inner/Outer protected from global edits and highlighted on canvas) or resets all overrides / only margins back to booklet defaults.",
       "readOnly": false,
       "usesUndoHistory": true,
       "inputSchema": {
@@ -521,7 +521,7 @@
       "name": "update_booklet_settings",
       "title": "Общие настройки макета и полей",
       "category": "edit",
-      "description": "Updates booklet-wide typography, margins (mm), bleed, creep (Model 2 trim-width / Model 1 shift-content), A4 resize strategy, cutting mode (shared-cut / with-bleed), cut guides, layout mode (repeat-columns / strip / grid), anchor, header/footer text, or paper tint through Undo/Redo.",
+      "description": "Updates booklet-wide typography, margins (mm; does not overwrite per-page margin overrides), bleed, creep (Model 2 trim-width / Model 1 shift-content), A4 resize strategy, cutting mode (shared-cut / with-bleed), cut line style/width/gap (default dense dotted 0.45 pt / 0.9 pt; legacy dashed migrated to v2 dotted), edge-as-cut mode (nupUsePrinterMarginsAsPageMargins), cut guides, layout mode (repeat-columns / strip / grid), anchor, header/footer text, or paper tint through Undo/Redo.",
       "readOnly": false,
       "usesUndoHistory": true,
       "inputSchema": {

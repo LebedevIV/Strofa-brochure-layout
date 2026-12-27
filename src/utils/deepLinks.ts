@@ -169,6 +169,22 @@ export function setUrlHashSilently(hash: string): void {
   }
 }
 
+/**
+ * Navigates to a `#hash` and pushes a browser history entry so Back/Forward
+ * moves naturally between manually visited sections.
+ * Falls back safely to `replaceState` or direct hash assignment in restricted contexts.
+ */
+export function pushUrlHash(hash: string): void {
+  if (typeof window === 'undefined') return;
+  const safeHash = hash.startsWith('#') ? hash : `#${hash}`;
+  if (window.location.hash === safeHash) return;
+  try {
+    window.history.pushState(null, '', safeHash);
+  } catch {
+    setUrlHashSilently(safeHash);
+  }
+}
+
 export async function copyDeepLinkToClipboard(hash: string): Promise<string | null> {
   if (typeof window === 'undefined') return null;
   const url = buildDeepLinkUrl(hash, window.location);

@@ -9,10 +9,12 @@ import {
   HelpCircle,
   Trash2,
 } from 'lucide-react';
+import type { User } from 'firebase/auth';
 import { PAPER_FORMATS } from '../types/chapbook';
 import type { RecentProjectEntry } from '../utils/recentProjects';
 import type { ThemeMode } from '../utils/themePreference';
 import { getStartScreenHintTargets } from '../utils/guidedHints';
+import { AccountMenuButton } from './AccountMenuButton';
 import { ThemeCycleButton } from './ThemeCycleButton';
 
 interface StartScreenProps {
@@ -20,6 +22,11 @@ interface StartScreenProps {
   autoOpenLastProject: boolean;
   guidedHintsEnabled?: boolean;
   themeMode: ThemeMode;
+  user?: User | null;
+  authReady?: boolean;
+  signingIn?: boolean;
+  onSignIn?: () => void | Promise<void>;
+  onSignOut?: () => void | Promise<void>;
   onCycleTheme: () => void;
   onOpenStandaloneExport: () => void;
   onToggleAutoOpenLastProject: (enabled: boolean) => void;
@@ -77,6 +84,11 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   autoOpenLastProject,
   guidedHintsEnabled = true,
   themeMode,
+  user = null,
+  authReady = false,
+  signingIn = false,
+  onSignIn,
+  onSignOut,
   onCycleTheme,
   onOpenStandaloneExport,
   onToggleAutoOpenLastProject,
@@ -110,8 +122,20 @@ export const StartScreen: React.FC<StartScreenProps> = ({
             className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 text-xs font-medium rounded-md border border-[#DDD9CE] dark:border-[#2A2A33] text-[#4A4741] dark:text-[#C5C5CE] hover:border-[#C85A32] hover:text-[#171717] dark:hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <HelpCircle className="w-3.5 h-3.5 shrink-0" />
-            <span>Справка</span>
+            <span className="hidden sm:inline">Справка</span>
           </a>
+
+          {onSignIn && onSignOut && (
+            <AccountMenuButton
+              user={user}
+              authReady={authReady}
+              signingIn={signingIn}
+              onSignIn={onSignIn}
+              onSignOut={onSignOut}
+              onOpenCloudProjects={onOpenCloudProjects}
+              size="sm"
+            />
+          )}
 
           <button
             type="button"

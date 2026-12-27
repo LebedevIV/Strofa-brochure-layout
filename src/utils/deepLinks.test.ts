@@ -7,6 +7,7 @@ import {
   getHelpSectionDomId,
   HELP_SECTION_IDS,
   parseAppHash,
+  pushUrlHash,
 } from './deepLinks';
 
 test('parseAppHash handles empty, unknown, start, and all workspace tabs', () => {
@@ -99,4 +100,48 @@ test('buildDeepLinkUrl constructs shareable URLs for http(s) and local file:// c
     }),
     'file:///Users/demo/strofa.html#help-imposition'
   );
+});
+
+test('pushUrlHash uses history.pushState, skips duplicate hashes, and falls back gracefully', () => {
+  const originalWindow = (globalThis as { window?: unknown }).window;
+  const pushed: string[] = [];
+  const replaced: string[] = [];
+  const fakeLocation = { hash: '' };
+
+  const mockHistory = {
+    pushState: (_s: unknown, _t: string, url: string) => {
+      pushed.push(url);
+      fakeLocation.hash = url;
+    },
+    replaceState: (_s: unknown, _t: string, url: string) => {
+      replaced.push(url);
+      fakeLocation.hash = url;
+    },
+  };
+
+  (globalThis as { window?: unknown }).window = {
+    location: fakeLocation,
+    history: mockHistory,
+  };
+
+  try {
+    pushUrlHash('editor');
+    pushUrlHash('#editor'); // duplicate should be skipped
+    pushUrlHash('#imposition');
+    assert.deepEqual(pushed, ['#editor', '#imposition']);
+    assert.deepEqual(replaced, []);
+
+    // Fallback to replaceState when pushState throws (e.g. restricted sandbox)
+    mockHistory.pushState = () => {
+      throw new Error('SecurityError');
+    };
+    pushUrlHash('#projects');
+    assert.deepEqual(replaced, ['#projects']);
+  } finally {
+    if (originalWindow === undefined) {
+      delete (globalThis as { window?: unknown }).window;
+    } else {
+      (globalThis as { window?: unknown }).window = originalWindow;
+    }
+  }
 });
