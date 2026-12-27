@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {
   buildInviteFragmentHash,
   buildInviteUrl,
+  buildPublicViewFragmentHash,
+  buildPublicViewUrl,
   canEditLayoutSettings,
   canEditPageDesign,
   canEditPageText,
@@ -11,11 +13,13 @@ import {
   formatManualCode,
   generateInviteLinkKey,
   generateManualOneTimeCode,
+  generatePublicViewKey,
   isInviteActive,
   isValidInviteKeyFormat,
   normalizeInviteKey,
   parseInviteFromHashOrSearch,
   parseInviteFromUserInput,
+  parsePublicViewFromHash,
   roleRank,
 } from './collabRoles';
 import { buildLocalQrMatrix } from './qrSvg';
@@ -126,4 +130,28 @@ test('buildLocalQrMatrix generates non-empty deterministic SVG path entirely loc
   assert.ok(qr.pathData.startsWith('M'));
   assert.ok(qr.pathData.length > 200);
   assert.deepEqual(buildLocalQrMatrix(url), qr);
+});
+
+test('public read-only snapshot keys use 130-bit CSPRNG entropy and #view fragment parsing', () => {
+  const keys = new Set<string>();
+  for (let i = 0; i < 32; i += 1) {
+    const k = generatePublicViewKey();
+    assert.match(k, /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{26}$/);
+    keys.add(k);
+  }
+  assert.equal(keys.size, 32);
+
+  const sampleKey = generatePublicViewKey();
+  const hash = buildPublicViewFragmentHash(sampleKey);
+  assert.equal(hash, `#view?key=${sampleKey}`);
+  const fullUrl = buildPublicViewUrl(sampleKey, {
+    origin: 'https://strofa.example',
+    pathname: '/studio/',
+  });
+  assert.equal(fullUrl, `https://strofa.example/studio/#view?key=${sampleKey}`);
+  assert.ok(fullUrl.indexOf('#') < fullUrl.indexOf('?'), 'public view key must live inside #fragment');
+  assert.equal(parsePublicViewFromHash(hash), sampleKey);
+  assert.equal(parsePublicViewFromHash('#view?key=short'), '');
+  assert.equal(parsePublicViewFromHash('#join?project=p1&key=' + sampleKey), '');
+  assert.equal(parsePublicViewFromHash('#help-cloud-snapshots'), '');
 });

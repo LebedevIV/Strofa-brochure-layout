@@ -15,28 +15,29 @@ export interface AgentDownloadableDoc {
 export function buildLlmsTxtContent(): string {
   return `# Строфа (Strofa) — Poetry Chapbook Typesetting Studio
 
-> Client-side WYSIWYG poetry micro-booklet studio (Start Screen launcher with deduplicated recents in IndexedDB, bidirectional IndexedDB ↔ Firestore offline-first mirror sync with multi-tab persistent cache, 3-state theme, always-visible offline HTML copy export, GitHub Pages hosting in docs/, Manuscript long-text break editor with cursor preservation, per-page margin overrides with bold canvas highlight and reset, live mm margin/bleed guides, finished page sizes A5–A9, saddle-stitch imposition with Model 2 trim-width creep and reflow resize, A4 duplex N-up printing with repeat-columns/strip/grid, default shared-cut flush mode (optional outer-only bleed and deduplicated seam line), dense dotted cut lines by default (0.45 pt / 0.9 pt, configurable spacing and named local default presets), printer margin calibration test sheet, edge-as-cut mode (nupUsePrinterMarginsAsPageMargins) with safety analysis, extended cut guides to printable margin, center/corner anchor, feed/registration marks and X/Y calibration, direct print, Smart PDF with embedded source, Word \`.docx\`, and illustrated Help).
+> Client-side WYSIWYG poetry micro-booklet studio (Start Screen launcher with deduplicated recents in IndexedDB, bidirectional IndexedDB ↔ Firestore offline-first mirror sync with multi-tab persistent cache, 4-role cloud collaboration (\`owner\`/\`typesetter\`/\`editor\`/\`viewer\`) with \`#join\` links & local SVG QR codes, opt-in anonymous guest invites, unauthenticated \`#view?key=...\` read-only snapshots, 3-state theme, always-visible offline HTML copy export, GitHub Pages hosting in docs/, Manuscript long-text break editor with cursor preservation, per-page margin overrides with bold canvas highlight and reset, live mm margin/bleed guides, finished page sizes A5–A9, saddle-stitch imposition with Model 2 trim-width creep and reflow resize, A4 duplex N-up printing with repeat-columns/strip/grid, default shared-cut flush mode (optional outer-only bleed and deduplicated seam line), dense dotted cut lines by default (0.45 pt / 0.9 pt, configurable spacing and named local default presets), printer margin calibration test sheet, edge-as-cut mode (nupUsePrinterMarginsAsPageMargins) with safety analysis, extended cut guides to printable margin, center/corner anchor, feed/registration marks and X/Y calibration, direct print, Smart PDF with embedded source, Word \`.docx\`, and illustrated Help).
 
 ## For AI Agents & Automation
-Strofa is designed to be human-first in the UI and natively controllable by AI agents through a single validated command layer (\`strofa.agent.v1\` v1.3.0, 19 tools).
+Strofa is designed to be human-first in the UI and natively controllable by AI agents through a single validated command layer (\`strofa.agent.v1\` v1.4.0, 19 tools).
 
 - [Agent Tool JSON Schema](/agent-tools.json): Complete machine-readable specification of all tools, JSON Schemas, safety guarantees, and transports (also mirrored at \`./agent-tools.json\` on GitHub Pages).
 - [AGENTS.md](/agent/AGENTS.md): Project architecture invariants, format definitions, test commands, and security boundaries (AAIF standard).
-- [Skill: strofa-typesetting](/agent/strofa-typesetting-SKILL.md): Portable AAIF/agentskills.io skill for creating, formatting, importing, editing the Manuscript tab, setting/resetting per-page margins, checking sync status, and validating poetry chapbooks.
+- [Skill: strofa-typesetting](/agent/strofa-typesetting-SKILL.md): Portable AAIF/agentskills.io skill for creating, formatting, importing, editing the Manuscript tab, setting/resetting per-page margins, checking sync/role status, and validating poetry chapbooks.
 - [Skill: strofa-print-prep](/agent/strofa-print-prep-SKILL.md): Portable AAIF/agentskills.io skill for saddle-stitch imposition, live mm margins/creep, dense dotted cut lines & spacing, printer margin test sheet, edge-as-cut safety checks, A4 duplex calibration (\`dx/dy\`, \`▸/⊕\`), Smart PDF, Word \`.docx\`, and offline HTML export.
 
 ## Supported Browser Connectors
 1. **WebMCP (W3C Draft)**: Registers all tools via \`document.modelContext.registerTool(..., { signal })\` (with fallback to early \`navigator.modelContext.registerTool\`).
-2. **Direct JS API**: \`window.strofa\` (\`listTools()\`, \`getSchema()\`, \`getState()\` incl. read-only \`sync\` summary, \`call(tool, args)\`, \`subscribe(cb)\`), frozen with \`Object.freeze\`.
+2. **Direct JS API**: \`window.strofa\` (\`listTools()\`, \`getSchema()\`, \`getState()\` incl. read-only \`sync\` summary with \`role\` and \`isReadOnlyPublicView\`, \`call(tool, args)\`, \`subscribe(cb)\`), frozen with \`Object.freeze\`.
 3. **\`postMessage\` Bridge**: Same-origin only (\`protocol: "strofa.agent.v1"\`), rejecting cross-origin origins by default.
 
-## Safety Boundaries
+## Safety Boundaries & Hosting Notes
 - No \`eval\` or arbitrary code execution.
 - Strict JSON Schema validation on every call; prototype-pollution keys rejected.
 - All imported \`.json\`/PDF payloads are sanitized (raster-only base64 images, valid hex colors, bounded \`.docx\`/PDF decompression).
 - Offline mirror sync enforces owner isolation (\`ownerUid === currentUid\`), safety auto-snapshots before conflicts, and non-resurrection of deleted cloud projects.
-- All document edits flow through the Undo/Redo history stack.
+- Agent mutations respect collaborator roles and \`#view\` read-only mode (\`READ_ONLY\` / \`FORBIDDEN_ROLE\`) and always flow through Undo/Redo.
 - Cloud-destructive actions (deleting cloud projects, signing out, changing sharing rules) are intentionally excluded.
+- GitHub Pages (\`https://\`) supports online \`#view?key=...\` snapshots immediately; Google login & anonymous guest \`#join\` require Firebase *Authorized domains* (plus *Anonymous* enabled for guests). Local \`file://\` HTML copies work fully offline for editing/export, but cannot host Google login or shareable links (export embedded \`strofa_app_*.html\` instead).
 `;
 }
 

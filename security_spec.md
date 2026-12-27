@@ -12,8 +12,10 @@
    - `viewer`: strictly read-only on project and pages (presence updates and self-removal only).
 6. No PII (`email`, `phone`, `address`) is stored in `/projects` or its subcollections. Diagnostic errors in `handleFirestoreError()` omit raw email addresses.
 7. User private project index `/users/{userId}/memberships/{projectId}` is strictly owner-isolated (`request.auth.uid == userId`), and `create`/`update` verify active ownership or matching member role via `existsAfter`/`getAfter`.
-8. Every string has an explicit `.size()` cap, every document ID matches `^[a-zA-Z0-9_\-]+$`, every `createdAt`/`updatedAt` equals `request.time`, and every color field (`paperTint`, `defaultTextColor`, `textColor`, `accentColor`, `backgroundColor`) matches `^#[0-9a-fA-F]{3,8}$`.
-9. Page illustration `dataUrl` values must match `^data:image/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$` (max 220,000 chars). SVG, HTML, `javascript:`, and remote URLs are rejected.
+8. Optional guest access without Google (`Firebase Anonymous Auth`) is opt-in per invite (`allowAnonymous == true`). Anonymous users (`sign_in_provider == 'anonymous'`) can never create/delete projects, manage `/invites`, or change collaborator roles; joining creates an immutable `isGuest: true` member flag and is blocked on invites where `allowAnonymous != true`. Unverified-email Google accounts remain blocked from writes.
+9. Owner-published read-only snapshots (`/sharedViews/{shareKey}` + `/pages/{pageId}` subcollection) use a 26-char CSPRNG key (~130 bits) carried strictly in the `#view?key=...` URL fragment. `allow list` is owner-only (`request.auth.uid == existing().ownerId`); exact-ID `get` works without login; all writes are strictly owner-only (`isVerified()`).
+10. Every string has an explicit `.size()` cap, every document ID matches `^[a-zA-Z0-9_\-]+$`, every `createdAt`/`updatedAt` equals `request.time`, and every color field (`paperTint`, `defaultTextColor`, `textColor`, `accentColor`, `backgroundColor`) matches `^#[0-9a-fA-F]{3,8}$`.
+11. Page illustration `dataUrl` values must match `^data:image/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$` (max 220,000 chars). SVG, HTML, `javascript:`, and remote URLs are rejected.
 
 ## 2. Client, Import & Connector Invariants
 1. **Untrusted imports (`.json` & Smart PDF)**: All loaded projects pass through `stripDangerousKeys()` (removes `__proto__`, `constructor`, `prototype`) and `sanitizeImportedChapbookProject()` (validates page counts, kinds, lengths, hex colors, and raster-only illustration URLs).
@@ -48,3 +50,6 @@
 16. **Prototype Pollution & Archive Bomb**: Crafted `.json`/Smart PDF with `__proto__` keys or oversized `.docx` ZIP / zlib stream.
 17. **Cross-Origin Agent Call**: `postMessage` targeting `strofa.agent.v1` from an untrusted origin.
 18. **Cross-Account Offline Mirror Bleed**: Signing in as user B in a browser containing user A's linked `IndexedDB` mirror must return `action: "skip"` (`reason: "owner-mismatch"`) without pushing or modifying either account's data.
+19. **Anonymous Abuse on Google-Only Invite**: An anonymous user attempting to `get` or redeem an invite where `allowAnonymous != true` must be denied.
+20. **Anonymous Privilege Escalation**: An anonymous user attempting to create/delete `/projects`, manage `/invites`, promote/remove members, clear `isGuest`, or publish `/sharedViews` must be denied.
+21. **Public Snapshot Enumeration / Tampering**: Unauthenticated caller attempting to `list /sharedViews` or write/delete any `/sharedViews/{shareKey}` or `/sharedViews/{shareKey}/pages/{pageId}` must be denied.

@@ -66,15 +66,20 @@ import {
   createProjectInvite,
   deleteCloudProjectById,
   deleteProjectInvite,
+  deletePublicSharedView,
   fetchCloudProjectSnapshot,
+  fetchPublicSharedView,
   inspectProjectInvite,
   joinProjectWithInvite,
   listProjectInvites,
+  listPublishedSharedViewsForProject,
   listUserCloudProjects,
+  publishPublicSharedView,
   removeCollaborator,
   rotateProjectInvite,
   saveCloudPage,
   saveCloudPageTextOnly,
+  signInAnonymouslyAsGuest,
   signInWithGoogle,
   signOutUser,
   subscribeToLiveCloudProject,
@@ -90,9 +95,11 @@ import {
   canEditPageText,
   clearInviteSecretFromUrl,
   parseInviteFromHashOrSearch,
+  parsePublicViewFromHash,
   ROLE_LABELS_RU,
   type InviteKind,
   type ProjectInvite,
+  type PublishedSharedViewSummary,
   type ShareableRole,
 } from './utils/collabRoles';
 import {
@@ -442,6 +449,19 @@ function StudioApp() {
   const [collaborators, setCollaborators] = useState<CollaboratorPresence[]>([]);
   const [projectInvites, setProjectInvites] = useState<ProjectInvite[]>([]);
   const [loadingInvites, setLoadingInvites] = useState<boolean>(false);
+  const [publishedView, setPublishedView] = useState<PublishedSharedViewSummary | null>(null);
+  const [loadingPublishedView, setLoadingPublishedView] = useState<boolean>(false);
+  const [publicViewKey, setPublicViewKey] = useState<string>(() => {
+    if (typeof window === 'undefined') return '';
+    return parsePublicViewFromHash(window.location.hash);
+  });
+  const [publicViewMeta, setPublicViewMeta] = useState<{
+    shareKey: string;
+    updatedAtMs: number;
+    publishedAtMs: number;
+  } | null>(null);
+  const isPublicViewReadOnlyRef = useRef<boolean>(false);
+  isPublicViewReadOnlyRef.current = Boolean(publicViewMeta);
   const [syncStatus, setSyncStatus] = useState<string>('Локальное автосохранение');
 
   // Parse URL invite from preferred #join?project=...&key=... fragment (or legacy ?project=...&code=...)
@@ -458,7 +478,50 @@ function StudioApp() {
     }
   }, [inviteParams.projectId]);
 
+  // Load unauthenticated read-only published snapshot when URL contains #view?key=...
+  useEffect(() => {
+    if (!publicViewKey) return;
+    let cancelled = false;
+    setShowStartScreen(false);
+    setActiveTab('editor');
+    setSyncStatus('Загрузка публичного снимка…');
+    void fetchPublicSharedView(publicViewKey)
+      .then((res) => {
+        if (cancelled) return;
+        if (!res) {
+          showToast('Публичный снимок не найден или был удалён владельцем.');
+          setSyncStatus('Снимок не найден');
+          setPublicViewKey('');
+          setPublicViewMeta(null);
+          return;
+        }
+        isPublicViewReadOnlyRef.current = true;
+        setActiveCloudId(null);
+        setPageConflicts([]);
+        setPublicViewMeta({
+          shareKey: publicViewKey,
+          updatedAtMs: res.updatedAtMs,
+          publishedAtMs: res.publishedAtMs,
+        });
+        setHasActiveProject(true);
+        setShowStartScreen(false);
+        setActivePageNumber(1);
+        updateProjectWithHistory(() => res.project, { resetStack: true });
+        setSyncStatus('Публичный снимок (только чтение)');
+      })
+      .catch(() => {
+        if (!cancelled) {
+          showToast('Не удалось загрузить публичный снимок. Проверьте ссылку и подключение к сети.');
+          setPublicViewKey('');
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [publicViewKey, showToast, updateProjectWithHistory]);
+
   const currentCloudRole = useMemo<CollaboratorRole>(() => {
+    if (publicViewMeta) return 'viewer';
     if (!activeCloudId || !project.isCloud || !user) return 'owner';
     if (project.ownerId === user.uid) return 'owner';
     const liveMember = collaborators.find((m) => m.uid === user.uid);
@@ -466,19 +529,21 @@ function StudioApp() {
     const listSummary = cloudProjects.find((p) => p.id === activeCloudId);
     if (listSummary) return listSummary.role;
     return 'viewer';
-  }, [activeCloudId, project.isCloud, project.ownerId, user, collaborators, cloudProjects]);
+  }, [publicViewMeta, activeCloudId, project.isCloud, project.ownerId, user, collaborators, cloudProjects]);
 
   const currentCloudRoleRef = useRef<CollaboratorRole>(currentCloudRole);
   currentCloudRoleRef.current = currentCloudRole;
 
-  // Load owner-only invites whenever an owned cloud project is opened on the Projects tab
+  // Load owner-only invites and published snapshot info whenever an owned cloud project is opened on Projects tab
   useEffect(() => {
-    if (!authReady || !user || !activeCloudId || currentCloudRole !== 'owner') {
+    if (!authReady || !user || user.isAnonymous || !activeCloudId || currentCloudRole !== 'owner') {
       setProjectInvites([]);
+      setPublishedView(null);
       return;
     }
     let cancelled = false;
     setLoadingInvites(true);
+    setLoadingPublishedView(true);
     void listProjectInvites(activeCloudId)
       .then((list) => {
         if (!cancelled) setProjectInvites(list);
@@ -488,6 +553,16 @@ function StudioApp() {
       })
       .finally(() => {
         if (!cancelled) setLoadingInvites(false);
+      });
+    void listPublishedSharedViewsForProject(activeCloudId, user.uid)
+      .then((views) => {
+        if (!cancelled) setPublishedView(views[0] || null);
+      })
+      .catch(() => {
+        if (!cancelled) setPublishedView(null);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingPublishedView(false);
       });
     return () => {
       cancelled = true;
@@ -579,7 +654,7 @@ function StudioApp() {
   const localDraftTimerRef = useRef<number | null>(null);
 
   const persistCurrentLocalDraftNow = useCallback(() => {
-    if (!hasActiveProjectRef.current) return;
+    if (!hasActiveProjectRef.current || isPublicViewReadOnlyRef.current) return;
     const latestProj = currentProjectRef.current;
     userMutatedRecentRef.current = true;
     void requestPersistentStorage();
@@ -652,6 +727,8 @@ function StudioApp() {
       user?.uid || 'local',
       user?.displayName || 'А. Соколов'
     );
+    setPublicViewMeta(null);
+    setPublicViewKey('');
     setActiveCloudId(null);
     setPageConflicts([]);
     activateProject(demo, { isDemo: true, pageNumber: 5, resetStack: true, tab: 'manuscript' });
@@ -660,6 +737,8 @@ function StudioApp() {
 
   const handleOpenRecentProject = useCallback(
     (entry: RecentProjectEntry) => {
+      setPublicViewMeta(null);
+      setPublicViewKey('');
       setActiveCloudId(null);
       setPageConflicts([]);
       const reopened: ChapbookProject = {
@@ -1457,6 +1536,10 @@ function StudioApp() {
   // Handlers (strictly gated by active cloud role: owner / typesetter / editor / viewer)
   const handleUpdatePage = useCallback(
     (pageNumber: number, patch: Partial<ChapbookPage>) => {
+      if (isPublicViewReadOnlyRef.current) {
+        showToast('Публичный снимок открыт только для чтения. Нажмите «Сохранить себе копию», чтобы редактировать.');
+        return;
+      }
       const isStructuralPatch =
         'kind' in patch || 'illustration' in patch || 'style' in patch;
       if (activeCloudId) {
@@ -1501,6 +1584,10 @@ function StudioApp() {
 
   const handleUpdateProjectMeta = useCallback(
     (patch: { title?: string; author?: string }) => {
+      if (isPublicViewReadOnlyRef.current) {
+        showToast('Публичный снимок открыт только для чтения. Сохраните себе копию для правки.');
+        return;
+      }
       if (activeCloudId && !canEditLayoutSettings(currentCloudRoleRef.current)) {
         showToast('Изменять название и автора сборника может только «Верстальщик» или «Владелец».');
         return;
@@ -1519,6 +1606,10 @@ function StudioApp() {
 
   const handleUpdateSettings = useCallback(
     (patch: Partial<BookletSettings>) => {
+      if (isPublicViewReadOnlyRef.current) {
+        showToast('Публичный снимок открыт только для чтения. Сохраните себе копию для правки.');
+        return;
+      }
       if (activeCloudId && !canEditLayoutSettings(currentCloudRoleRef.current)) {
         showToast('Менять формат, поля и линии реза может только «Верстальщик» или «Владелец».');
         return;
@@ -1543,6 +1634,10 @@ function StudioApp() {
 
   const handleChangeSheetCount = useCallback(
     (rawSheets: number) => {
+      if (isPublicViewReadOnlyRef.current) {
+        showToast('Публичный снимок открыт только для чтения. Сохраните себе копию для правки.');
+        return;
+      }
       if (activeCloudId && !canEditLayoutSettings(currentCloudRoleRef.current)) {
         showToast('Менять число листов может только «Верстальщик» или «Владелец».');
         return;
@@ -1577,6 +1672,10 @@ function StudioApp() {
 
   const handleApplyBulkImport = useCallback(
     (nextProject: ChapbookProject, summaryText: string) => {
+      if (isPublicViewReadOnlyRef.current) {
+        showToast('Публичный снимок открыт только для чтения. Сохраните себе копию для импорта.');
+        return;
+      }
       if (activeCloudId && !canEditLayoutSettings(currentCloudRoleRef.current)) {
         showToast('Массовый импорт в облачный проект доступен только ролям «Верстальщик» и «Владелец».');
         return;
@@ -1613,6 +1712,10 @@ function StudioApp() {
 
   const handleApplyManuscript = useCallback(
     (nextProject: ChapbookProject, summaryText: string) => {
+      if (isPublicViewReadOnlyRef.current) {
+        showToast('Публичный снимок открыт только для чтения. Сохраните себе копию для правки.');
+        return;
+      }
       const prevCount = project.pages.length;
       if (activeCloudId) {
         const role = currentCloudRoleRef.current;
@@ -1783,6 +1886,10 @@ function StudioApp() {
 
   const handleRestoreSnapshot = useCallback(
     (snap: ProjectBackupSnapshot) => {
+      if (isPublicViewReadOnlyRef.current) {
+        showToast('Публичный снимок открыт только для чтения. Сохраните себе копию для отката снимков.');
+        return;
+      }
       if (activeCloudId && !canEditLayoutSettings(currentCloudRoleRef.current)) {
         showToast('Откат снимка в облачный проект доступен только ролям «Верстальщик» и «Владелец».');
         return;
@@ -1830,8 +1937,12 @@ function StudioApp() {
   }, []);
 
   const handleSaveCurrentToCloud = async () => {
-    if (!user) return;
+    if (!user || user.isAnonymous) {
+      throw new Error('Для сохранения своих проектов в облако нужен аккаунт Google.');
+    }
     const saved = await createCloudProject(project, user);
+    setPublicViewMeta(null);
+    setPublicViewKey('');
     updateProjectWithHistory(() => saved, { skipHistory: true });
     setRecentMirrorMeta(
       saved.id,
@@ -1853,10 +1964,11 @@ function StudioApp() {
     kind: InviteKind;
     role: ShareableRole;
     label: string;
+    allowAnonymous: boolean;
     maxUses: number;
     expiresAtMs: number | null;
   }): Promise<ProjectInvite> => {
-    if (!user || !activeCloudId) {
+    if (!user || user.isAnonymous || !activeCloudId) {
       throw new Error('NO_ACTIVE_CLOUD_PROJECT');
     }
     const created = await createProjectInvite(activeCloudId, opts, user.uid);
@@ -1874,6 +1986,42 @@ function StudioApp() {
     setProjectInvites((prev) =>
       prev.map((item) => (item.key === invite.key ? { ...item, enabled, updatedAtMs: Date.now() } : item))
     );
+  };
+
+  const handleToggleInviteAnonymous = async (invite: ProjectInvite, allowAnonymous: boolean) => {
+    if (!activeCloudId) return;
+    await updateProjectInvite(activeCloudId, invite.key, { allowAnonymous });
+    setProjectInvites((prev) =>
+      prev.map((item) =>
+        item.key === invite.key ? { ...item, allowAnonymous, updatedAtMs: Date.now() } : item
+      )
+    );
+  };
+
+  const handlePublishView = async (): Promise<PublishedSharedViewSummary> => {
+    if (!user || user.isAnonymous || !activeCloudId) {
+      throw new Error('NO_ACTIVE_CLOUD_PROJECT');
+    }
+    const summary = await publishPublicSharedView(project, user, publishedView?.shareKey);
+    setPublishedView(summary);
+    return summary;
+  };
+
+  const handleRotateView = async (
+    current: PublishedSharedViewSummary
+  ): Promise<PublishedSharedViewSummary> => {
+    if (!user || user.isAnonymous || !activeCloudId) {
+      throw new Error('NO_ACTIVE_CLOUD_PROJECT');
+    }
+    const fresh = await publishPublicSharedView(project, user);
+    await deletePublicSharedView(current.shareKey);
+    setPublishedView(fresh);
+    return fresh;
+  };
+
+  const handleDeleteView = async (shareKey: string) => {
+    await deletePublicSharedView(shareKey);
+    setPublishedView(null);
   };
 
   const handleRotateInvite = async (invite: ProjectInvite): Promise<ProjectInvite> => {
@@ -1914,6 +2062,8 @@ function StudioApp() {
     const result = await joinProjectWithInvite(projectId, inviteKey, user);
     clearInviteSecretFromUrl();
     setInviteParams({ projectId: '', code: '' });
+    setPublicViewMeta(null);
+    setPublicViewKey('');
     setHasActiveProject(true);
     setShowStartScreen(false);
     setActiveCloudId(projectId);
@@ -1923,7 +2073,70 @@ function StudioApp() {
     return result;
   };
 
+  const handleJoinAsGuest = async (
+    projectId: string,
+    inviteKey: string,
+    displayName: string
+  ) => {
+    const guestUser = await signInAnonymouslyAsGuest(displayName);
+    try {
+      const result = await joinProjectWithInvite(projectId, inviteKey, guestUser, displayName);
+      clearInviteSecretFromUrl();
+      setInviteParams({ projectId: '', code: '' });
+      setPublicViewMeta(null);
+      setPublicViewKey('');
+      setHasActiveProject(true);
+      setShowStartScreen(false);
+      setActiveCloudId(projectId);
+      setPageConflicts([]);
+      await refreshCloudList(guestUser.uid);
+      setActiveTab('manuscript');
+      return result;
+    } catch (err) {
+      await signOutUser().catch(() => {});
+      const rawMsg = err instanceof Error ? err.message : '';
+      if (rawMsg.includes('permission-denied') || rawMsg.includes('Missing or insufficient permissions')) {
+        throw new Error('ANON_INVITE_NOT_ALLOWED');
+      }
+      throw err;
+    }
+  };
+
+  const handleClonePublicViewLocally = () => {
+    if (!publicViewMeta) return;
+    const base = createEmptyChapbookProject(
+      project.title,
+      project.author || 'Автор',
+      project.settings.sheetCount,
+      user?.uid || 'local',
+      user?.displayName || project.author || 'Автор'
+    );
+    const cloned: ChapbookProject = {
+      ...project,
+      id: base.id,
+      ownerId: user?.uid || 'local',
+      ownerName: user?.displayName || 'Автор',
+      isCloud: false,
+      isShared: false,
+      updatedAtMs: Date.now(),
+    };
+    setPublicViewMeta(null);
+    setPublicViewKey('');
+    setActiveCloudId(null);
+    setPageConflicts([]);
+    activateProject(cloned, {
+      isDemo: false,
+      pageNumber: activePageNumber,
+      resetStack: true,
+      tab: activeTab,
+    });
+    setUrlHashSilently(`#${activeTab}`);
+    showToast('Локальная копия сохранена — теперь можно свободно редактировать.');
+  };
+
   const handleOpenCloudProject = (projectId: string) => {
+    setPublicViewMeta(null);
+    setPublicViewKey('');
     const mirror = recentProjectsRef.current.find(
       (r) => r.cloudProjectId === projectId && (!r.ownerUid || r.ownerUid === user?.uid)
     );
@@ -2032,6 +2245,8 @@ function StudioApp() {
             metaDirty,
             conflictCount: d.conflictCount,
             online,
+            role: currentCloudRoleRef.current,
+            isReadOnlyPublicView: isPublicViewReadOnlyRef.current,
           },
         };
       },
@@ -2222,6 +2437,11 @@ function StudioApp() {
   // Sync live URL #hash changes (Back/Forward or pasting a deep link into the address bar)
   useEffect(() => {
     const onHashChange = () => {
+      const viewKey = parsePublicViewFromHash(window.location.hash);
+      if (viewKey) {
+        setPublicViewKey(viewKey);
+        return;
+      }
       const invite = parseInviteFromHashOrSearch(window.location.hash, window.location.search);
       if (invite.projectId && invite.key) {
         setInviteParams({ projectId: invite.projectId, code: invite.key });
@@ -2699,8 +2919,33 @@ function StudioApp() {
         </div>
       )}
 
+      {/* Public Snapshot Banner (no login required, strictly read-only) */}
+      {publicViewMeta && (
+        <div className="shrink-0 px-4 sm:px-6 py-2 bg-[#2E7D6B]/12 border-b border-[#2E7D6B]/30 text-[11px] sm:text-xs text-[#1E5C4E] dark:text-[#86DAC4] flex flex-wrap items-center justify-between gap-2">
+          <span>
+            Публичный снимок (только чтение) · обновлён{' '}
+            {new Date(publicViewMeta.updatedAtMs).toLocaleString('ru-RU', {
+              day: '2-digit',
+              month: '2-digit',
+              hour: '2-digit',
+              minute: '2-digit',
+            })}
+            . Вход не требуется — доступны 3D, спуск полос и экспорт PDF/DOCX/HTML.
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleClonePublicViewLocally}
+              className="px-2.5 py-1 rounded-md bg-[#2E7D6B] text-white text-[11px] font-medium hover:bg-[#246657] cursor-pointer whitespace-nowrap"
+            >
+              Сохранить себе копию
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Subtle Cloud Role Notice for Reader / Text-Only Editor */}
-      {activeCloudId && project.isCloud && (currentCloudRole === 'viewer' || currentCloudRole === 'editor') && (
+      {!publicViewMeta && activeCloudId && project.isCloud && (currentCloudRole === 'viewer' || currentCloudRole === 'editor') && (
         <div className="shrink-0 px-4 sm:px-6 py-1.5 bg-[#4F6CD9]/10 border-b border-[#4F6CD9]/25 text-[11px] sm:text-xs text-[#2E4396] dark:text-[#A9BAF9] flex items-center justify-between gap-2">
           <span>
             {currentCloudRole === 'viewer'
@@ -2849,6 +3094,8 @@ function StudioApp() {
             currentCloudRole={currentCloudRole}
             projectInvites={projectInvites}
             loadingInvites={loadingInvites}
+            publishedView={publishedView}
+            loadingPublishedView={loadingPublishedView}
             syncStatus={syncStatus}
             snapshots={snapshots}
             initialJoinProjectId={inviteParams.projectId}
@@ -2868,6 +3115,8 @@ function StudioApp() {
                 user?.uid || 'local',
                 user?.displayName || author
               );
+              setPublicViewMeta(null);
+              setPublicViewKey('');
               setActiveCloudId(null);
               setPageConflicts([]);
               activateProject(fresh, { isDemo: false, pageNumber: 1, resetStack: true, tab: 'editor' });
@@ -2875,17 +3124,24 @@ function StudioApp() {
             onLoadDemoProject={handleOpenDemoProject}
             onOpenCloudProject={handleOpenCloudProject}
             onDeleteCloudProject={handleDeleteCloudProject}
+            onPublishView={handlePublishView}
+            onRotateView={handleRotateView}
+            onDeleteView={handleDeleteView}
             onCreateInvite={handleCreateInvite}
             onToggleInviteEnabled={handleToggleInviteEnabled}
+            onToggleInviteAnonymous={handleToggleInviteAnonymous}
             onRotateInvite={handleRotateInvite}
             onDeleteInvite={handleDeleteInvite}
             onChangeMemberRole={handleChangeMemberRole}
             onRemoveMember={handleRemoveMember}
             onInspectInvite={handleInspectInvite}
             onJoinSharedProject={handleJoinSharedProject}
+            onJoinAsGuest={handleJoinAsGuest}
             onOpenStandaloneExport={() => openExportModal('html')}
             onOpenBulkImport={() => setBulkImportOpen(true)}
             onImportJsonProject={(imported) => {
+              setPublicViewMeta(null);
+              setPublicViewKey('');
               setActiveCloudId(null);
               setPageConflicts([]);
               activateProject(imported, {

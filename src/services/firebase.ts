@@ -2,8 +2,10 @@ import { initializeApp } from 'firebase/app';
 import {
   getAuth,
   GoogleAuthProvider,
+  signInAnonymously,
   signInWithPopup,
   signOut,
+  updateProfile,
   type User,
 } from 'firebase/auth';
 import {
@@ -53,6 +55,7 @@ import {
 import {
   generateInviteLinkKey,
   generateManualOneTimeCode,
+  generatePublicViewKey,
   isValidCollaboratorRole,
   isValidInviteKeyFormat,
   isValidShareableRole,
@@ -61,6 +64,7 @@ import {
   type InviteKind,
   type InvitePreview,
   type ProjectInvite,
+  type PublishedSharedViewSummary,
   type ShareableRole,
 } from '../utils/collabRoles';
 
@@ -145,6 +149,21 @@ void testConnection();
 
 export async function signInWithGoogle(): Promise<User> {
   const result = await signInWithPopup(auth, googleProvider);
+  return result.user;
+}
+
+/**
+ * Signs in a guest collaborator via Firebase Anonymous Auth (no Google account required).
+ * Requires Anonymous provider to be enabled in Firebase Console.
+ */
+export async function signInAnonymouslyAsGuest(displayName: string): Promise<User> {
+  const cleanName = displayName.trim().slice(0, 80) || 'Гость';
+  const result = await signInAnonymously(auth);
+  try {
+    await updateProfile(result.user, { displayName: cleanName });
+  } catch {
+    // Profile displayName update is best-effort; caller also passes cleanName into member doc
+  }
   return result.user;
 }
 
@@ -308,6 +327,7 @@ function mapInviteDoc(id: string, d: Record<string, unknown>): ProjectInvite {
     role,
     label: String(d.label || ''),
     enabled: Boolean(d.enabled),
+    allowAnonymous: Boolean(d.allowAnonymous),
     maxUses: Number(d.maxUses || 0),
     usedCount: Number(d.usedCount || 0),
     expiresAtMs: toNullableMillis(d.expiresAt),
@@ -570,6 +590,7 @@ export interface CreateInviteOptions {
   kind: InviteKind;
   role: ShareableRole;
   label?: string;
+  allowAnonymous?: boolean;
   maxUses?: number; // 0 = unlimited for link; 1..10 for code (default 1)
   expiresAtMs?: number | null;
 }
@@ -585,6 +606,7 @@ export async function createProjectInvite(
       ? Math.round(clampNumber(opts.maxUses ?? 1, 1, 10))
       : Math.round(clampNumber(opts.maxUses ?? 0, 0, 50));
   const label = String(opts.label || '').trim().slice(0, 60);
+  const allowAnonymous = Boolean(opts.allowAnonymous);
   const expiresAt =
     typeof opts.expiresAtMs === 'number' && Number.isFinite(opts.expiresAtMs)
       ? Timestamp.fromMillis(opts.expiresAtMs)
@@ -598,6 +620,7 @@ export async function createProjectInvite(
       role: opts.role,
       label,
       enabled: true,
+      allowAnonymous,
       maxUses,
       usedCount: 0,
       expiresAt,
@@ -612,6 +635,7 @@ export async function createProjectInvite(
       role: opts.role,
       label,
       enabled: true,
+      allowAnonymous,
       maxUses,
       usedCount: 0,
       expiresAtMs: opts.expiresAtMs ?? null,
@@ -630,6 +654,7 @@ export async function updateProjectInvite(
   patch: Partial<{
     label: string;
     enabled: boolean;
+    allowAnonymous: boolean;
     maxUses: number;
     expiresAtMs: number | null;
   }>
@@ -641,6 +666,7 @@ export async function updateProjectInvite(
   };
   if (patch.label !== undefined) payload.label = patch.label.trim().slice(0, 60);
   if (patch.enabled !== undefined) payload.enabled = Boolean(patch.enabled);
+  if (patch.allowAnonymous !== undefined) payload.allowAnonymous = Boolean(patch.allowAnonymous);
   if (patch.maxUses !== undefined) payload.maxUses = Math.round(clampNumber(patch.maxUses, 0, 50));
   if (patch.expiresAtMs !== undefined) {
     payload.expiresAt =
@@ -701,6 +727,7 @@ export async function rotateProjectInvite(
       role: oldInvite.role,
       label: oldInvite.label,
       enabled: true,
+      allowAnonymous: Boolean(oldInvite.allowAnonymous),
       maxUses,
       usedCount: 0,
       expiresAt: nextExpiresAtMs !== null ? Timestamp.fromMillis(nextExpiresAtMs) : null,
@@ -717,6 +744,7 @@ export async function rotateProjectInvite(
       role: oldInvite.role,
       label: oldInvite.label,
       enabled: true,
+      allowAnonymous: Boolean(oldInvite.allowAnonymous),
       maxUses,
       usedCount: 0,
       expiresAtMs: nextExpiresAtMs,
@@ -755,6 +783,7 @@ export async function inspectProjectInvite(
       role: inv.role,
       label: inv.label,
       enabled: inv.enabled,
+      allowAnonymous: Boolean(inv.allowAnonymous),
       maxUses: inv.maxUses,
       usedCount: inv.usedCount,
       expiresAtMs: inv.expiresAtMs,
@@ -775,7 +804,8 @@ export async function inspectProjectInvite(
 export async function joinProjectWithInvite(
   projectId: string,
   rawInviteKey: string,
-  user: User
+  user: User,
+  displayNameOverride?: string
 ): Promise<{ role: ShareableRole; upgraded: boolean }> {
   const cleanId = projectId.trim();
   const cleanKey = normalizeInviteKey(rawInviteKey);
@@ -784,9 +814,9 @@ export async function joinProjectWithInvite(
   }
 
   const uid = user.uid;
-  const displayName = (user.displayName || 'Участник').slice(0, 80);
+  const displayName = (displayNameOverride?.trim() || user.displayName || (user.isAnonymous ? 'Гость' : 'Участник')).slice(0, 80);
 
-  // 1. Validate invite via exact-key read (rules enforce enabled, unexpired, unused)
+  // 1. Validate invite via exact-key read (rules enforce enabled, unexpired, unused, allowAnonymous)
   const preview = await inspectProjectInvite(cleanId, cleanKey);
 
   // 2. Check if user is already a member (to handle role upgrade vs initial join)
@@ -824,7 +854,7 @@ export async function joinProjectWithInvite(
         updatedAt: serverTimestamp(),
       });
     } else {
-      batch.set(memberRef, {
+      const memberDoc: Record<string, unknown> = {
         uid,
         displayName,
         role: preview.role,
@@ -832,7 +862,11 @@ export async function joinProjectWithInvite(
         color: pickCollaboratorColor(uid),
         joinedAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
-      });
+      };
+      if (user.isAnonymous) {
+        memberDoc.isGuest = true;
+      }
+      batch.set(memberRef, memberDoc);
     }
 
     batch.set(membershipRef, {
@@ -923,6 +957,26 @@ export async function updateCollaboratorActivePage(
 export async function deleteCloudProjectById(projectId: string): Promise<void> {
   const path = `projects/${projectId}`;
   try {
+    // Clean up any published read-only snapshots owned by this user for this project
+    const currentUid = auth.currentUser?.uid;
+    if (currentUid) {
+      try {
+        const viewsSnap = await getDocs(
+          query(
+            collection(db, 'sharedViews'),
+            where('ownerId', '==', currentUid),
+            where('projectId', '==', projectId),
+            limit(10)
+          )
+        );
+        for (const viewDoc of viewsSnap.docs) {
+          await deletePublicSharedView(viewDoc.id);
+        }
+      } catch {
+        // Proceed with project deletion even if snapshot cleanup fails
+      }
+    }
+
     const cleanupBatch = writeBatch(db);
     let pendingOps = 0;
 
@@ -950,6 +1004,196 @@ export async function deleteCloudProjectById(projectId: string): Promise<void> {
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
+}
+
+// --- Unauthenticated Read-Only Published Snapshots (/sharedViews/{shareKey}) ---
+
+export async function listPublishedSharedViewsForProject(
+  projectId: string,
+  ownerUid: string
+): Promise<PublishedSharedViewSummary[]> {
+  const path = 'sharedViews';
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, path),
+        where('ownerId', '==', ownerUid),
+        where('projectId', '==', projectId),
+        limit(10)
+      )
+    );
+    const items: PublishedSharedViewSummary[] = [];
+    snap.forEach((docSnap) => {
+      const d = docSnap.data();
+      items.push({
+        shareKey: String(d.shareKey || docSnap.id),
+        projectId: String(d.projectId || projectId),
+        ownerId: String(d.ownerId || ownerUid),
+        title: String(d.title || 'Без названия'),
+        author: String(d.author || ''),
+        pageCount: Number(d.pageCount || 4),
+        publishedAtMs: toMillis(d.publishedAt),
+        updatedAtMs: toMillis(d.updatedAt),
+      });
+    });
+    return items.sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+/**
+ * Creates or refreshes an unauthenticated read-only published snapshot.
+ * Pages are written into `/sharedViews/{shareKey}/pages/{pageId}` to avoid the 1MB doc limit.
+ */
+export async function publishPublicSharedView(
+  project: ChapbookProject,
+  ownerUser: User,
+  existingShareKey?: string
+): Promise<PublishedSharedViewSummary> {
+  const shareKey = existingShareKey ? normalizeInviteKey(existingShareKey) : generatePublicViewKey();
+  const viewPath = `sharedViews/${shareKey}`;
+  const pagesPath = `${viewPath}/pages`;
+  const uid = ownerUser.uid;
+  const cleanSettings = sanitizeSettingsForFirestore(project.settings);
+  const title = (project.title.trim() || 'Без названия').slice(0, 120);
+  const subtitle = String(project.subtitle || '').slice(0, 180);
+  const author = String(project.author || '').slice(0, 100);
+  const ownerName = (ownerUser.displayName || project.ownerName || 'Автор').slice(0, 80);
+  const pageCount = Math.round(clampNumber(project.pages.length, 4, 100));
+
+  try {
+    if (existingShareKey) {
+      await updateDoc(doc(db, viewPath), {
+        title,
+        subtitle,
+        author,
+        ownerName,
+        settings: cleanSettings,
+        pageCount,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(doc(db, viewPath), {
+        shareKey,
+        projectId: project.id,
+        ownerId: uid,
+        title,
+        subtitle,
+        author,
+        ownerName,
+        settings: cleanSettings,
+        pageCount,
+        publishedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    // Write snapshot pages and prune removed trailing pages
+    const existingPages = existingShareKey
+      ? await getDocs(query(collection(db, pagesPath), limit(100)))
+      : null;
+    const validIds = new Set(project.pages.map((p) => `page_${p.pageNumber}`));
+    const batch = writeBatch(db);
+    for (const page of project.pages) {
+      batch.set(doc(db, `${pagesPath}/page_${page.pageNumber}`), sanitizePagePayload(page, uid));
+    }
+    if (existingPages) {
+      existingPages.forEach((pSnap) => {
+        if (!validIds.has(pSnap.id)) {
+          batch.delete(pSnap.ref);
+        }
+      });
+    }
+    await batch.commit();
+
+    const now = Date.now();
+    return {
+      shareKey,
+      projectId: project.id,
+      ownerId: uid,
+      title,
+      author,
+      pageCount,
+      publishedAtMs: now,
+      updatedAtMs: now,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, viewPath);
+  }
+}
+
+export async function deletePublicSharedView(shareKey: string): Promise<void> {
+  const cleanKey = normalizeInviteKey(shareKey);
+  const viewPath = `sharedViews/${cleanKey}`;
+  const pagesPath = `${viewPath}/pages`;
+  try {
+    try {
+      const snap = await getDocs(query(collection(db, pagesPath), limit(100)));
+      if (!snap.empty) {
+        const batch = writeBatch(db);
+        snap.forEach((docSnap) => batch.delete(docSnap.ref));
+        await batch.commit();
+      }
+    } catch {
+      // Proceed to delete parent even if subcollection read fails
+    }
+    await deleteDoc(doc(db, viewPath));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, viewPath);
+  }
+}
+
+export async function fetchPublicSharedView(
+  rawShareKey: string
+): Promise<{ project: ChapbookProject; updatedAtMs: number; publishedAtMs: number } | null> {
+  const shareKey = normalizeInviteKey(rawShareKey);
+  if (!/^[A-Z0-9]{22,40}$/.test(shareKey)) {
+    return null;
+  }
+  const viewPath = `sharedViews/${shareKey}`;
+  const pagesPath = `${viewPath}/pages`;
+  const viewSnap = await getDocFromServer(doc(db, viewPath));
+  if (!viewSnap.exists()) {
+    return null;
+  }
+  const d = viewSnap.data();
+  const pagesSnap = await getDocs(query(collection(db, pagesPath), limit(100)));
+  const pages: ChapbookPage[] = [];
+  pagesSnap.forEach((docSnap) => {
+    const pd = docSnap.data();
+    pages.push({
+      pageNumber: Number(pd.pageNumber || 1),
+      kind: pd.kind || 'poem',
+      title: String(pd.title || ''),
+      epigraph: String(pd.epigraph || ''),
+      body: String(pd.body || ''),
+      footerNote: String(pd.footerNote || ''),
+      style: pd.style || {},
+      illustration: pd.illustration ? sanitizePageIllustration(pd.illustration, 220000) : null,
+      updatedAtMs: toMillis(pd.updatedAt),
+      updatedBy: String(pd.updatedBy || ''),
+    });
+  });
+  pages.sort((a, b) => a.pageNumber - b.pageNumber);
+  return {
+    project: {
+      id: `shared_${shareKey.slice(0, 12).toLowerCase()}`,
+      title: String(d.title || 'Без названия'),
+      subtitle: String(d.subtitle || ''),
+      author: String(d.author || ''),
+      ownerId: String(d.ownerId || ''),
+      ownerName: String(d.ownerName || ''),
+      shareCode: 'PUBLICVIEW',
+      isShared: true,
+      settings: d.settings as BookletSettings,
+      pages,
+      isCloud: false,
+      updatedAtMs: toMillis(d.updatedAt),
+    },
+    publishedAtMs: toMillis(d.publishedAt),
+    updatedAtMs: toMillis(d.updatedAt),
+  };
 }
 
 export type CloudSnapshotResult =
@@ -1121,6 +1365,7 @@ export function subscribeToLiveCloudProject(
           uid: String(d.uid || docSnap.id),
           displayName: String(d.displayName || 'Участник'),
           role,
+          isGuest: Boolean(d.isGuest),
           activePageNumber: Number(d.activePageNumber || 1),
           color: String(d.color || '#C85A32'),
           updatedAtMs: toMillis(d.updatedAt),

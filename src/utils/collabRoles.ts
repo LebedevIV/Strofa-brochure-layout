@@ -8,6 +8,7 @@ export interface ProjectInvite {
   role: ShareableRole;
   label: string;
   enabled: boolean;
+  allowAnonymous?: boolean; // true = guests may redeem via Firebase Anonymous Auth (no Google account)
   maxUses: number; // 0 = unlimited, 1..50 = bounded
   usedCount: number;
   expiresAtMs: number | null; // null = never expires
@@ -23,9 +24,21 @@ export interface InvitePreview {
   role: ShareableRole;
   label: string;
   enabled: boolean;
+  allowAnonymous: boolean;
   maxUses: number;
   usedCount: number;
   expiresAtMs: number | null;
+}
+
+export interface PublishedSharedViewSummary {
+  shareKey: string;
+  projectId: string;
+  ownerId: string;
+  title: string;
+  author: string;
+  pageCount: number;
+  publishedAtMs: number;
+  updatedAtMs: number;
 }
 
 export const SHAREABLE_ROLES: readonly ShareableRole[] = ['viewer', 'editor', 'typesetter'];
@@ -168,6 +181,37 @@ export function buildInviteUrl(
   const hash = buildInviteFragmentHash(projectId, inviteKey);
   if (!loc || !loc.origin || loc.origin === 'null') return hash;
   return `${loc.origin}${loc.pathname || '/'}${hash}`;
+}
+
+/** 26 chars × 5 bits = 130 bits of CSPRNG entropy for unauthenticated read-only snapshot URLs. */
+export function generatePublicViewKey(): string {
+  return randomBase32(26);
+}
+
+/**
+ * Builds a fragment-based public read-only snapshot hash (`#view?key=<secret>`).
+ * Using `#fragment` keeps the snapshot key out of HTTP requests and Referer headers.
+ */
+export function buildPublicViewFragmentHash(shareKey: string): string {
+  return `#view?key=${encodeURIComponent(normalizeInviteKey(shareKey))}`;
+}
+
+export function buildPublicViewUrl(
+  shareKey: string,
+  loc?: { origin?: string; pathname?: string }
+): string {
+  const hash = buildPublicViewFragmentHash(shareKey);
+  if (!loc || !loc.origin || loc.origin === 'null') return hash;
+  return `${loc.origin}${loc.pathname || '/'}${hash}`;
+}
+
+export function parsePublicViewFromHash(rawHash: string | null | undefined): string {
+  if (!rawHash) return '';
+  const match = rawHash.trim().match(/^#\/?view\?(.*)$/i);
+  if (!match) return '';
+  const sp = new URLSearchParams(match[1]);
+  const key = normalizeInviteKey(sp.get('key') || '');
+  return /^[A-Z0-9]{22,40}$/.test(key) ? key : '';
 }
 
 export interface ParsedInviteParams {

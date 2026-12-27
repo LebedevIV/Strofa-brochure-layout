@@ -162,6 +162,10 @@
         "enabled": {
           "type": "boolean"
         },
+        "allowAnonymous": {
+          "type": "boolean",
+          "description": "When true, guests may redeem this invite via Firebase Anonymous Auth without a Google account."
+        },
         "maxUses": {
           "type": "integer"
         },
@@ -219,6 +223,10 @@
         "role": {
           "type": "string",
           "enum": ["owner", "typesetter", "editor", "viewer"]
+        },
+        "isGuest": {
+          "type": "boolean",
+          "description": "True when the collaborator joined via Firebase Anonymous Auth without a verified Google account."
         },
         "inviteCode": {
           "type": "string",
@@ -290,6 +298,76 @@
         }
       },
       "required": ["projectId", "title", "role", "joinedAt", "updatedAt"]
+    },
+    "PublicSharedView": {
+      "title": "PublicSharedView",
+      "description": "Owner-published read-only snapshot accessible without login by exact 26-char CSPRNG shareKey (~130 bits). Pages are stored in a subcollection to avoid Firestore's 1MB document limit.",
+      "type": "object",
+      "properties": {
+        "shareKey": {
+          "type": "string",
+          "minLength": 22,
+          "maxLength": 40,
+          "pattern": "^[A-Z0-9]+$"
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "subtitle": {
+          "type": "string",
+          "maxLength": 180
+        },
+        "author": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "ownerName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "settings": {
+          "type": "object",
+          "description": "Snapshot copy of BookletSettings."
+        },
+        "pageCount": {
+          "type": "integer"
+        },
+        "publishedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "shareKey",
+        "projectId",
+        "ownerId",
+        "title",
+        "subtitle",
+        "author",
+        "ownerName",
+        "settings",
+        "pageCount",
+        "publishedAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -312,6 +390,14 @@
     "/users/{userId}/memberships/{projectId}": {
       "schema": { "$ref": "#/entities/UserProjectRef" },
       "description": "User's private list of shared chapbook project references."
+    },
+    "/sharedViews/{shareKey}": {
+      "schema": { "$ref": "#/entities/PublicSharedView" },
+      "description": "Published read-only snapshots readable without sign-in strictly by exact unguessable shareKey."
+    },
+    "/sharedViews/{shareKey}/pages/{pageId}": {
+      "schema": { "$ref": "#/entities/ChapbookPage" },
+      "description": "Snapshot page documents for a published read-only view."
     }
   }
 }

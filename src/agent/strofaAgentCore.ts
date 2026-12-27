@@ -38,6 +38,7 @@ import {
   type A4SheetCellInput,
 } from '../utils/pdfProjectArchive';
 import { CURRENT_CUT_LINE_STYLE_VERSION } from '../utils/cutLinePresets';
+import type { CollaboratorRole } from '../utils/collabRoles';
 import {
   AGENT_TOOL_DEFINITIONS,
   buildAgentManifest,
@@ -65,6 +66,8 @@ export interface AgentSyncSummary {
   metaDirty: boolean;
   conflictCount: number;
   online: boolean;
+  role?: CollaboratorRole;
+  isReadOnlyPublicView?: boolean;
 }
 
 export interface StrofaAgentHost {
@@ -119,7 +122,13 @@ export interface AgentCallFailure {
   ok: false;
   tool: string;
   error: {
-    code: 'UNKNOWN_TOOL' | 'INVALID_ARGS' | 'NOT_FOUND' | 'EXECUTION_ERROR';
+    code:
+      | 'UNKNOWN_TOOL'
+      | 'INVALID_ARGS'
+      | 'NOT_FOUND'
+      | 'READ_ONLY'
+      | 'FORBIDDEN_ROLE'
+      | 'EXECUTION_ERROR';
     message: string;
   };
 }
@@ -194,14 +203,22 @@ function summarizeProject(host: StrofaAgentHost): AgentStateSnapshot {
     canRedo: ui.canRedo,
     isCloud: ui.isCloud,
     isStandalone: ui.isStandalone,
-    sync: ui.sync ?? {
-      state: ui.isCloud ? 'synced' : 'local',
-      linkedToCloud: ui.isCloud,
-      dirtyPagesCount: 0,
-      metaDirty: false,
-      conflictCount: 0,
-      online: true,
-    },
+    sync: ui.sync
+      ? {
+          ...ui.sync,
+          role: ui.sync.role ?? 'owner',
+          isReadOnlyPublicView: Boolean(ui.sync.isReadOnlyPublicView),
+        }
+      : {
+          state: ui.isCloud ? 'synced' : 'local',
+          linkedToCloud: ui.isCloud,
+          dirtyPagesCount: 0,
+          metaDirty: false,
+          conflictCount: 0,
+          online: true,
+          role: 'owner',
+          isReadOnlyPublicView: false,
+        },
     project: {
       id: project.id,
       title: project.title,
@@ -258,6 +275,49 @@ export function createStrofaAgentController(host: StrofaAgentHost): StrofaAgentC
 
     try {
       const project = host.getProject();
+      const uiSync = host.getUiState().sync;
+      const activeRole: CollaboratorRole = uiSync?.role ?? 'owner';
+      const isPublicViewReadOnly = Boolean(uiSync?.isReadOnlyPublicView);
+
+      const checkWritePermission = (
+        requiresLayoutRole: boolean,
+        customForbiddenMessage?: string
+      ): AgentCallFailure | null => {
+        if (isPublicViewReadOnly) {
+          return {
+            ok: false,
+            tool: toolName,
+            error: {
+              code: 'READ_ONLY',
+              message:
+                'Public read-only snapshot (#view) cannot be modified. Save a local copy first to edit.',
+            },
+          };
+        }
+        if (activeRole === 'viewer') {
+          return {
+            ok: false,
+            tool: toolName,
+            error: {
+              code: 'READ_ONLY',
+              message: 'Current collaborator role "viewer" has read-only access.',
+            },
+          };
+        }
+        if (requiresLayoutRole && activeRole === 'editor') {
+          return {
+            ok: false,
+            tool: toolName,
+            error: {
+              code: 'FORBIDDEN_ROLE',
+              message:
+                customForbiddenMessage ||
+                'Role "editor" can only edit page text (title, epigraph, body, footerNote); layout and structure require "typesetter" or "owner".',
+            },
+          };
+        }
+        return null;
+      };
 
       switch (toolName) {
         case 'get_format_catalog': {
@@ -446,6 +506,11 @@ export function createStrofaAgentController(host: StrofaAgentHost): StrofaAgentC
         }
 
         case 'create_project': {
+          const denied = checkWritePermission(
+            true,
+            'Creating or replacing the active workspace project requires "typesetter" or "owner" role.'
+          );
+          if (denied) return denied;
           const mode = args.mode as 'empty' | 'demo';
           const title = typeof args.title === 'string' && args.title.trim() ? args.title.trim() : 'Новый сборник';
           const author = typeof args.author === 'string' && args.author.trim() ? args.author.trim() : 'Автор';
@@ -461,6 +526,8 @@ export function createStrofaAgentController(host: StrofaAgentHost): StrofaAgentC
         }
 
         case 'update_project_meta': {
+          const denied = checkWritePermission(true);
+          if (denied) return denied;
           const patch: { title?: string; author?: string } = {};
           if (typeof args.title === 'string') patch.title = args.title;
           if (typeof args.author === 'string') patch.author = args.author;
@@ -476,6 +543,8 @@ export function createStrofaAgentController(host: StrofaAgentHost): StrofaAgentC
         }
 
         case 'set_format': {
+          const denied = checkWritePermission(true);
+          if (denied) return denied;
           const formatId = args.formatId as PaperFormatId;
           const applyRecommended = args.applyRecommended !== false;
           const preset = PAPER_FORMATS.find((f) => f.id === formatId);
@@ -522,6 +591,8 @@ export function createStrofaAgentController(host: StrofaAgentHost): StrofaAgentC
         }
 
         case 'set_sheet_count': {
+          const denied = checkWritePermission(true);
+          if (denied) return denied;
           const sheetCount = args.sheetCount as number;
           host.changeSheetCount(sheetCount);
           return {
@@ -532,6 +603,12 @@ export function createStrofaAgentController(host: StrofaAgentHost): StrofaAgentC
         }
 
         case 'update_page': {
+          const isChangingKind = typeof args.kind === 'string';
+          const denied = checkWritePermission(
+            isChangingKind,
+            'Role "editor" cannot change page kind; only title, epigraph, body, and footerNote are allowed.'
+          );
+          if (denied) return denied;
           const pageNumber = args.pageNumber as number;
           const exists = project.pages.some((p) => p.pageNumber === pageNumber);
           if (!exists) {
@@ -566,6 +643,8 @@ export function createStrofaAgentController(host: StrofaAgentHost): StrofaAgentC
         }
 
         case 'set_page_style': {
+          const denied = checkWritePermission(true);
+          if (denied) return denied;
           const pageNumber = args.pageNumber as number;
           const page = project.pages.find((p) => p.pageNumber === pageNumber);
           if (!page) {
@@ -598,6 +677,8 @@ export function createStrofaAgentController(host: StrofaAgentHost): StrofaAgentC
         }
 
         case 'update_booklet_settings': {
+          const denied = checkWritePermission(true);
+          if (denied) return denied;
           const patch = { ...args } as Partial<BookletSettings>;
           if (Object.keys(patch).length === 0) {
             return {
@@ -618,6 +699,8 @@ export function createStrofaAgentController(host: StrofaAgentHost): StrofaAgentC
         }
 
         case 'import_manuscript': {
+          const denied = checkWritePermission(true);
+          if (denied) return denied;
           const rawText = args.rawText as string;
           const mode = args.mode === 'append' ? 'append' : 'replace';
           const dryRun = args.dryRun === true;

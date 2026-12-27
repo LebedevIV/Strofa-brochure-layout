@@ -121,7 +121,7 @@ function createMockHost() {
 test('agent manifest defines 19 unique validated tools with strict safety guarantees', () => {
   const manifest = buildAgentManifest();
   assert.equal(manifest.protocol, STROFA_AGENT_PROTOCOL);
-  assert.equal(manifest.version, '1.3.0');
+  assert.equal(manifest.version, '1.4.0');
   assert.equal(manifest.tools.length, 19);
   assert.equal(manifest.safety.noEval, true);
   assert.equal(manifest.safety.cloudDestructiveActionsExcluded, true);
@@ -560,4 +560,98 @@ test('AGENTS.md and AAIF SKILL.md files exist and follow agentskills.io frontmat
     assert.ok(/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name) && name.length <= 64);
     assert.ok(desc.length > 20 && desc.length <= 1024);
   }
+});
+
+test('controller exposes sync.role / isReadOnlyPublicView and enforces READ_ONLY / FORBIDDEN_ROLE', async () => {
+  const { host, getProject } = createMockHost();
+  let role: 'owner' | 'typesetter' | 'editor' | 'viewer' = 'viewer';
+  let isReadOnlyPublicView = false;
+
+  const roleHost: StrofaAgentHost = {
+    ...host,
+    getUiState: () => ({
+      ...host.getUiState(),
+      isCloud: true,
+      sync: {
+        state: 'synced',
+        linkedToCloud: true,
+        dirtyPagesCount: 0,
+        metaDirty: false,
+        conflictCount: 0,
+        online: true,
+        role,
+        isReadOnlyPublicView,
+      },
+    }),
+  };
+
+  const controller = createStrofaAgentController(roleHost);
+
+  // Viewer cannot mutate text or settings, but can read and export
+  const viewerState = controller.getState();
+  assert.equal(viewerState.sync.role, 'viewer');
+  assert.equal(viewerState.sync.isReadOnlyPublicView, false);
+
+  const viewerTextRes = await controller.call('update_page', { pageNumber: 5, title: 'Blocked' });
+  assert.equal(viewerTextRes.ok, false);
+  if (!viewerTextRes.ok) assert.equal(viewerTextRes.error.code, 'READ_ONLY');
+
+  const viewerFmtRes = await controller.call('set_format', { formatId: 'a6-half' });
+  assert.equal(viewerFmtRes.ok, false);
+  if (!viewerFmtRes.ok) assert.equal(viewerFmtRes.error.code, 'READ_ONLY');
+
+  const viewerExportRes = await controller.call('export_file', { format: 'smart-pdf', download: false });
+  assert.equal(viewerExportRes.ok, true);
+
+  // Public #view read-only snapshot blocks mutations even if role defaults to owner
+  role = 'owner';
+  isReadOnlyPublicView = true;
+  assert.equal(controller.getState().sync.isReadOnlyPublicView, true);
+  const pubRes = await controller.call('update_page', { pageNumber: 5, title: 'Blocked pub' });
+  assert.equal(pubRes.ok, false);
+  if (!pubRes.ok) assert.equal(pubRes.error.code, 'READ_ONLY');
+  const pubCreateRes = await controller.call('create_project', {
+    mode: 'empty',
+    title: 'New',
+    author: 'A',
+    formatId: 'a5-half',
+    sheetCount: 4,
+  });
+  assert.equal(pubCreateRes.ok, false);
+  if (!pubCreateRes.ok) assert.equal(pubCreateRes.error.code, 'READ_ONLY');
+
+  // Editor can update page text fields, but cannot change kind, style, format, sheets, settings, meta, or import
+  role = 'editor';
+  isReadOnlyPublicView = false;
+  const edTextOk = await controller.call('update_page', {
+    pageNumber: 5,
+    title: 'Правка редактора',
+    body: 'Новая строка',
+  });
+  assert.equal(edTextOk.ok, true);
+  assert.equal(getProject().pages.find((p) => p.pageNumber === 5)!.title, 'Правка редактора');
+
+  const edKindDenied = await controller.call('update_page', { pageNumber: 5, kind: 'blank' });
+  assert.equal(edKindDenied.ok, false);
+  if (!edKindDenied.ok) assert.equal(edKindDenied.error.code, 'FORBIDDEN_ROLE');
+
+  for (const [tool, args] of [
+    ['set_page_style', { pageNumber: 5, style: { marginTopMm: 15 } }],
+    ['set_format', { formatId: 'a6-half' }],
+    ['set_sheet_count', { sheetCount: 6 }],
+    ['update_booklet_settings', { cutLineGapPt: 1.5 }],
+    ['update_project_meta', { title: 'Nope' }],
+    ['import_manuscript', { rawText: 'Стих\nСтрока', mode: 'append', dryRun: true }],
+    ['create_project', { mode: 'empty', title: 'X', author: 'Y', formatId: 'a5-half', sheetCount: 4 }],
+  ] as const) {
+    const res = await controller.call(tool, args);
+    assert.equal(res.ok, false, `Expected ${tool} to be denied for editor`);
+    if (!res.ok) assert.equal(res.error.code, 'FORBIDDEN_ROLE', `Expected FORBIDDEN_ROLE for ${tool}`);
+  }
+
+  // Typesetter can edit layout & styles
+  role = 'typesetter';
+  const tsRes = await controller.call('update_booklet_settings', { cutLineGapPt: 1.1 });
+  assert.equal(tsRes.ok, true);
+  assert.equal(getProject().settings.cutLineGapPt, 1.1);
 });

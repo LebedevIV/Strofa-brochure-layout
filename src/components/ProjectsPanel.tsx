@@ -35,6 +35,7 @@ import {
   type InviteKind,
   type InvitePreview,
   type ProjectInvite,
+  type PublishedSharedViewSummary,
   type ShareableRole,
 } from '../utils/collabRoles';
 import { exportChapbookToDocx } from '../utils/docxExporter';
@@ -55,6 +56,8 @@ interface ProjectsPanelProps {
   currentCloudRole: CollaboratorRole;
   projectInvites: ProjectInvite[];
   loadingInvites: boolean;
+  publishedView: PublishedSharedViewSummary | null;
+  loadingPublishedView: boolean;
   syncStatus: string;
   snapshots: ProjectBackupSnapshot[];
   initialJoinProjectId?: string;
@@ -66,20 +69,26 @@ interface ProjectsPanelProps {
   onLoadDemoProject: () => void;
   onOpenCloudProject: (projectId: string) => void;
   onDeleteCloudProject: (projectId: string) => Promise<void>;
+  onPublishView: () => Promise<PublishedSharedViewSummary>;
+  onRotateView: (current: PublishedSharedViewSummary) => Promise<PublishedSharedViewSummary>;
+  onDeleteView: (shareKey: string) => Promise<void>;
   onCreateInvite: (opts: {
     kind: InviteKind;
     role: ShareableRole;
     label: string;
+    allowAnonymous: boolean;
     maxUses: number;
     expiresAtMs: number | null;
   }) => Promise<ProjectInvite>;
   onToggleInviteEnabled: (invite: ProjectInvite, enabled: boolean) => Promise<void>;
+  onToggleInviteAnonymous: (invite: ProjectInvite, allowAnonymous: boolean) => Promise<void>;
   onRotateInvite: (invite: ProjectInvite) => Promise<ProjectInvite>;
   onDeleteInvite: (inviteKey: string) => Promise<void>;
   onChangeMemberRole: (memberUid: string, role: ShareableRole) => Promise<void>;
   onRemoveMember: (memberUid: string) => Promise<void>;
   onInspectInvite: (projectId: string, inviteKey: string) => Promise<InvitePreview>;
   onJoinSharedProject: (projectId: string, inviteKey: string) => Promise<{ role: ShareableRole; upgraded: boolean }>;
+  onJoinAsGuest: (projectId: string, inviteKey: string, displayName: string) => Promise<{ role: ShareableRole; upgraded: boolean }>;
   onOpenStandaloneExport: () => void;
   onOpenBulkImport: () => void;
   onImportJsonProject: (imported: ChapbookProject) => void;
@@ -101,6 +110,8 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
   currentCloudRole,
   projectInvites,
   loadingInvites,
+  publishedView,
+  loadingPublishedView,
   syncStatus,
   snapshots,
   initialJoinProjectId = '',
@@ -112,14 +123,19 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
   onLoadDemoProject,
   onOpenCloudProject,
   onDeleteCloudProject,
+  onPublishView,
+  onRotateView,
+  onDeleteView,
   onCreateInvite,
   onToggleInviteEnabled,
+  onToggleInviteAnonymous,
   onRotateInvite,
   onDeleteInvite,
   onChangeMemberRole,
   onRemoveMember,
   onInspectInvite,
   onJoinSharedProject,
+  onJoinAsGuest,
   onOpenStandaloneExport,
   onOpenBulkImport,
   onImportJsonProject,
@@ -137,6 +153,7 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
 
   const [joinId, setJoinId] = useState(initialJoinProjectId);
   const [joinCode, setJoinCode] = useState(initialJoinCode);
+  const [guestName, setGuestName] = useState('');
   const [joinPreview, setJoinPreview] = useState<InvitePreview | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -272,6 +289,20 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
     setFeedback('Новый сборник создан и открыт в редакторе.');
   };
 
+  const formatJoinError = (err: unknown): string => {
+    const msg = err instanceof Error ? err.message : String(err || '');
+    if (msg === 'ALREADY_HAS_EQUAL_OR_HIGHER_ROLE') {
+      return 'У вас уже есть такая же или более высокая роль в этом проекте.';
+    }
+    if (msg.includes('operation-not-allowed') || msg.includes('admin-restricted-operation')) {
+      return 'Вход гостей (Anonymous Auth) ещё не включён в Firebase Console (Authentication → Sign-in method → Anonymous).';
+    }
+    if (msg === 'ANON_INVITE_NOT_ALLOWED') {
+      return 'Владелец открыл это приглашение только для входа через Google. Войдите через Google или попросите ссылку с доступом для гостей.';
+    }
+    return 'Не удалось подключиться. Проверьте ID проекта, ключ/код, срок действия и лимит активаций.';
+  };
+
   const handleJoinSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!joinId.trim() || !joinCode.trim()) {
@@ -291,11 +322,33 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
       setJoinCode('');
       setJoinPreview(null);
     } catch (err) {
-      if (err instanceof Error && err.message === 'ALREADY_HAS_EQUAL_OR_HIGHER_ROLE') {
-        setErrorText('У вас уже есть такая же или более высокая роль в этом проекте.');
-      } else {
-        setErrorText('Не удалось подключиться. Проверьте ID проекта, ключ/код, срок действия и лимит активаций.');
-      }
+      setErrorText(formatJoinError(err));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleGuestJoinClick = async () => {
+    if (!joinId.trim() || !joinCode.trim()) {
+      setErrorText('Сначала вставьте ссылку #join или укажите ID проекта и код.');
+      return;
+    }
+    const cleanName = guestName.trim();
+    if (!cleanName) {
+      setErrorText('Введите имя, чтобы владелец видел, кто редактирует проект.');
+      return;
+    }
+    setBusyAction('guest-join');
+    setErrorText(null);
+    try {
+      const result = await onJoinAsGuest(joinId.trim(), normalizeInviteKey(joinCode), cleanName);
+      setFeedback(`Вы вошли как гость «${cleanName}» с ролью «${ROLE_LABELS_RU[result.role]}».`);
+      setJoinId('');
+      setJoinCode('');
+      setGuestName('');
+      setJoinPreview(null);
+    } catch (err) {
+      setErrorText(formatJoinError(err));
     } finally {
       setBusyAction(null);
     }
@@ -319,15 +372,25 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
             {!authReady ? (
               <span className="text-xs text-[#6B6760] dark:text-[#9A9AA6]">Подключение…</span>
             ) : user ? (
-              <div className="flex items-center gap-3">
+              <div className="flex items-center gap-2.5 flex-wrap justify-end">
                 <div className="text-right">
                   <div className="text-xs font-semibold text-[#171717] dark:text-[#F4F4F2]">
-                    {user.displayName || 'Автор'}
+                    {user.isAnonymous ? `Гость: ${user.displayName || 'Участник'}` : user.displayName || 'Автор'}
                   </div>
                   <div className="text-[11px] text-[#6B6760] dark:text-[#8E8E98]">
                     {syncStatus}
                   </div>
                 </div>
+                {user.isAnonymous && (
+                  <button
+                    type="button"
+                    onClick={() => void onSignIn()}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg bg-[#C85A32] text-white hover:bg-[#B24B26] transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <LogIn className="w-3.5 h-3.5" />
+                    <span>Google</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => void onSignOut()}
@@ -422,7 +485,7 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
             </div>
             <p className="text-xs text-[#5C5952] dark:text-[#9E9EA8] leading-relaxed">
               {isLocalFileMode
-                ? 'Вы открыли автономную HTML-копию напрямую с устройства (file://). Весь редактор, 3D-буклет, спуск полос, справка и экспорт PDF/DOCX работают без интернета; облачный вход Google доступен при открытии по адресу https://.'
+                ? 'Вы открыли автономную HTML-копию напрямую с устройства (file://). Весь редактор, 3D-буклет, спуск полос, справка и экспорт PDF/DOCX работают без интернета; вход Google, совместный доступ (#join), гостевой вход и ссылки на снимки (#view) требуют адреса https:// и интернета. Для передачи сборника без сервера и интернета скачайте HTML-копию со встроенным проектом.'
                 : 'Выгрузите точную копию всей программы «Строфа» в один файл .html для работы без интернета, сохраните сборник в .docx / .json или откройте ранее экспортированный умный PDF.'}
             </p>
           </div>
@@ -594,7 +657,7 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
                 </p>
                 <button
                   type="button"
-                  disabled={!user || busyAction === 'save'}
+                  disabled={!user || user.isAnonymous || busyAction === 'save'}
                   onClick={async () => {
                     setBusyAction('save');
                     setErrorText(null);
@@ -611,8 +674,8 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
                 >
                   <Cloud className="w-3.5 h-3.5" />
                   <span>
-                    {!user
-                      ? 'Войдите через Google, чтобы сохранить'
+                    {!user || user.isAnonymous
+                      ? 'Для сохранения в облако нужен аккаунт Google'
                       : busyAction === 'save'
                         ? 'Сохранение…'
                         : 'Сохранить в облако'}
@@ -627,8 +690,14 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
                 invites={projectInvites}
                 loadingInvites={loadingInvites}
                 collaborators={collaborators}
+                publishedView={publishedView}
+                loadingPublishedView={loadingPublishedView}
+                onPublishView={onPublishView}
+                onRotateView={onRotateView}
+                onDeleteView={onDeleteView}
                 onCreateInvite={onCreateInvite}
                 onToggleInviteEnabled={onToggleInviteEnabled}
+                onToggleInviteAnonymous={onToggleInviteAnonymous}
                 onRotateInvite={onRotateInvite}
                 onDeleteInvite={onDeleteInvite}
                 onChangeMemberRole={onChangeMemberRole}
@@ -749,10 +818,39 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
                 <div className="p-3 rounded-lg border border-[#2E7D6B]/30 bg-[#2E7D6B]/10 text-xs space-y-1">
                   <div className="font-medium text-[#206656] dark:text-[#7CD3BE]">
                     Приглашение активно · роль: {ROLE_LABELS_RU[joinPreview.role]}
+                    {joinPreview.allowAnonymous ? ' · без Google разрешено' : ' · нужен Google'}
                   </div>
                   <div className="text-[11px] text-[#3A3731] dark:text-[#C8C8D2]">
                     {ROLE_SHORT_DESCRIPTIONS_RU[joinPreview.role]}
                     {joinPreview.kind === 'code' ? ` (код ${formatManualCode(joinPreview.key)})` : ''}
+                  </div>
+                </div>
+              )}
+
+              {!user && (
+                <div className="p-3 rounded-lg border border-[#E4E0D6] dark:border-[#272732] bg-[#F4F2EC] dark:bg-[#191920] space-y-2">
+                  <div className="text-[11px] text-[#4A4741] dark:text-[#C5C5CE] leading-snug">
+                    Если владелец включил гостевой доступ, можно войти без аккаунта Google — просто укажите имя:
+                  </div>
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                    <input
+                      type="text"
+                      value={guestName}
+                      onChange={(e) => setGuestName(e.target.value)}
+                      maxLength={80}
+                      placeholder="Ваше имя (например, Ольга)"
+                      aria-label="Имя гостя для входа без Google"
+                      className="flex-1 min-w-0 px-3 py-1.5 text-xs rounded-lg border border-[#DDD9CE] dark:border-[#2B2B34] bg-white dark:bg-[#131317]"
+                    />
+                    <button
+                      type="button"
+                      disabled={busyAction !== null || !joinId.trim() || !joinCode.trim()}
+                      onClick={() => void handleGuestJoinClick()}
+                      className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-lg bg-[#2E7D6B] text-white hover:bg-[#256657] disabled:opacity-45 transition-colors whitespace-nowrap cursor-pointer"
+                    >
+                      <UserPlus className="w-3.5 h-3.5" />
+                      <span>{busyAction === 'guest-join' ? 'Вход…' : 'Войти как гость'}</span>
+                    </button>
                   </div>
                 </div>
               )}
@@ -775,7 +873,7 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
                   <Copy className="w-3.5 h-3.5" />
                   <span>
                     {!user
-                      ? 'Войдите через Google для совместной работы'
+                      ? 'Войдите через Google или как гость'
                       : busyAction === 'join'
                         ? 'Подключение…'
                         : 'Присоединиться и открыть'}

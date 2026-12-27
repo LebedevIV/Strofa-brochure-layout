@@ -2,6 +2,8 @@ import React, { useMemo, useState } from 'react';
 import {
   Check,
   Copy,
+  Eye,
+  Globe,
   KeyRound,
   Link2,
   QrCode,
@@ -13,6 +15,7 @@ import {
 import type { CollaboratorPresence, CollaboratorRole } from '../types/chapbook';
 import {
   buildInviteUrl,
+  buildPublicViewUrl,
   computeExpiresAtMs,
   formatManualCode,
   isInviteActive,
@@ -22,6 +25,7 @@ import {
   type InviteKind,
   type InviteTtlPreset,
   type ProjectInvite,
+  type PublishedSharedViewSummary,
   type ShareableRole,
 } from '../utils/collabRoles';
 import { buildLocalQrMatrix } from '../utils/qrSvg';
@@ -76,14 +80,21 @@ interface ShareProjectSectionProps {
   invites: ProjectInvite[];
   loadingInvites: boolean;
   collaborators: CollaboratorPresence[];
+  publishedView: PublishedSharedViewSummary | null;
+  loadingPublishedView: boolean;
+  onPublishView: () => Promise<PublishedSharedViewSummary>;
+  onRotateView: (current: PublishedSharedViewSummary) => Promise<PublishedSharedViewSummary>;
+  onDeleteView: (shareKey: string) => Promise<void>;
   onCreateInvite: (opts: {
     kind: InviteKind;
     role: ShareableRole;
     label: string;
+    allowAnonymous: boolean;
     maxUses: number;
     expiresAtMs: number | null;
   }) => Promise<ProjectInvite>;
   onToggleInviteEnabled: (invite: ProjectInvite, enabled: boolean) => Promise<void>;
+  onToggleInviteAnonymous: (invite: ProjectInvite, allowAnonymous: boolean) => Promise<void>;
   onRotateInvite: (invite: ProjectInvite) => Promise<ProjectInvite>;
   onDeleteInvite: (inviteKey: string) => Promise<void>;
   onChangeMemberRole: (memberUid: string, role: ShareableRole) => Promise<void>;
@@ -99,8 +110,14 @@ export const ShareProjectSection: React.FC<ShareProjectSectionProps> = ({
   invites,
   loadingInvites,
   collaborators,
+  publishedView,
+  loadingPublishedView,
+  onPublishView,
+  onRotateView,
+  onDeleteView,
   onCreateInvite,
   onToggleInviteEnabled,
+  onToggleInviteAnonymous,
   onRotateInvite,
   onDeleteInvite,
   onChangeMemberRole,
@@ -114,8 +131,10 @@ export const ShareProjectSection: React.FC<ShareProjectSectionProps> = ({
   const [ttl, setTtl] = useState<InviteTtlPreset>('7d');
   const [label, setLabel] = useState('');
   const [oneTimeLink, setOneTimeLink] = useState(false);
+  const [allowAnonymous, setAllowAnonymous] = useState(false);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [expandedQrKey, setExpandedQrKey] = useState<string | null>(null);
+  const [showPublicQr, setShowPublicQr] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const copyText = async (text: string, markKey: string, notice: string) => {
@@ -148,6 +167,7 @@ export const ShareProjectSection: React.FC<ShareProjectSectionProps> = ({
         kind,
         role,
         label: label.trim() || `${ROLE_LABELS_RU[role]} (${kind === 'code' ? 'код' : 'ссылка'})`,
+        allowAnonymous,
         maxUses,
         expiresAtMs,
       });
@@ -187,6 +207,169 @@ export const ShareProjectSection: React.FC<ShareProjectSectionProps> = ({
           </span>
         )}
       </div>
+
+      {/* Owner: Unauthenticated Read-Only Published Snapshot */}
+      {isOwner && (
+        <div className="p-3.5 rounded-xl bg-[#FAF9F6] dark:bg-[#16161D] border border-[#DDD9CE] dark:border-[#272732] space-y-2.5">
+          <div className="flex items-start justify-between gap-2">
+            <div className="space-y-0.5 min-w-0">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-[#171717] dark:text-[#EDEDEA]">
+                <Globe className="w-3.5 h-3.5 text-[#2E7D6B] shrink-0" />
+                <span>Публичный снимок для просмотра (без входа)</span>
+              </div>
+              <p className="text-[11px] text-[#5C5952] dark:text-[#9A9AA8] leading-snug">
+                Открывается по секретной ссылке <span className="font-mono-tabular">#view?key=…</span> без аккаунта Google и без регистрации. Только чтение — обновляется вручную.
+              </p>
+            </div>
+            {loadingPublishedView && (
+              <span className="text-[10px] text-[#6B6760] shrink-0">Проверка…</span>
+            )}
+          </div>
+
+          {!publishedView ? (
+            <button
+              type="button"
+              disabled={busyKey === 'pub-create'}
+              onClick={async () => {
+                setBusyKey('pub-create');
+                try {
+                  await onPublishView();
+                  setShowPublicQr(true);
+                  onNotify('Публичный снимок опубликован — ссылку можно отправлять без регистрации.');
+                } catch {
+                  onError('Не удалось опубликовать снимок. Проверьте соединение и права доступа.');
+                } finally {
+                  setBusyKey(null);
+                }
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-[#2E7D6B] text-[#206656] dark:text-[#7CD3BE] hover:bg-[#2E7D6B]/10 disabled:opacity-50 transition-colors cursor-pointer"
+            >
+              <Eye className="w-3.5 h-3.5" />
+              <span>{busyKey === 'pub-create' ? 'Публикация…' : 'Опубликовать снимок'}</span>
+            </button>
+          ) : (() => {
+            const viewUrl = buildPublicViewUrl(publishedView.shareKey, {
+              origin: typeof window !== 'undefined' ? window.location.origin : '',
+              pathname: typeof window !== 'undefined' ? window.location.pathname : '/',
+            });
+            return (
+              <div className="space-y-2">
+                <div className="text-[11px] font-mono-tabular text-[#5C5952] dark:text-[#9A9AA8]">
+                  Обновлён:{' '}
+                  {new Date(publishedView.updatedAtMs).toLocaleString('ru-RU', {
+                    day: '2-digit',
+                    month: '2-digit',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })}{' '}
+                  · {publishedView.pageCount} стр.
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void copyText(
+                        viewUrl,
+                        'public-view-link',
+                        'Публичная ссылка (#view) скопирована — для просмотра вход не нужен.'
+                      )
+                    }
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[#DDD9CE] dark:border-[#2D2D38] bg-white dark:bg-[#131317] hover:border-[#2E7D6B] text-[11px] cursor-pointer"
+                  >
+                    {copiedKey === 'public-view-link' ? (
+                      <Check className="w-3 h-3 text-[#2E7D6B]" />
+                    ) : (
+                      <Link2 className="w-3 h-3" />
+                    )}
+                    <span>Ссылка</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowPublicQr((prev) => !prev)}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md border text-[11px] cursor-pointer ${
+                      showPublicQr
+                        ? 'border-[#2E7D6B] bg-[#2E7D6B]/12 text-[#206656] dark:text-[#7CD3BE]'
+                        : 'border-[#DDD9CE] dark:border-[#2D2D38] bg-white dark:bg-[#131317] hover:border-[#2E7D6B]'
+                    }`}
+                  >
+                    <QrCode className="w-3 h-3" />
+                    <span>{showPublicQr ? 'Скрыть QR' : 'QR-код'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={busyKey === 'pub-refresh'}
+                    onClick={async () => {
+                      setBusyKey('pub-refresh');
+                      try {
+                        await onPublishView();
+                        onNotify('Публичный снимок обновлён до текущей версии.');
+                      } catch {
+                        onError('Не удалось обновить снимок.');
+                      } finally {
+                        setBusyKey(null);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[#DDD9CE] dark:border-[#2D2D38] bg-white dark:bg-[#131317] hover:border-[#2E7D6B] text-[11px] cursor-pointer"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    <span>{busyKey === 'pub-refresh' ? 'Обновление…' : 'Обновить снимок'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={busyKey === 'pub-rotate'}
+                    onClick={async () => {
+                      setBusyKey('pub-rotate');
+                      try {
+                        await onRotateView(publishedView);
+                        onNotify('Ссылка снимка заменена — старая перестала работать.');
+                      } catch {
+                        onError('Не удалось сменить ссылку снимка.');
+                      } finally {
+                        setBusyKey(null);
+                      }
+                    }}
+                    title="Выпустить новую ссылку и отозвать старую"
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-[#DDD9CE] dark:border-[#2D2D38] bg-white dark:bg-[#131317] hover:border-[#C85A32] text-[11px] cursor-pointer"
+                  >
+                    <KeyRound className="w-3 h-3" />
+                    <span>Сменить</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={busyKey === 'pub-delete'}
+                    onClick={async () => {
+                      setBusyKey('pub-delete');
+                      try {
+                        await onDeleteView(publishedView.shareKey);
+                        setShowPublicQr(false);
+                        onNotify('Публичный снимок удалён.');
+                      } catch {
+                        onError('Не удалось удалить публичный снимок.');
+                      } finally {
+                        setBusyKey(null);
+                      }
+                    }}
+                    aria-label="Удалить публичный снимок"
+                    className="ml-auto p-1 rounded text-[#6B6760] hover:text-[#C43E2F] cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                {showPublicQr && (
+                  <div className="pt-1 flex justify-center">
+                    <LocalQrCode value={viewUrl} />
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+        </div>
+      )}
 
       {isOwner && (
         <form
@@ -267,17 +450,37 @@ export const ShareProjectSection: React.FC<ShareProjectSectionProps> = ({
             ))}
           </div>
 
-          {kind === 'link' && (
-            <label className="inline-flex items-center gap-2 text-[11px] text-[#4A4741] dark:text-[#C5C5CE] cursor-pointer select-none">
+          <div className="space-y-1.5">
+            {kind === 'link' && (
+              <label className="flex items-center gap-2 text-[11px] text-[#4A4741] dark:text-[#C5C5CE] cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={oneTimeLink}
+                  onChange={(e) => setOneTimeLink(e.target.checked)}
+                  className="accent-[#C85A32] w-3.5 h-3.5"
+                />
+                <span>Одноразовая ссылка / QR (только 1 вступление)</span>
+              </label>
+            )}
+            <label className="flex items-start gap-2 text-[11px] text-[#4A4741] dark:text-[#C5C5CE] cursor-pointer select-none">
               <input
                 type="checkbox"
-                checked={oneTimeLink}
-                onChange={(e) => setOneTimeLink(e.target.checked)}
-                className="accent-[#C85A32] w-3.5 h-3.5"
+                checked={allowAnonymous}
+                onChange={(e) => setAllowAnonymous(e.target.checked)}
+                className="accent-[#C85A32] w-3.5 h-3.5 mt-0.5 shrink-0"
               />
-              <span>Одноразовая ссылка / QR (только 1 вступление)</span>
+              <span>
+                Разрешить вход без аккаунта Google (гостевой вход по имени)
+              </span>
             </label>
-          )}
+            {allowAnonymous && (
+              <p className="text-[10.5px] text-[#8F4B16] dark:text-[#F0B27A] pl-5 leading-snug">
+                {role === 'typesetter'
+                  ? 'Для гостя-верстальщика рекомендуем короткий срок и одноразовый ключ. В Firebase Console должен быть включён провайдер Anonymous.'
+                  : 'Гость войдёт без Google, только по имени (нужно включить Anonymous в Firebase Console). При смене браузера его гостевая сессия создаётся заново.'}
+              </p>
+            )}
+          </div>
 
           <div className="flex items-center gap-2">
             <input
@@ -345,6 +548,15 @@ export const ShareProjectSection: React.FC<ShareProjectSectionProps> = ({
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${ROLE_BADGE_STYLE[inv.role]}`}>
                             {ROLE_LABELS_RU[inv.role]}
+                          </span>
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${
+                              inv.allowAnonymous
+                                ? 'bg-[#B36B1F]/12 text-[#8F4B16] dark:text-[#F0B27A]'
+                                : 'bg-black/5 dark:bg-white/10 text-[#5C5952] dark:text-[#A4A4B0]'
+                            }`}
+                          >
+                            {inv.allowAnonymous ? 'Без Google' : 'Только Google'}
                           </span>
                           <span className="font-medium truncate">
                             {inv.label || (inv.kind === 'code' ? 'Одноразовый код' : 'Ссылка и QR')}
@@ -441,6 +653,25 @@ export const ShareProjectSection: React.FC<ShareProjectSectionProps> = ({
 
                       <button
                         type="button"
+                        onClick={async () => {
+                          try {
+                            await onToggleInviteAnonymous(inv, !inv.allowAnonymous);
+                            onNotify(
+                              !inv.allowAnonymous
+                                ? 'Гостевой вход без Google включён для этого ключа.'
+                                : 'Для этого ключа теперь требуется аккаунт Google.'
+                            );
+                          } catch {
+                            onError('Не удалось обновить режим входа для ключа.');
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-[#DDD9CE] dark:border-[#2D2D38] bg-white dark:bg-[#131317] hover:border-[#C85A32] text-[11px] cursor-pointer"
+                      >
+                        <span>{inv.allowAnonymous ? 'Сделать Google' : 'Разрешить гостя'}</span>
+                      </button>
+
+                      <button
+                        type="button"
                         disabled={busyKey === `rot-${inv.key}`}
                         onClick={async () => {
                           setBusyKey(`rot-${inv.key}`);
@@ -516,6 +747,11 @@ export const ShareProjectSection: React.FC<ShareProjectSectionProps> = ({
                     {m.displayName}
                     {isSelf ? ' (вы)' : ''}
                   </span>
+                  {m.isGuest && (
+                    <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-[#B36B1F]/12 text-[#8F4B16] dark:text-[#F0B27A] shrink-0">
+                      Гость
+                    </span>
+                  )}
                   {!canManageThisMember && (
                     <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 ${ROLE_BADGE_STYLE[m.role]}`}>
                       {ROLE_LABELS_RU[m.role]}

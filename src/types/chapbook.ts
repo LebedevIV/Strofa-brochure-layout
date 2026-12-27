@@ -335,6 +335,7 @@ export interface CollaboratorPresence {
   uid: string;
   displayName: string;
   role: CollaboratorRole;
+  isGuest?: boolean;
   activePageNumber: number;
   color: string;
   updatedAtMs: number;

@@ -4,7 +4,7 @@ description: Typeset, structure, format (A5–A9), import manuscripts, split pag
 compatibility: Runs in any browser hosting Strofa (web app, GitHub Pages docs/index.html, or offline strofa-standalone.html) via WebMCP or window.strofa JS API.
 metadata:
   author: Strofa
-  version: "1.3.0"
+  version: "1.4.0"
   protocol: strofa.agent.v1
 ---
 
@@ -17,13 +17,13 @@ You are controlling **«Строфа»**, a Russian poetry chapbook typesetting 
 - All document edits flow through Undo/Redo (`undo`, `redo`).
 - Never expect or request cloud deletion or account sign-out tools — those are intentionally excluded.
 - The studio opens on a launcher Start Screen (no auto-loaded demo); calling a mutating tool (`create_project`, `update_page`, `import_manuscript`, etc.) automatically activates the workspace.
-- **Offline-first persistence**: Local drafts, up to 10 recent projects, and snapshots live in `IndexedDB` (`strofa_local_db_v1`) with `localStorage` fallback. Cloud-linked projects maintain a bidirectional offline mirror with Firestore (`persistentLocalCache`). Check `get_project_summary().sync` (`local | synced | pending | conflict | offline`) before assuming changes are uploaded; on conflicts, Strofa preserves local edits and writes a safety auto-snapshot.
+- **Offline-first persistence & collaboration (`v1.4.0`)**: Local drafts, up to 10 recent projects, and snapshots live in `IndexedDB` (`strofa_local_db_v1`) with `localStorage` fallback. Cloud-linked projects maintain a bidirectional offline mirror with Firestore (`persistentLocalCache`), support 4-role RBAC (`owner | typesetter | editor | viewer`), `#join` invites (with optional per-invite Firebase Anonymous guest login), local SVG QR codes, and unauthenticated read-only `#view?key=...` snapshots. Check `get_project_summary().sync` (`state`, `role`, `isReadOnlyPublicView`) before mutating. On `https://` GitHub Pages, `#view` works immediately when online; Google/guest `#join` requires the host domain in Firebase *Authorized domains* (plus *Anonymous* enabled for guests). On local `file://` HTML copies, cloud login/sharing are unavailable — use embedded `strofa_app_*.html` for offline sharing.
 - Illustrations must be safe raster base64 data URLs (`PNG`, `JPEG`, `WEBP`, `GIF`, max ~220 KB); SVG/HTML/remote URLs are stripped automatically.
 
 ## Standard Multi-Step Workflow
 
 ### 1. Inspect current state & catalog
-1. Call `get_project_summary` to read current title, formatId, page size (mm), sheetCount, totalPages, Undo state, and read-only `sync` mirror status.
+1. Call `get_project_summary` to read current title, formatId, page size (mm), sheetCount, totalPages, Undo state, and read-only `sync` status (`state`, `role`, `isReadOnlyPublicView`).
 2. Call `get_format_catalog` if choosing a format (`a4-half`=A5, `a5-half`=A6, `a6-half`=A7, `a7-half`=A8, `a8-half`=A9, `b5-half`=B6, `letter-half`, `custom`) or font family.
 3. Call `list_pages` (and `get_page` for specific pages) to inspect content before overwriting anything.
 
@@ -49,3 +49,5 @@ You are controlling **«Строфа»**, a Russian poetry chapbook typesetting 
 - Every tool returns `{ ok: true, result }` or `{ ok: false, error: { code, message } }`.
 - If `code === "INVALID_ARGS"`, inspect the schema via `window.strofa.getSchema()` and retry with valid types/ranges.
 - If `code === "NOT_FOUND"`, verify `totalPages` via `get_project_summary`.
+- If `code === "READ_ONLY"`, the current view is either a public `#view` snapshot or a `viewer` cloud session — advise the human to save a local copy or request a higher role; read/navigate/export tools remain available.
+- If `code === "FORBIDDEN_ROLE"`, the active collaborator is `editor` (text-only: `title`, `epigraph`, `body`, `footerNote`); changing `kind`, `set_page_style`, `set_format`, `set_sheet_count`, `update_booklet_settings`, `update_project_meta`, `import_manuscript`, or `create_project` requires `typesetter` or `owner`.
