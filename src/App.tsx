@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, type User } from 'firebase/auth';
+import type { User } from 'firebase/auth';
 import {
   AlertTriangle,
   BookOpen,
   BookPlus,
   Box,
+  Check,
   Cloud,
+  CloudUpload,
   Code2,
   FileDown,
   FilePlus2,
@@ -15,6 +17,7 @@ import {
   HelpCircle,
   Layers,
   Link2,
+  Loader2,
   Redo2,
   SlidersHorizontal,
   Undo2,
@@ -63,16 +66,19 @@ import {
   createSeedChapbookProject,
 } from './data/defaultChapbook';
 import {
-  auth,
   createCloudProject,
   createProjectInvite,
+  deleteAllowedCreator,
   deleteCloudProjectById,
   deleteProjectInvite,
   deletePublicSharedView,
+  fetchCloudAccessStatus,
   fetchCloudProjectSnapshot,
   fetchPublicSharedView,
   inspectProjectInvite,
+  isCloudConfigured,
   joinProjectWithInvite,
+  listAllowedCreators,
   listProjectInvites,
   listPublishedSharedViewsForProject,
   listUserCloudProjects,
@@ -84,13 +90,23 @@ import {
   signInAnonymouslyAsGuest,
   signInWithGoogle,
   signOutUser,
+  subscribeToAuthState,
   subscribeToLiveCloudProject,
   syncCloudPageResize,
+  updateCloudCreationMode,
   updateCloudProjectFields,
   updateCollaboratorActivePage,
   updateCollaboratorRole,
   updateProjectInvite,
+  upsertAllowedCreator,
 } from './services/firebase';
+import {
+  computeCloudAccessStatus,
+  INITIAL_CLOUD_ACCESS_STATUS,
+  type AllowedCreatorEntry,
+  type CloudAccessStatus,
+  type CloudCreationMode,
+} from './utils/accessControl';
 import {
   canEditLayoutSettings,
   canEditPageDesign,
@@ -453,8 +469,21 @@ function StudioApp() {
 
   // Firebase Auth & Collaboration State
   const [user, setUser] = useState<User | null>(null);
-  const [authReady, setAuthReady] = useState<boolean>(false);
+  const [authReady, setAuthReady] = useState<boolean>(!isCloudConfigured);
   const [signingIn, setSigningIn] = useState<boolean>(false);
+  const [savingToCloud, setSavingToCloud] = useState<boolean>(false);
+  const [cloudAccess, setCloudAccess] = useState<CloudAccessStatus>(() =>
+    computeCloudAccessStatus({
+      isCloudConfigured,
+      isSignedIn: false,
+      isAnonymous: false,
+      isEmailVerified: false,
+      loaded: !isCloudConfigured,
+      isAdmin: false,
+      creationMode: 'allowlist',
+      isAllowlisted: false,
+    })
+  );
   const [cloudProjects, setCloudProjects] = useState<CloudProjectSummary[]>([]);
   const [loadingCloudList, setLoadingCloudList] = useState<boolean>(false);
   const [activeCloudId, setActiveCloudId] = useState<string | null>(null);
@@ -823,21 +852,44 @@ function StudioApp() {
   }, []);
 
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, (nextUser) => {
+    let active = true;
+    const unsub = subscribeToAuthState((nextUser) => {
+      if (!active) return;
       setUser(nextUser);
       setAuthReady(true);
       if (nextUser) {
         setSyncStatus('Готов к синхронизации');
         void refreshCloudList(nextUser.uid);
+        setCloudAccess(INITIAL_CLOUD_ACCESS_STATUS);
+        void fetchCloudAccessStatus(nextUser).then((status) => {
+          if (active) setCloudAccess(status);
+        });
       } else {
         setCloudProjects([]);
         setActiveCloudId(null);
         setCollaborators([]);
         setPageConflicts([]);
-        setSyncStatus('Локальное автосохранение');
+        setCloudAccess(
+          computeCloudAccessStatus({
+            isCloudConfigured,
+            isSignedIn: false,
+            isAnonymous: false,
+            isEmailVerified: false,
+            loaded: true,
+            isAdmin: false,
+            creationMode: 'allowlist',
+            isAllowlisted: false,
+          })
+        );
+        setSyncStatus(
+          isCloudConfigured ? 'Локальное автосохранение' : 'Локальный режим (без облака)'
+        );
       }
     });
-    return unsub;
+    return () => {
+      active = false;
+      unsub();
+    };
   }, [refreshCloudList]);
 
   // Live Firestore real-time subscription & bidirectional IndexedDB mirror helpers
@@ -1971,25 +2023,87 @@ function StudioApp() {
     if (!user || user.isAnonymous) {
       throw new Error('Для сохранения своих проектов в облако нужен аккаунт Google.');
     }
-    const saved = await createCloudProject(project, user);
-    setPublicViewMeta(null);
-    setPublicViewKey('');
-    updateProjectWithHistory(() => saved, { skipHistory: true });
-    setRecentMirrorMeta(
-      saved.id,
-      {
-        cloudProjectId: saved.id,
-        ownerUid: user.uid,
-        lastSyncedAtMs: Date.now(),
-        dirtyPages: [],
-        metaDirty: false,
-      },
-      { persist: true, projectSnapshot: saved }
-    );
-    setActiveCloudId(saved.id);
-    setSyncStatus('Сохранено в облаке');
-    await refreshCloudList(user.uid);
+    if (savingToCloud) return;
+    setSavingToCloud(true);
+    try {
+      const saved = await createCloudProject(project, user);
+      setPublicViewMeta(null);
+      setPublicViewKey('');
+      updateProjectWithHistory(() => saved, { skipHistory: true });
+      setRecentMirrorMeta(
+        saved.id,
+        {
+          cloudProjectId: saved.id,
+          ownerUid: user.uid,
+          lastSyncedAtMs: Date.now(),
+          dirtyPages: [],
+          metaDirty: false,
+        },
+        { persist: true, projectSnapshot: saved }
+      );
+      setActiveCloudId(saved.id);
+      setSyncStatus('Сохранено в облаке');
+      showToast('Проект сохранён в облаке.');
+      await refreshCloudList(user.uid);
+    } finally {
+      setSavingToCloud(false);
+    }
   };
+
+  const handleHeaderSaveToCloud = () => {
+    if (project.isCloud) {
+      openWorkspaceTab('projects');
+      showToast('Проект уже в облаке — изменения сохраняются автоматически.');
+      return;
+    }
+    if (cloudAccess.loaded && !cloudAccess.canCreateProjects) {
+      openWorkspaceTab('projects');
+      showToast('Создание новых проектов ограничено белым списком владельца базы.');
+      return;
+    }
+    void handleSaveCurrentToCloud().catch((err) => {
+      const msg =
+        err instanceof Error && err.message.includes('Missing or insufficient permissions')
+          ? 'Недостаточно прав: создание новых проектов ограничено белым списком владельца базы.'
+          : err instanceof Error
+            ? err.message
+            : 'Не удалось сохранить проект в облако.';
+      showToast(msg);
+    });
+  };
+
+  const handleListAllowedCreators = useCallback(async (): Promise<AllowedCreatorEntry[]> => {
+    return listAllowedCreators();
+  }, []);
+
+  const handleUpsertAllowedCreator = useCallback(
+    async (input: { email: string; enabled: boolean; note: string }): Promise<AllowedCreatorEntry> => {
+      if (!user || user.isAnonymous) {
+        throw new Error('ADMIN_AUTH_REQUIRED');
+      }
+      return upsertAllowedCreator(input, user.uid);
+    },
+    [user]
+  );
+
+  const handleDeleteAllowedCreator = useCallback(async (email: string): Promise<void> => {
+    await deleteAllowedCreator(email);
+  }, []);
+
+  const handleChangeCreationMode = useCallback(
+    async (mode: CloudCreationMode): Promise<void> => {
+      if (!user || user.isAnonymous) {
+        throw new Error('ADMIN_AUTH_REQUIRED');
+      }
+      await updateCloudCreationMode(mode, user.uid);
+      setCloudAccess((prev) => ({
+        ...prev,
+        creationMode: mode,
+        canCreateProjects: prev.isAdmin || mode === 'open' || prev.isAllowlisted,
+      }));
+    },
+    [user]
+  );
 
   const handleCreateInvite = async (opts: {
     kind: InviteKind;
@@ -2716,6 +2830,7 @@ function StudioApp() {
           user={user}
           authReady={authReady}
           signingIn={signingIn}
+          cloudConfigured={isCloudConfigured}
           onSignIn={handleGoogleSignIn}
           onSignOut={handleSignOut}
           onCycleTheme={handleCycleTheme}
@@ -2823,18 +2938,63 @@ function StudioApp() {
           })}
         </nav>
 
-        {/* Zone 3: Account trigger + 1 Primary CTA */}
+        {/* Zone 3: Account trigger + Save to Cloud (signed-in Google only) + 1 Primary CTA */}
         <div className="flex items-center gap-2 shrink-0">
           <AccountMenuButton
             user={user}
             authReady={authReady}
             signingIn={signingIn}
+            cloudConfigured={isCloudConfigured}
             syncStatus={project.isCloud ? syncStatus : undefined}
             labelBreakpoint="lg"
             onSignIn={handleGoogleSignIn}
             onSignOut={handleSignOut}
             onOpenCloudProjects={() => openWorkspaceTab('projects')}
           />
+
+          {isCloudConfigured &&
+            hasActiveProject &&
+            user &&
+            !user.isAnonymous &&
+            !(typeof window !== 'undefined' && window.location.protocol === 'file:') && (
+              <button
+                type="button"
+                onClick={handleHeaderSaveToCloud}
+                disabled={savingToCloud}
+                title={
+                  project.isCloud
+                    ? `Проект уже в облаке (${syncStatus}) — нажмите для управления доступом`
+                    : cloudAccess.loaded && !cloudAccess.canCreateProjects
+                      ? 'Создание новых облачных проектов ограничено белым списком владельца базы'
+                      : 'Сохранить текущий проект в облако Firebase'
+                }
+                aria-label={
+                  project.isCloud ? 'Проект в облаке — открыть настройки доступа' : 'Сохранить в облако'
+                }
+                className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 text-xs sm:text-sm font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60 ${
+                  project.isCloud
+                    ? 'border-[#2E7D6B]/40 bg-[#2E7D6B]/10 text-[#226254] dark:text-[#7CD3BE] hover:bg-[#2E7D6B]/16'
+                    : cloudAccess.loaded && !cloudAccess.canCreateProjects
+                      ? 'border-[#DDD9CE] dark:border-[#2B2B34] bg-transparent text-[#6B6760] dark:text-[#8E8E98] hover:border-[#C85A32]/50'
+                      : 'border-[#C85A32]/50 bg-[#C85A32]/8 text-[#A63F1E] dark:text-[#F49A74] hover:bg-[#C85A32]/16 hover:border-[#C85A32]'
+                }`}
+              >
+                {savingToCloud ? (
+                  <Loader2 className="w-4 h-4 shrink-0 animate-spin" />
+                ) : project.isCloud ? (
+                  <Check className="w-4 h-4 shrink-0" />
+                ) : (
+                  <CloudUpload className="w-4 h-4 shrink-0" />
+                )}
+                <span className="hidden xl:inline">
+                  {savingToCloud
+                    ? 'Сохранение…'
+                    : project.isCloud
+                      ? 'В облаке'
+                      : 'Сохранить в облако'}
+                </span>
+              </button>
+            )}
 
           {hasActiveProject ? (
             <button
@@ -3215,6 +3375,8 @@ function StudioApp() {
           <ProjectsPanel
             user={user}
             authReady={authReady}
+            isCloudConfigured={isCloudConfigured}
+            cloudAccess={cloudAccess}
             currentProject={project}
             cloudProjects={cloudProjects}
             loadingCloudList={loadingCloudList}
@@ -3231,6 +3393,10 @@ function StudioApp() {
             onSignIn={handleGoogleSignIn}
             onSignOut={handleSignOut}
             onSaveCurrentToCloud={handleSaveCurrentToCloud}
+            onListAllowedCreators={handleListAllowedCreators}
+            onUpsertAllowedCreator={handleUpsertAllowedCreator}
+            onDeleteAllowedCreator={handleDeleteAllowedCreator}
+            onChangeCreationMode={handleChangeCreationMode}
             onCreateNewProject={(title, author, sheetCount) => {
               const fresh = createEmptyChapbookProject(
                 title,

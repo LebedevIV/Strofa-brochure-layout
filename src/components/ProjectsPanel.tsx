@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   BookPlus,
+  Check,
   Clock,
   Cloud,
   Code2,
@@ -11,6 +12,7 @@ import {
   FolderOpen,
   History,
   Link2,
+  Lock,
   LogIn,
   LogOut,
   Plus,
@@ -44,11 +46,19 @@ import { sanitizeImportedChapbookProject } from '../utils/imposition';
 import { triggerBlobDownload } from '../utils/pdfExporter';
 import { extractProjectFromPdfBytes } from '../utils/pdfProjectArchive';
 import { isRunningStandaloneHtml } from '../utils/standaloneHtml';
+import type {
+  AllowedCreatorEntry,
+  CloudAccessStatus,
+  CloudCreationMode,
+} from '../utils/accessControl';
+import { AdminAccessCard } from './AdminAccessCard';
 import { ShareProjectSection } from './ShareProjectSection';
 
 interface ProjectsPanelProps {
   user: User | null;
   authReady: boolean;
+  isCloudConfigured?: boolean;
+  cloudAccess?: CloudAccessStatus;
   currentProject: ChapbookProject;
   cloudProjects: CloudProjectSummary[];
   loadingCloudList: boolean;
@@ -100,11 +110,17 @@ interface ProjectsPanelProps {
   guidedHintsEnabled?: boolean;
   onToggleGuidedHints?: (enabled: boolean) => void;
   onOpenStartScreen?: () => void;
+  onListAllowedCreators?: () => Promise<AllowedCreatorEntry[]>;
+  onUpsertAllowedCreator?: (input: { email: string; enabled: boolean; note: string }) => Promise<AllowedCreatorEntry>;
+  onDeleteAllowedCreator?: (email: string) => Promise<void>;
+  onChangeCreationMode?: (mode: CloudCreationMode) => Promise<void>;
 }
 
 export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
   user,
   authReady,
+  isCloudConfigured = true,
+  cloudAccess,
   currentProject,
   cloudProjects,
   loadingCloudList,
@@ -149,6 +165,10 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
   guidedHintsEnabled = true,
   onToggleGuidedHints,
   onOpenStartScreen,
+  onListAllowedCreators,
+  onUpsertAllowedCreator,
+  onDeleteAllowedCreator,
+  onChangeCreationMode,
 }) => {
   const [newTitle, setNewTitle] = useState('');
   const [newAuthor, setNewAuthor] = useState('');
@@ -162,7 +182,25 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
+  const [copiedUid, setCopiedUid] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const isCreationRestricted =
+    isCloudConfigured &&
+    Boolean(user && !user.isAnonymous) &&
+    Boolean(cloudAccess?.loaded && !cloudAccess.canCreateProjects);
+
+  const handleCopyOwnUid = async () => {
+    if (!user?.uid) return;
+    try {
+      await navigator.clipboard.writeText(user.uid);
+      setCopiedUid(true);
+      setFeedback('UID скопирован в буфер обмена.');
+      window.setTimeout(() => setCopiedUid(false), 2000);
+    } catch {
+      setErrorText(`Не удалось скопировать автоматически. Ваш UID: ${user.uid}`);
+    }
+  };
 
   React.useEffect(() => {
     if (initialJoinProjectId) setJoinId(initialJoinProjectId);
@@ -373,7 +411,11 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
           </div>
 
           <div className="flex items-center gap-3 shrink-0">
-            {!authReady ? (
+            {!isCloudConfigured ? (
+              <span className="text-xs px-2.5 py-1 rounded-md border border-[#DDD9CE] dark:border-[#2B2B34] text-[#5C5952] dark:text-[#9E9EA8]">
+                Локальный режим
+              </span>
+            ) : !authReady ? (
               <span className="text-xs text-[#6B6760] dark:text-[#9A9AA6]">Подключение…</span>
             ) : user ? (
               <div className="flex items-center gap-2.5 flex-wrap justify-end">
@@ -416,6 +458,67 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
             )}
           </div>
         </div>
+
+        {!isCloudConfigured && (
+          <div className="px-4 py-3 rounded-xl border border-[#DDD9CE] dark:border-[#2B2B34] bg-white dark:bg-[#131317] text-xs text-[#5C5952] dark:text-[#A4A4AE] leading-relaxed">
+            <span className="font-semibold text-[#171717] dark:text-[#EDEDEA]">
+              Облако не подключено — студия работает полностью локально.
+            </span>{' '}
+            Все книги, снимки и история сохраняются в браузере (IndexedDB), а экспорт HTML, PDF и DOCX доступен офлайн.
+            Если вы запустили свой форк и хотите подключить собственную базу Firebase, следуйте инструкции{' '}
+            <span className="font-mono-tabular">SELF_HOST_FIREBASE.md</span>.
+          </div>
+        )}
+
+        {isCreationRestricted && user && (
+          <section
+            aria-label="Ограничение на создание облачных проектов"
+            className="p-4 sm:p-5 rounded-xl border border-[#D4A67A]/60 dark:border-[#6B4A2E] bg-[#FDF8F2] dark:bg-[#1A1511] space-y-2.5"
+          >
+            <div className="flex items-center gap-2 text-xs font-semibold text-[#8A4A1C] dark:text-[#F0B482]">
+              <Lock className="w-4 h-4 shrink-0" />
+              <span>Нет прав на сохранение новых проектов в эту облачную базу</span>
+            </div>
+            <p className="text-xs text-[#5C4939] dark:text-[#C8B4A0] leading-relaxed">
+              Владелец базы Firebase включил режим белого списка (allowlist). Вы по-прежнему можете работать со своими
+              уже сохранёнными проектами, редактировать приглашённые сборники и хранить любые книги локально в браузере.
+              Чтобы получить доступ на создание новых проектов, передайте администратору базы свой email или UID:
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <code className="px-2.5 py-1 rounded-md bg-white/80 dark:bg-[#120F0C] border border-[#E5D5C3] dark:border-[#3A2D22] text-[11px] font-mono-tabular text-[#3C2D21] dark:text-[#E8D8C8] select-all">
+                {user.uid}
+              </code>
+              <button
+                type="button"
+                onClick={() => void handleCopyOwnUid()}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium rounded-md border border-[#D4A67A] dark:border-[#6B4A2E] text-[#8A4A1C] dark:text-[#F0B482] hover:bg-[#C85A32]/10 transition-colors cursor-pointer"
+              >
+                {copiedUid ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                <span>{copiedUid ? 'Скопировано' : 'Скопировать UID'}</span>
+              </button>
+            </div>
+          </section>
+        )}
+
+        {isCloudConfigured &&
+          cloudAccess?.isAdmin &&
+          onListAllowedCreators &&
+          onUpsertAllowedCreator &&
+          onDeleteAllowedCreator &&
+          onChangeCreationMode && (
+            <AdminAccessCard
+              creationMode={cloudAccess.creationMode}
+              onListCreators={onListAllowedCreators}
+              onUpsertCreator={onUpsertAllowedCreator}
+              onDeleteCreator={onDeleteAllowedCreator}
+              onChangeCreationMode={onChangeCreationMode}
+              onNotify={(msg) => {
+                setErrorText(null);
+                setFeedback(msg);
+              }}
+              onError={(msg) => setErrorText(msg)}
+            />
+          )}
 
         {feedback && (
           <div className="px-4 py-2.5 rounded-lg bg-[#2E7D6B]/12 text-xs text-[#236355] dark:text-[#7CD3BE]">
@@ -691,7 +794,13 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
                 </p>
                 <button
                   type="button"
-                  disabled={!user || user.isAnonymous || busyAction === 'save'}
+                  disabled={
+                    !isCloudConfigured ||
+                    !user ||
+                    user.isAnonymous ||
+                    isCreationRestricted ||
+                    busyAction === 'save'
+                  }
                   onClick={async () => {
                     setBusyAction('save');
                     setErrorText(null);
@@ -699,7 +808,13 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
                       await onSaveCurrentToCloud();
                       setFeedback('Проект сохранён в облако. Включена автосинхронизация.');
                     } catch (err) {
-                      setErrorText(err instanceof Error ? err.message : 'Ошибка сохранения в облако.');
+                      const msg =
+                        err instanceof Error && err.message.includes('Missing or insufficient permissions')
+                          ? 'Недостаточно прав: создание новых проектов ограничено белым списком владельца базы.'
+                          : err instanceof Error
+                            ? err.message
+                            : 'Ошибка сохранения в облако.';
+                      setErrorText(msg);
                     } finally {
                       setBusyAction(null);
                     }
@@ -708,11 +823,15 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
                 >
                   <Cloud className="w-3.5 h-3.5" />
                   <span>
-                    {!user || user.isAnonymous
-                      ? 'Для сохранения в облако нужен аккаунт Google'
-                      : busyAction === 'save'
-                        ? 'Сохранение…'
-                        : 'Сохранить в облако'}
+                    {!isCloudConfigured
+                      ? 'Облако не настроено (локальный режим)'
+                      : !user || user.isAnonymous
+                        ? 'Для сохранения в облако нужен аккаунт Google'
+                        : isCreationRestricted
+                          ? 'Создание новых проектов ограничено'
+                          : busyAction === 'save'
+                            ? 'Сохранение…'
+                            : 'Сохранить в облако'}
                   </span>
                 </button>
               </div>

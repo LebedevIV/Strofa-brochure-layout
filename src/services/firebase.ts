@@ -1,11 +1,13 @@
-import { initializeApp } from 'firebase/app';
+import { initializeApp, type FirebaseApp } from 'firebase/app';
 import {
   getAuth,
   GoogleAuthProvider,
+  onAuthStateChanged,
   signInAnonymously,
   signInWithPopup,
   signOut,
   updateProfile,
+  type Auth,
   type User,
 } from 'firebase/auth';
 import {
@@ -31,7 +33,19 @@ import {
   writeBatch,
   type Firestore,
 } from 'firebase/firestore';
-import firebaseConfig from '../../firebase-applet-config.json';
+import {
+  resolveFirebaseConfig,
+  toFirebaseAppOptions,
+  type FirebaseFileConfigLike,
+} from '../utils/firebaseConfig';
+import {
+  computeCloudAccessStatus,
+  isValidCreatorEmail,
+  normalizeCreatorEmail,
+  type AllowedCreatorEntry,
+  type CloudAccessStatus,
+  type CloudCreationMode,
+} from '../utils/accessControl';
 import type {
   A4AnchorPosition,
   A4CutMode,
@@ -68,25 +82,65 @@ import {
   type ShareableRole,
 } from '../utils/collabRoles';
 
-const app = initializeApp(firebaseConfig);
-function initResilientFirestore(): Firestore {
+// Optional bundled config: missing file in forks builds cleanly and falls back to env or local-only mode.
+const bundledConfigModules = import.meta.glob<FirebaseFileConfigLike>(
+  '../../firebase-applet-config.json',
+  { eager: true, import: 'default' }
+);
+const bundledConfigFallback = Object.values(bundledConfigModules)[0] ?? null;
+
+export const resolvedFirebaseConfig = resolveFirebaseConfig(
+  {
+    VITE_FIREBASE_API_KEY: import.meta.env.VITE_FIREBASE_API_KEY,
+    VITE_FIREBASE_AUTH_DOMAIN: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
+    VITE_FIREBASE_PROJECT_ID: import.meta.env.VITE_FIREBASE_PROJECT_ID,
+    VITE_FIREBASE_STORAGE_BUCKET: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
+    VITE_FIREBASE_MESSAGING_SENDER_ID: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
+    VITE_FIREBASE_APP_ID: import.meta.env.VITE_FIREBASE_APP_ID,
+    VITE_FIREBASE_MEASUREMENT_ID: import.meta.env.VITE_FIREBASE_MEASUREMENT_ID,
+    VITE_FIREBASE_FIRESTORE_DATABASE_ID: import.meta.env.VITE_FIREBASE_FIRESTORE_DATABASE_ID,
+  },
+  bundledConfigFallback
+);
+
+export const isCloudConfigured = resolvedFirebaseConfig !== null;
+export const firebaseConfigSource: 'env' | 'file' | 'none' = resolvedFirebaseConfig
+  ? resolvedFirebaseConfig.source
+  : 'none';
+
+const app: FirebaseApp | null = resolvedFirebaseConfig
+  ? initializeApp(toFirebaseAppOptions(resolvedFirebaseConfig))
+  : null;
+
+function initResilientFirestore(firebaseApp: FirebaseApp, databaseId?: string): Firestore {
   try {
     return initializeFirestore(
-      app,
+      firebaseApp,
       {
         localCache: persistentLocalCache({
           tabManager: persistentMultipleTabManager(),
         }),
       },
-      firebaseConfig.firestoreDatabaseId
+      databaseId
     );
   } catch {
-    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+    return databaseId ? getFirestore(firebaseApp, databaseId) : getFirestore(firebaseApp);
   }
 }
-export const db = initResilientFirestore();
-export const auth = getAuth(app);
-const googleProvider = new GoogleAuthProvider();
+
+export const db: Firestore = app
+  ? initResilientFirestore(app, resolvedFirebaseConfig?.firestoreDatabaseId)
+  : (null as unknown as Firestore);
+export const auth: Auth = app ? getAuth(app) : (null as unknown as Auth);
+const googleProvider = app ? new GoogleAuthProvider() : null;
+
+export function subscribeToAuthState(callback: (user: User | null) => void): () => void {
+  if (!app || !auth) {
+    callback(null);
+    return () => {};
+  }
+  return onAuthStateChanged(auth, callback);
+}
 
 export enum OperationType {
   CREATE = 'create',
@@ -118,12 +172,12 @@ export function handleFirestoreError(
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
-      userId: auth.currentUser?.uid,
-      emailVerified: auth.currentUser?.emailVerified,
-      isAnonymous: auth.currentUser?.isAnonymous,
-      tenantId: auth.currentUser?.tenantId,
+      userId: auth?.currentUser?.uid,
+      emailVerified: auth?.currentUser?.emailVerified,
+      isAnonymous: auth?.currentUser?.isAnonymous,
+      tenantId: auth?.currentUser?.tenantId,
       providerIds:
-        auth.currentUser?.providerData?.map((provider) => provider.providerId) || [],
+        auth?.currentUser?.providerData?.map((provider) => provider.providerId) || [],
     },
     operationType,
     path,
@@ -132,8 +186,9 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
-// Validate Connection to Firestore on boot (skipped in offline file:// standalone exports)
+// Validate Connection to Firestore on boot (skipped in offline file:// or local-only mode)
 async function testConnection() {
+  if (!isCloudConfigured || !db) return;
   if (typeof window !== 'undefined' && window.location.protocol === 'file:') {
     return;
   }
@@ -148,6 +203,9 @@ async function testConnection() {
 void testConnection();
 
 export async function signInWithGoogle(): Promise<User> {
+  if (!isCloudConfigured || !auth || !googleProvider) {
+    throw new Error('CLOUD_NOT_CONFIGURED');
+  }
   const result = await signInWithPopup(auth, googleProvider);
   return result.user;
 }
@@ -157,6 +215,9 @@ export async function signInWithGoogle(): Promise<User> {
  * Requires Anonymous provider to be enabled in Firebase Console.
  */
 export async function signInAnonymouslyAsGuest(displayName: string): Promise<User> {
+  if (!isCloudConfigured || !auth) {
+    throw new Error('CLOUD_NOT_CONFIGURED');
+  }
   const cleanName = displayName.trim().slice(0, 80) || 'Гость';
   const result = await signInAnonymously(auth);
   try {
@@ -168,7 +229,200 @@ export async function signInAnonymouslyAsGuest(displayName: string): Promise<Use
 }
 
 export async function signOutUser(): Promise<void> {
+  if (!isCloudConfigured || !auth) return;
   await signOut(auth);
+}
+
+/**
+ * Fetches current user's cloud project creation permissions (admins/{uid}, appConfig/access, own allowedCreators/{email}).
+ * Always fails closed to 'allowlist' when /appConfig/access does not exist yet or cannot be read.
+ */
+export async function fetchCloudAccessStatus(user: User | null): Promise<CloudAccessStatus> {
+  if (!isCloudConfigured || !db) {
+    return computeCloudAccessStatus({
+      isCloudConfigured: false,
+      isSignedIn: false,
+      isAnonymous: false,
+      isEmailVerified: false,
+      loaded: true,
+      isAdmin: false,
+      creationMode: 'allowlist',
+      isAllowlisted: false,
+    });
+  }
+  if (!user) {
+    return computeCloudAccessStatus({
+      isCloudConfigured: true,
+      isSignedIn: false,
+      isAnonymous: false,
+      isEmailVerified: false,
+      loaded: true,
+      isAdmin: false,
+      creationMode: 'allowlist',
+      isAllowlisted: false,
+    });
+  }
+  if (user.isAnonymous || !user.emailVerified) {
+    return computeCloudAccessStatus({
+      isCloudConfigured: true,
+      isSignedIn: true,
+      isAnonymous: user.isAnonymous,
+      isEmailVerified: user.emailVerified,
+      loaded: true,
+      isAdmin: false,
+      creationMode: 'allowlist',
+      isAllowlisted: false,
+    });
+  }
+
+  const emailKey = user.email && isValidCreatorEmail(user.email)
+    ? normalizeCreatorEmail(user.email)
+    : '';
+
+  const [adminRes, configRes, allowRes] = await Promise.allSettled([
+    getDoc(doc(db, 'admins', user.uid)),
+    getDoc(doc(db, 'appConfig', 'access')),
+    emailKey ? getDoc(doc(db, 'allowedCreators', emailKey)) : Promise.resolve(null),
+  ]);
+
+  const isAdmin =
+    adminRes.status === 'fulfilled' && adminRes.value !== null && adminRes.value.exists();
+  const creationMode: CloudCreationMode =
+    configRes.status === 'fulfilled' &&
+    configRes.value !== null &&
+    configRes.value.exists() &&
+    configRes.value.data().creationMode === 'open'
+      ? 'open'
+      : 'allowlist';
+  const isAllowlisted =
+    allowRes.status === 'fulfilled' &&
+    allowRes.value !== null &&
+    allowRes.value.exists() &&
+    allowRes.value.data().enabled === true;
+
+  return computeCloudAccessStatus({
+    isCloudConfigured: true,
+    isSignedIn: true,
+    isAnonymous: false,
+    isEmailVerified: true,
+    loaded: true,
+    isAdmin,
+    creationMode,
+    isAllowlisted,
+  });
+}
+
+export async function listAllowedCreators(): Promise<AllowedCreatorEntry[]> {
+  if (!isCloudConfigured || !db) return [];
+  const path = 'allowedCreators';
+  try {
+    const snap = await getDocs(query(collection(db, path), limit(200)));
+    const items: AllowedCreatorEntry[] = [];
+    snap.forEach((docSnap) => {
+      const d = docSnap.data();
+      items.push({
+        email: String(d.email || docSnap.id),
+        enabled: Boolean(d.enabled),
+        note: String(d.note || ''),
+        addedBy: String(d.addedBy || ''),
+        createdAtMs: toMillis(d.createdAt),
+        updatedAtMs: toMillis(d.updatedAt),
+      });
+    });
+    items.sort((a, b) => a.email.localeCompare(b.email));
+    return items;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function upsertAllowedCreator(
+  input: { email: string; enabled: boolean; note: string },
+  adminUid: string
+): Promise<AllowedCreatorEntry> {
+  if (!isCloudConfigured || !db) {
+    throw new Error('CLOUD_NOT_CONFIGURED');
+  }
+  const emailKey = normalizeCreatorEmail(input.email);
+  if (!isValidCreatorEmail(emailKey)) {
+    throw new Error('INVALID_EMAIL');
+  }
+  const cleanNote = input.note.trim().slice(0, 120);
+  const path = `allowedCreators/${emailKey}`;
+  const ref = doc(db, 'allowedCreators', emailKey);
+  try {
+    const existingSnap = await getDoc(ref);
+    if (existingSnap.exists()) {
+      await updateDoc(ref, {
+        enabled: Boolean(input.enabled),
+        note: cleanNote,
+        updatedAt: serverTimestamp(),
+      });
+      const d = existingSnap.data();
+      return {
+        email: emailKey,
+        enabled: Boolean(input.enabled),
+        note: cleanNote,
+        addedBy: String(d.addedBy || adminUid),
+        createdAtMs: toMillis(d.createdAt),
+        updatedAtMs: Date.now(),
+      };
+    }
+
+    await setDoc(ref, {
+      email: emailKey,
+      enabled: Boolean(input.enabled),
+      note: cleanNote,
+      addedBy: adminUid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return {
+      email: emailKey,
+      enabled: Boolean(input.enabled),
+      note: cleanNote,
+      addedBy: adminUid,
+      createdAtMs: Date.now(),
+      updatedAtMs: Date.now(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteAllowedCreator(email: string): Promise<void> {
+  if (!isCloudConfigured || !db) {
+    throw new Error('CLOUD_NOT_CONFIGURED');
+  }
+  const emailKey = normalizeCreatorEmail(email);
+  if (!isValidCreatorEmail(emailKey)) {
+    throw new Error('INVALID_EMAIL');
+  }
+  const path = `allowedCreators/${emailKey}`;
+  try {
+    await deleteDoc(doc(db, 'allowedCreators', emailKey));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function updateCloudCreationMode(
+  mode: CloudCreationMode,
+  adminUid: string
+): Promise<void> {
+  if (!isCloudConfigured || !db) {
+    throw new Error('CLOUD_NOT_CONFIGURED');
+  }
+  const path = 'appConfig/access';
+  try {
+    await setDoc(doc(db, 'appConfig', 'access'), {
+      creationMode: mode,
+      updatedBy: adminUid,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
 }
 
 const VALID_CREEP_MODES: readonly CreepMode[] = ['shift-content', 'trim-width'];
@@ -338,6 +592,7 @@ function mapInviteDoc(id: string, d: Record<string, unknown>): ProjectInvite {
 }
 
 export async function listUserCloudProjects(uid: string): Promise<CloudProjectSummary[]> {
+  if (!isCloudConfigured || !db) return [];
   const summaries = new Map<string, CloudProjectSummary>();
 
   // 1. Owned projects
@@ -415,6 +670,9 @@ export async function createCloudProject(
   project: ChapbookProject,
   user: User
 ): Promise<ChapbookProject> {
+  if (!isCloudConfigured || !db) {
+    throw new Error('CLOUD_NOT_CONFIGURED');
+  }
   const uid = user.uid;
   const displayName = (user.displayName || 'Автор').slice(0, 80);
   const projectPath = `projects/${project.id}`;
@@ -1147,6 +1405,9 @@ export async function deletePublicSharedView(shareKey: string): Promise<void> {
 export async function fetchPublicSharedView(
   rawShareKey: string
 ): Promise<{ project: ChapbookProject; updatedAtMs: number; publishedAtMs: number } | null> {
+  if (!isCloudConfigured || !db) {
+    return null;
+  }
   const shareKey = normalizeInviteKey(rawShareKey);
   if (!/^[A-Z0-9]{22,40}$/.test(shareKey)) {
     return null;
@@ -1209,6 +1470,9 @@ export type CloudSnapshotResult =
 export async function fetchCloudProjectSnapshot(
   projectId: string
 ): Promise<CloudSnapshotResult> {
+  if (!isCloudConfigured || !db) {
+    return { status: 'missing' };
+  }
   const projectPath = `projects/${projectId}`;
   const pagesPath = `${projectPath}/pages`;
   try {
@@ -1272,6 +1536,9 @@ export function subscribeToLiveCloudProject(
   projectId: string,
   callbacks: ProjectLiveCallbacks
 ): () => void {
+  if (!isCloudConfigured || !db) {
+    return () => {};
+  }
   const projectPath = `projects/${projectId}`;
   const pagesPath = `projects/${projectId}/pages`;
   const membersPath = `projects/${projectId}/members`;

@@ -119,5 +119,6 @@ npm run build
 | [`README.md`](./README.md) | Люди | Обзор возможностей, старт, приватность, структура проекта |
 | [`AGENTS.md`](./AGENTS.md) | ИИ-агенты и разработчики | Инварианты архитектуры, границы безопасности, команды сборки и тестов |
 | [`CLOUDFLARE_DEPLOY.md`](./CLOUDFLARE_DEPLOY.md) | Владелец / DevOps | Приватная публикация на Cloudflare Pages с Cloudflare Access и Firebase |
+| [`SELF_HOST_FIREBASE.md`](./SELF_HOST_FIREBASE.md) | Форки / self-hosting | Подключение своей базы Firebase, `VITE_FIREBASE_*`, администраторы и белый список |
 | [`security_spec.md`](./security_spec.md) | Разработчики / аудит | Инварианты доступа Firestore, защиты импорта и изоляции данных |
 | [`.agents/skills/`](./.agents/skills/) | Внешние ИИ-агенты | Пошаговые сценарии вёрстки и подготовки двусторонней печати |

@@ -25,6 +25,7 @@ interface StartScreenProps {
   user?: User | null;
   authReady?: boolean;
   signingIn?: boolean;
+  cloudConfigured?: boolean;
   onSignIn?: () => void | Promise<void>;
   onSignOut?: () => void | Promise<void>;
   onCycleTheme: () => void;
@@ -87,6 +88,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   user = null,
   authReady = false,
   signingIn = false,
+  cloudConfigured = true,
   onSignIn,
   onSignOut,
   onCycleTheme,
@@ -125,11 +127,12 @@ export const StartScreen: React.FC<StartScreenProps> = ({
             <span className="hidden sm:inline">Справка</span>
           </a>
 
-          {onSignIn && onSignOut && (
+          {cloudConfigured && onSignIn && onSignOut && (
             <AccountMenuButton
               user={user}
               authReady={authReady}
               signingIn={signingIn}
+              cloudConfigured={cloudConfigured}
               onSignIn={onSignIn}
               onSignOut={onSignOut}
               onOpenCloudProjects={onOpenCloudProjects}

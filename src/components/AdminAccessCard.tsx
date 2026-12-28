@@ -1,0 +1,359 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { Lock, Plus, RefreshCw, ShieldCheck, Trash2, Unlock } from 'lucide-react';
+import type {
+  AllowedCreatorEntry,
+  CloudCreationMode,
+} from '../utils/accessControl';
+import { isValidCreatorEmail, normalizeCreatorEmail } from '../utils/accessControl';
+
+interface AdminAccessCardProps {
+  creationMode: CloudCreationMode;
+  onListCreators: () => Promise<AllowedCreatorEntry[]>;
+  onUpsertCreator: (input: { email: string; enabled: boolean; note: string }) => Promise<AllowedCreatorEntry>;
+  onDeleteCreator: (email: string) => Promise<void>;
+  onChangeCreationMode: (mode: CloudCreationMode) => Promise<void>;
+  onNotify?: (msg: string) => void;
+  onError?: (msg: string) => void;
+}
+
+export const AdminAccessCard: React.FC<AdminAccessCardProps> = ({
+  creationMode,
+  onListCreators,
+  onUpsertCreator,
+  onDeleteCreator,
+  onChangeCreationMode,
+  onNotify,
+  onError,
+}) => {
+  const [creators, setCreators] = useState<AllowedCreatorEntry[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [confirmDeleteEmail, setConfirmDeleteEmail] = useState<string | null>(null);
+  const [emailInput, setEmailInput] = useState('');
+  const [noteInput, setNoteInput] = useState('');
+  const [localError, setLocalError] = useState<string | null>(null);
+
+  const loadList = useCallback(async () => {
+    setLoading(true);
+    setLocalError(null);
+    try {
+      const list = await onListCreators();
+      setCreators(list);
+    } catch {
+      setLocalError('Не удалось загрузить белый список. Проверьте подключение к сети и права администратора.');
+    } finally {
+      setLoading(false);
+    }
+  }, [onListCreators]);
+
+  useEffect(() => {
+    void loadList();
+  }, [loadList]);
+
+  const handleModeSwitch = async (nextMode: CloudCreationMode) => {
+    if (nextMode === creationMode || busyKey) return;
+    setBusyKey(`mode:${nextMode}`);
+    setLocalError(null);
+    try {
+      await onChangeCreationMode(nextMode);
+      onNotify?.(
+        nextMode === 'open'
+          ? 'Создание новых облачных проектов открыто всем с подтверждённым Google.'
+          : 'Включён режим белого списка (allowlist) для создания новых облачных проектов.'
+      );
+    } catch {
+      const msg = 'Не удалось изменить режим доступа к базе.';
+      setLocalError(msg);
+      onError?.(msg);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleAddSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const normalized = normalizeCreatorEmail(emailInput);
+    if (!isValidCreatorEmail(normalized)) {
+      setLocalError('Введите корректный адрес электронной почты Google.');
+      return;
+    }
+    setBusyKey('add');
+    setLocalError(null);
+    try {
+      const saved = await onUpsertCreator({
+        email: normalized,
+        enabled: true,
+        note: noteInput.trim(),
+      });
+      setCreators((prev) => {
+        const filtered = prev.filter((item) => item.email !== saved.email);
+        return [...filtered, saved].sort((a, b) => a.email.localeCompare(b.email));
+      });
+      setEmailInput('');
+      setNoteInput('');
+      onNotify?.(`Пользователь ${saved.email} добавлен в белый список создателей.`);
+    } catch {
+      const msg = 'Не удалось сохранить запись в белом списке.';
+      setLocalError(msg);
+      onError?.(msg);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleToggleEnabled = async (entry: AllowedCreatorEntry) => {
+    if (busyKey) return;
+    setBusyKey(`toggle:${entry.email}`);
+    setLocalError(null);
+    try {
+      const saved = await onUpsertCreator({
+        email: entry.email,
+        enabled: !entry.enabled,
+        note: entry.note,
+      });
+      setCreators((prev) =>
+        prev.map((item) => (item.email === saved.email ? saved : item))
+      );
+      onNotify?.(
+        saved.enabled
+          ? `Доступ на создание проектов для ${saved.email} включён.`
+          : `Доступ на создание проектов для ${saved.email} приостановлен.`
+      );
+    } catch {
+      const msg = 'Не удалось обновить статус пользователя.';
+      setLocalError(msg);
+      onError?.(msg);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleDeleteConfirmed = async (email: string) => {
+    if (busyKey) return;
+    setBusyKey(`delete:${email}`);
+    setLocalError(null);
+    try {
+      await onDeleteCreator(email);
+      setCreators((prev) => prev.filter((item) => item.email !== email));
+      setConfirmDeleteEmail(null);
+      onNotify?.(`Адрес ${email} удалён из белого списка.`);
+    } catch {
+      const msg = 'Не удалось удалить адрес из белого списка.';
+      setLocalError(msg);
+      onError?.(msg);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  return (
+    <section
+      aria-label="Управление доступом к облачной базе"
+      className="p-5 rounded-xl border border-[#C85A32]/35 dark:border-[#C85A32]/40 bg-white dark:bg-[#131317] space-y-4"
+    >
+      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2 text-xs font-semibold text-[#C85A32] dark:text-[#F08860]">
+            <ShieldCheck className="w-4 h-4 shrink-0" />
+            <span>Управление доступом к базе (только для администратора)</span>
+          </div>
+          <p className="text-[11px] text-[#5C5952] dark:text-[#9E9EA8] leading-relaxed">
+            Определяет, кто может сохранять <strong>новые</strong> проекты в вашу базу Firebase.
+            Уже созданные проекты, приглашения соавторов (включая гостей) и публичные снимки{' '}
+            <span className="font-mono-tabular">#view</span> продолжают работать для своих владельцев.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => void loadList()}
+          disabled={loading || busyKey !== null}
+          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded-lg border border-[#DDD9CE] dark:border-[#2B2B34] hover:border-[#C85A32] disabled:opacity-50 transition-colors cursor-pointer shrink-0 self-start"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+          <span>Обновить</span>
+        </button>
+      </div>
+
+      {/* Mode Switch */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        <button
+          type="button"
+          disabled={busyKey !== null}
+          onClick={() => void handleModeSwitch('allowlist')}
+          className={`p-3 rounded-lg border text-left transition-colors cursor-pointer disabled:opacity-60 ${
+            creationMode === 'allowlist'
+              ? 'border-[#C85A32] bg-[#C85A32]/8'
+              : 'border-[#DDD9CE] dark:border-[#2B2B34] hover:border-[#C85A32]/50'
+          }`}
+        >
+          <div className="flex items-center gap-2 text-xs font-semibold text-[#171717] dark:text-[#F0F0ED]">
+            <Lock className="w-3.5 h-3.5 text-[#C85A32] shrink-0" />
+            <span>По белому списку (allowlist)</span>
+          </div>
+          <div className="text-[11px] text-[#5C5952] dark:text-[#9E9EA8] mt-1">
+            Новые проекты создают только администраторы и email из списка ниже.
+          </div>
+        </button>
+
+        <button
+          type="button"
+          disabled={busyKey !== null}
+          onClick={() => void handleModeSwitch('open')}
+          className={`p-3 rounded-lg border text-left transition-colors cursor-pointer disabled:opacity-60 ${
+            creationMode === 'open'
+              ? 'border-[#2E7D6B] bg-[#2E7D6B]/10'
+              : 'border-[#DDD9CE] dark:border-[#2B2B34] hover:border-[#2E7D6B]/50'
+          }`}
+        >
+          <div className="flex items-center gap-2 text-xs font-semibold text-[#171717] dark:text-[#F0F0ED]">
+            <Unlock className="w-3.5 h-3.5 text-[#2E7D6B] shrink-0" />
+            <span>Открыто всем с Google</span>
+          </div>
+          <div className="text-[11px] text-[#5C5952] dark:text-[#9E9EA8] mt-1">
+            Любой пользователь с подтверждённым аккаунтом Google может создавать проекты.
+          </div>
+        </button>
+      </div>
+
+      {localError && (
+        <div className="px-3 py-2 rounded-lg bg-[#C43E2F]/12 text-xs text-[#A33024] dark:text-[#F28477]">
+          {localError}
+        </div>
+      )}
+
+      {/* Add Creator Form */}
+      <form
+        onSubmit={(e) => void handleAddSubmit(e)}
+        className="flex flex-col sm:flex-row items-stretch sm:items-end gap-2.5 pt-2 border-t border-[#ECE9DF] dark:border-[#22222A]"
+      >
+        <div className="flex-1 min-w-0">
+          <label
+            htmlFor="admin-allowlist-email"
+            className="block text-[11px] text-[#6B6760] dark:text-[#9A9AA6] mb-1"
+          >
+            Email аккаунта Google
+          </label>
+          <input
+            id="admin-allowlist-email"
+            type="email"
+            required
+            value={emailInput}
+            onChange={(e) => setEmailInput(e.target.value)}
+            placeholder="author@gmail.com"
+            className="w-full px-3 py-1.5 text-xs rounded-lg border border-[#DDD9CE] dark:border-[#2B2B34] bg-[#FAF9F6] dark:bg-[#1A1A20]"
+          />
+        </div>
+        <div className="sm:w-52">
+          <label
+            htmlFor="admin-allowlist-note"
+            className="block text-[11px] text-[#6B6760] dark:text-[#9A9AA6] mb-1"
+          >
+            Заметка (необязательно)
+          </label>
+          <input
+            id="admin-allowlist-note"
+            type="text"
+            maxLength={120}
+            value={noteInput}
+            onChange={(e) => setNoteInput(e.target.value)}
+            placeholder="Редактор сборника"
+            className="w-full px-3 py-1.5 text-xs rounded-lg border border-[#DDD9CE] dark:border-[#2B2B34] bg-[#FAF9F6] dark:bg-[#1A1A20]"
+          />
+        </div>
+        <button
+          type="submit"
+          disabled={busyKey !== null}
+          className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-lg bg-[#C85A32] text-white hover:bg-[#B24B26] disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+        >
+          <Plus className="w-3.5 h-3.5" />
+          <span>{busyKey === 'add' ? 'Сохранение…' : 'Добавить'}</span>
+        </button>
+      </form>
+
+      {/* Allowlist Table */}
+      <div className="space-y-2">
+        <div className="text-[11px] font-medium text-[#6B6760] dark:text-[#9A9AA6]">
+          Белый список создателей ({creators.length})
+        </div>
+
+        {loading ? (
+          <div className="text-xs text-[#6B6760] dark:text-[#8E8E98] py-2">
+            Загрузка списка…
+          </div>
+        ) : creators.length === 0 ? (
+          <div className="text-xs text-[#6B6760] dark:text-[#8E8E98] py-2">
+            Список пока пуст. Администраторы могут создавать проекты всегда, а остальных можно добавить выше.
+          </div>
+        ) : (
+          <div className="divide-y divide-[#ECE9DF] dark:divide-[#202029] rounded-lg border border-[#E6E3DA] dark:border-[#24242D] bg-[#FAF9F6] dark:bg-[#16161C]">
+            {creators.map((entry) => {
+              const isConfirming = confirmDeleteEmail === entry.email;
+              return (
+                <div
+                  key={entry.email}
+                  className="px-3 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-mono-tabular font-medium text-[#171717] dark:text-[#EDEDEA] truncate">
+                      {entry.email}
+                    </div>
+                    {entry.note && (
+                      <div className="text-[11px] text-[#6B6760] dark:text-[#9494A0] truncate">
+                        {entry.note}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={busyKey !== null}
+                      onClick={() => void handleToggleEnabled(entry)}
+                      className={`px-2.5 py-1 text-[11px] font-medium rounded-md border transition-colors cursor-pointer disabled:opacity-50 ${
+                        entry.enabled
+                          ? 'border-[#2E7D6B]/40 bg-[#2E7D6B]/10 text-[#226254] dark:text-[#7CD3BE]'
+                          : 'border-[#DDD9CE] dark:border-[#2D2D38] text-[#6B6760] dark:text-[#9494A0]'
+                      }`}
+                    >
+                      {entry.enabled ? 'Активен' : 'Приостановлен'}
+                    </button>
+
+                    {isConfirming ? (
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={busyKey !== null}
+                          onClick={() => void handleDeleteConfirmed(entry.email)}
+                          className="px-2 py-1 text-[11px] font-medium rounded-md bg-[#C43E2F] text-white hover:bg-[#A83326] cursor-pointer disabled:opacity-50"
+                        >
+                          Удалить
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteEmail(null)}
+                          className="px-2 py-1 text-[11px] rounded-md border border-[#DDD9CE] dark:border-[#2D2D38] cursor-pointer"
+                        >
+                          Отмена
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteEmail(entry.email)}
+                        aria-label={`Удалить ${entry.email} из белого списка`}
+                        className="p-1.5 rounded-md text-[#6B6760] hover:text-[#C43E2F] transition-colors cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+};

@@ -16,6 +16,37 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
+    function isValidEmailKey(email) {
+      return email is string
+        && email.size() >= 5
+        && email.size() <= 160
+        && email.matches('^[^/\\s@]+@[^/\\s@]+\\.[^/\\s@]+$')
+        && email == email.lower();
+    }
+
+    function isAdmin() {
+      return isVerified()
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    function isOpenCreationMode() {
+      return exists(/databases/$(database)/documents/appConfig/access)
+        && get(/databases/$(database)/documents/appConfig/access).data.creationMode == 'open';
+    }
+
+    function isAllowedCreator() {
+      return isVerified()
+        && ('email' in request.auth.token)
+        && request.auth.token.email is string
+        && isValidEmailKey(request.auth.token.email.lower())
+        && exists(/databases/$(database)/documents/allowedCreators/$(request.auth.token.email.lower()))
+        && get(/databases/$(database)/documents/allowedCreators/$(request.auth.token.email.lower())).data.enabled == true;
+    }
+
+    function canCreateProjects() {
+      return isVerified() && (isAdmin() || isOpenCreationMode() || isAllowedCreator());
+    }
+
     function isAnonymousUser() {
       return isSignedIn()
         && ('firebase' in request.auth.token)
@@ -386,6 +417,82 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidAccessConfig(data) {
+      return data is map
+        && data.keys().hasAll(['creationMode', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['creationMode', 'updatedBy', 'updatedAt'])
+        && data.creationMode in ['allowlist', 'open']
+        && isValidId(data.updatedBy)
+        && data.updatedBy == request.auth.uid
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAllowedCreator(data, emailKey) {
+      return data is map
+        && data.keys().hasAll(['email', 'enabled', 'note', 'addedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'enabled', 'note', 'addedBy', 'createdAt', 'updatedAt'])
+        && isValidEmailKey(data.email)
+        && data.email == emailKey
+        && data.enabled is bool
+        && data.note is string && data.note.size() <= 120
+        && isValidId(data.addedBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection: /admins/{uid} (Console-managed admin registry; zero client writes) ---
+    match /admins/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
+      allow list, create, update, delete: if false;
+    }
+
+    // --- Collection: /appConfig/{docId} (Global access policy: docId == 'access') ---
+    match /appConfig/{docId} {
+      allow get: if isSignedIn() && docId == 'access';
+      allow list, delete: if false;
+
+      allow create, update: if isAdmin()
+        && docId == 'access'
+        && isValidAccessConfig(incoming())
+        && incoming().updatedAt == request.time;
+    }
+
+    // --- Collection: /allowedCreators/{emailKey} (Admin-managed creator allowlist) ---
+    match /allowedCreators/{emailKey} {
+      // Prevent email enumeration by non-admins
+      allow list: if isAdmin();
+
+      // Verified users may read only their own entry to display accurate UI status
+      allow get: if isVerified()
+        && isValidEmailKey(emailKey)
+        && (
+          isAdmin()
+          || (
+            ('email' in request.auth.token)
+            && request.auth.token.email is string
+            && request.auth.token.email.lower() == emailKey
+          )
+        );
+
+      allow create: if isAdmin()
+        && isValidEmailKey(emailKey)
+        && isValidAllowedCreator(incoming(), emailKey)
+        && incoming().addedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidEmailKey(emailKey)
+        && isValidAllowedCreator(incoming(), emailKey)
+        && incoming().email == existing().email
+        && incoming().addedBy == existing().addedBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['enabled', 'note', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidEmailKey(emailKey);
+    }
+
     // --- Collection: /projects/{projectId} ---
     match /projects/{projectId} {
       allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
@@ -394,7 +501,7 @@ service cloud.firestore {
         && isValidId(projectId)
         && (existing().ownerId == request.auth.uid || isProjectMemberById(projectId));
 
-      allow create: if isVerified()
+      allow create: if canCreateProjects()
         && isValidId(projectId)
         && isValidProject(incoming())
         && incoming().id == projectId

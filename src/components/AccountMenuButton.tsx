@@ -14,6 +14,7 @@ export interface AccountMenuButtonProps {
   size?: 'sm' | 'md';
   compactLabelOnMobile?: boolean;
   labelBreakpoint?: 'sm' | 'lg';
+  cloudConfigured?: boolean;
 }
 
 function getUserInitials(user: User): string {
@@ -53,6 +54,7 @@ export const AccountMenuButton: React.FC<AccountMenuButtonProps> = ({
   size = 'md',
   compactLabelOnMobile = true,
   labelBreakpoint = 'sm',
+  cloudConfigured = true,
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
@@ -88,8 +90,8 @@ export const AccountMenuButton: React.FC<AccountMenuButtonProps> = ({
     };
   }, [menuOpen]);
 
-  // Google Auth popup cannot run from local file:// standalone HTML origins.
-  if (isLocalFileMode) return null;
+  // Hide when running in local file:// standalone mode or unconfigured local-only forks.
+  if (isLocalFileMode || !cloudConfigured) return null;
 
   const paddingClass = size === 'sm' ? 'px-2 sm:px-2.5 py-1.5 text-xs' : 'px-2.5 sm:px-3 py-2 text-xs sm:text-sm';
 

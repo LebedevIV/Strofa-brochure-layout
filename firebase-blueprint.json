@@ -368,9 +368,55 @@
         "publishedAt",
         "updatedAt"
       ]
+    },
+    "AdminEntry": {
+      "title": "AdminEntry",
+      "description": "Console-managed database administrator marker keyed by Firebase Auth UID. Client writes are always denied.",
+      "type": "object",
+      "properties": {
+        "active": { "type": "boolean" },
+        "note": { "type": "string", "maxLength": 120 }
+      }
+    },
+    "AccessConfig": {
+      "title": "AccessConfig",
+      "description": "Global cloud project creation policy stored at /appConfig/access (fail-closed default: allowlist).",
+      "type": "object",
+      "properties": {
+        "creationMode": { "type": "string", "enum": ["allowlist", "open"] },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["creationMode", "updatedBy", "updatedAt"]
+    },
+    "AllowedCreator": {
+      "title": "AllowedCreator",
+      "description": "Admin-managed allowlist entry keyed by lowercased verified email granting permission to create new cloud projects.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "minLength": 5, "maxLength": 160 },
+        "enabled": { "type": "boolean" },
+        "note": { "type": "string", "maxLength": 120 },
+        "addedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "enabled", "note", "addedBy", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminEntry" },
+      "description": "Console-managed database administrator registry (get own doc only; client list/write denied)."
+    },
+    "/appConfig/{docId}": {
+      "schema": { "$ref": "#/entities/AccessConfig" },
+      "description": "Global access policy doc (/appConfig/access) controlling allowlist vs open project creation."
+    },
+    "/allowedCreators/{emailKey}": {
+      "schema": { "$ref": "#/entities/AllowedCreator" },
+      "description": "Lowercased verified email allowlist for creating new cloud projects (list/write admin-only)."
+    },
     "/projects/{projectId}": {
       "schema": { "$ref": "#/entities/ChapbookProject" },
       "description": "Poetry chapbook projects owned by a user and optionally shared with collaborators via /invites."
