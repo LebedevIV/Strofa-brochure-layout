@@ -206,7 +206,7 @@ export const AccountMenuButton: React.FC<AccountMenuButtonProps> = ({
         <div
           role="menu"
           aria-label="Меню аккаунта"
-          className="absolute right-0 mt-1.5 w-68 rounded-xl border border-[#DDD9CE] dark:border-[#2A2A34] bg-[#FAF9F6] dark:bg-[#141419] shadow-xl py-1.5 z-50 text-xs"
+          className="absolute right-0 mt-1.5 w-72 rounded-xl border border-[#DDD9CE] dark:border-[#2A2A34] bg-[#FAF9F6] dark:bg-[#141419] shadow-xl py-1.5 z-50 text-xs"
         >
           <div className="px-3 py-2 border-b border-[#EAE6DC] dark:border-[#23232B] space-y-1">
             <div className="font-semibold text-[#171717] dark:text-[#F4F4F2] truncate">
