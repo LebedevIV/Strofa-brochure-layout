@@ -17,6 +17,7 @@ import {
   FormatAndVolumeControls,
   MarginsBleedControls,
 } from './PrintLayoutFields';
+import type { UserDefaultsController } from './DefaultSettingControl';
 
 interface ImpositionViewProps {
   pages: ChapbookPage[];
@@ -26,6 +27,7 @@ interface ImpositionViewProps {
   onSelectPageAndEdit: (pageNumber: number) => void;
   onOpenPdfExport: () => void;
   guidedHintsEnabled?: boolean;
+  defaultsCtrl?: UserDefaultsController;
 }
 
 interface MiniImposedHalfProps {
@@ -114,6 +116,7 @@ export const ImpositionView: React.FC<ImpositionViewProps> = ({
   onSelectPageAndEdit,
   onOpenPdfExport,
   guidedHintsEnabled = true,
+  defaultsCtrl,
 }) => {
   const creepMode = getEffectiveCreepMode(settings);
   const sheets = useMemo(
@@ -219,6 +222,7 @@ export const ImpositionView: React.FC<ImpositionViewProps> = ({
             onChangeSheetCount={onChangeSheetCount}
             idPrefix="imposition"
             layout="row"
+            defaultsCtrl={defaultsCtrl}
           />
           <MarginsBleedControls
             settings={settings}
@@ -226,6 +230,7 @@ export const ImpositionView: React.FC<ImpositionViewProps> = ({
             idPrefix="imposition"
             showCreepInput={false}
             collapsibleMargins
+            defaultsCtrl={defaultsCtrl}
           />
         </section>
 
@@ -235,6 +240,7 @@ export const ImpositionView: React.FC<ImpositionViewProps> = ({
           settings={settings}
           onUpdateSettings={onUpdateSettings}
           guidedHintsEnabled={guidedHintsEnabled}
+          defaultsCtrl={defaultsCtrl}
         />
 
         {/* Physical Sheets List */}

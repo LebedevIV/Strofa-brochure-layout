@@ -402,6 +402,28 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["email", "enabled", "note", "addedBy", "createdAt", "updatedAt"]
+    },
+    "UserDefaults": {
+      "title": "UserDefaults",
+      "description": "Private per-user default booklet settings (global, per-format geometry overrides, and duplex print preferences) synced across devices for verified Google accounts.",
+      "type": "object",
+      "properties": {
+        "version": { "type": "integer" },
+        "global": {
+          "type": "object",
+          "description": "Partial global BookletSettings defaults (format, sheet count, creep, cut lines, A4 N-up, printer margins, typography, paper tint)."
+        },
+        "byFormat": {
+          "type": "object",
+          "description": "Per-format geometry defaults keyed by PaperFormatId (margins, base font size, bleed)."
+        },
+        "duplex": {
+          "type": "object",
+          "description": "Partial duplex printing defaults (method, flip axis, page order, reverse backs, feed marks, X/Y calibration offsets)."
+        },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["version", "global", "byFormat", "duplex", "updatedAt"]
     }
   },
   "firestore": {
@@ -436,6 +458,10 @@
     "/users/{userId}/memberships/{projectId}": {
       "schema": { "$ref": "#/entities/UserProjectRef" },
       "description": "User's private list of shared chapbook project references."
+    },
+    "/users/{userId}/preferences/{prefId}": {
+      "schema": { "$ref": "#/entities/UserDefaults" },
+      "description": "User's private saved default settings doc (prefId == 'defaults'); verified Google owner only."
     },
     "/sharedViews/{shareKey}": {
       "schema": { "$ref": "#/entities/PublicSharedView" },

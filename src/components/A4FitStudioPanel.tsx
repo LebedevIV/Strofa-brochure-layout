@@ -57,12 +57,18 @@ import { exportPrinterMarginsTestPdfBlob, triggerBlobDownload } from '../utils/p
 import { printPdfBlobDirectly } from '../utils/directPrint';
 import { getEdgeAsCutHintTarget } from '../utils/guidedHints';
 import { CREEP_PER_SHEET_MAX_MM } from './PrintLayoutFields';
+import { FACTORY_BOOKLET_DEFAULTS } from '../utils/userDefaults';
+import {
+  DefaultSettingControl,
+  type UserDefaultsController,
+} from './DefaultSettingControl';
 
 interface A4FitStudioPanelProps {
   pages: ChapbookPage[];
   settings: BookletSettings;
   onUpdateSettings: (patch: Partial<BookletSettings>) => void;
   guidedHintsEnabled?: boolean;
+  defaultsCtrl?: UserDefaultsController;
 }
 
 const CUT_LINE_OPTIONS: Array<{ id: CutLineStyle; label: string }> = [
@@ -93,6 +99,7 @@ export const A4FitStudioPanel: React.FC<A4FitStudioPanelProps> = ({
   settings,
   onUpdateSettings,
   guidedHintsEnabled = true,
+  defaultsCtrl,
 }) => {
   const effCut = useMemo(() => getEffectiveA4CutSettings(settings), [settings]);
   const [previewSheetIdx, setPreviewSheetIdx] = useState(0);
@@ -988,10 +995,59 @@ export const A4FitStudioPanel: React.FC<A4FitStudioPanelProps> = ({
         <div className="space-y-4">
           {/* 1. Creep Model */}
           <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-[#2E2C28] dark:text-[#DCDCE2]">
-                Компенсация загиба (creep)
-              </span>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs font-semibold text-[#2E2C28] dark:text-[#DCDCE2]">
+                  Компенсация загиба (creep)
+                </span>
+                {defaultsCtrl && (
+                  <DefaultSettingControl
+                    compact
+                    label="Компенсация загиба"
+                    currentValues={{
+                      creepMode: effCut.creepMode,
+                      creepPerSheetMm: settings.creepPerSheetMm,
+                    }}
+                    userValues={
+                      defaultsCtrl.profile.global.creepMode !== undefined ||
+                      defaultsCtrl.profile.global.creepPerSheetMm !== undefined
+                        ? {
+                            creepMode:
+                              defaultsCtrl.profile.global.creepMode ??
+                              FACTORY_BOOKLET_DEFAULTS.creepMode,
+                            creepPerSheetMm:
+                              defaultsCtrl.profile.global.creepPerSheetMm ??
+                              FACTORY_BOOKLET_DEFAULTS.creepPerSheetMm,
+                          }
+                        : undefined
+                    }
+                    factoryValues={{
+                      creepMode: FACTORY_BOOKLET_DEFAULTS.creepMode,
+                      creepPerSheetMm: FACTORY_BOOKLET_DEFAULTS.creepPerSheetMm,
+                    }}
+                    hasUserDefault={
+                      defaultsCtrl.profile.global.creepMode !== undefined ||
+                      defaultsCtrl.profile.global.creepPerSheetMm !== undefined
+                    }
+                    onPinCurrent={() =>
+                      defaultsCtrl.onPinGlobal(
+                        {
+                          creepMode: effCut.creepMode,
+                          creepPerSheetMm: settings.creepPerSheetMm,
+                        },
+                        'Компенсация загиба'
+                      )
+                    }
+                    onApplyValue={(patch) => onUpdateSettings(patch as Partial<BookletSettings>)}
+                    onClearUserDefault={() =>
+                      defaultsCtrl.onResetGlobal(
+                        ['creepMode', 'creepPerSheetMm'],
+                        'Компенсация загиба'
+                      )
+                    }
+                  />
+                )}
+              </div>
               <label className="inline-flex items-center gap-1.5 text-[11px] text-[#5C5952] dark:text-[#A0A0AC] font-mono-tabular">
                 <span>Сгиб/лист:</span>
                 <input
@@ -1044,9 +1100,63 @@ export const A4FitStudioPanel: React.FC<A4FitStudioPanelProps> = ({
             </div>
 
             <div className="space-y-2 pt-1">
-              <span className="block text-[11px] font-medium text-[#5C5952] dark:text-[#A0A0AC]">
-                Раскладка на A4
-              </span>
+              <div className="flex items-center justify-between gap-2">
+                <span className="block text-[11px] font-medium text-[#5C5952] dark:text-[#A0A0AC]">
+                  Раскладка на A4
+                </span>
+                {defaultsCtrl && (
+                  <DefaultSettingControl
+                    compact
+                    label="Раскладка на A4"
+                    currentValues={{
+                      nupLayoutMode: effCut.layoutMode,
+                      nupCopies: effCut.copies,
+                    }}
+                    userValues={
+                      defaultsCtrl.profile.global.nupLayoutMode !== undefined ||
+                      defaultsCtrl.profile.global.nupCopies !== undefined
+                        ? {
+                            nupLayoutMode:
+                              defaultsCtrl.profile.global.nupLayoutMode ??
+                              FACTORY_BOOKLET_DEFAULTS.nupLayoutMode,
+                            nupCopies:
+                              defaultsCtrl.profile.global.nupCopies ??
+                              FACTORY_BOOKLET_DEFAULTS.nupCopies,
+                          }
+                        : undefined
+                    }
+                    factoryValues={{
+                      nupLayoutMode: FACTORY_BOOKLET_DEFAULTS.nupLayoutMode,
+                      nupCopies: FACTORY_BOOKLET_DEFAULTS.nupCopies,
+                    }}
+                    hasUserDefault={
+                      defaultsCtrl.profile.global.nupLayoutMode !== undefined ||
+                      defaultsCtrl.profile.global.nupCopies !== undefined
+                    }
+                    onPinCurrent={() =>
+                      defaultsCtrl.onPinGlobal(
+                        {
+                          nupLayoutMode: effCut.layoutMode,
+                          nupCopies: effCut.copies,
+                        },
+                        'Раскладка на A4'
+                      )
+                    }
+                    onApplyValue={(patch) =>
+                      onUpdateSettings({
+                        ...(patch as Partial<BookletSettings>),
+                        nupStripMode: patch.nupLayoutMode === 'strip',
+                      })
+                    }
+                    onClearUserDefault={() =>
+                      defaultsCtrl.onResetGlobal(
+                        ['nupLayoutMode', 'nupCopies'],
+                        'Раскладка на A4'
+                      )
+                    }
+                  />
+                )}
+              </div>
               <div className="grid grid-cols-3 gap-1.5" role="radiogroup" aria-label="Раскладка на A4">
                 {(
                   [
@@ -1154,9 +1264,40 @@ export const A4FitStudioPanel: React.FC<A4FitStudioPanelProps> = ({
 
           {/* 2. Resize Strategy (Font-Preserving) */}
           <div className="pt-3 border-t border-[#EAE6DC] dark:border-[#22222B] space-y-2">
-            <span className="block text-xs font-semibold text-[#2E2C28] dark:text-[#DCDCE2]">
-              При изменении размера (без искажения шрифтов)
-            </span>
+            <div className="flex items-center justify-between gap-2">
+              <span className="block text-xs font-semibold text-[#2E2C28] dark:text-[#DCDCE2]">
+                При изменении размера (без искажения шрифтов)
+              </span>
+              {defaultsCtrl && (
+                <DefaultSettingControl
+                  compact
+                  label="Стратегия изменения размера"
+                  currentValues={{ resizeStrategy: strategy }}
+                  userValues={
+                    defaultsCtrl.profile.global.resizeStrategy !== undefined
+                      ? { resizeStrategy: defaultsCtrl.profile.global.resizeStrategy }
+                      : undefined
+                  }
+                  factoryValues={{ resizeStrategy: FACTORY_BOOKLET_DEFAULTS.resizeStrategy }}
+                  hasUserDefault={defaultsCtrl.profile.global.resizeStrategy !== undefined}
+                  onPinCurrent={() =>
+                    defaultsCtrl.onPinGlobal(
+                      { resizeStrategy: strategy },
+                      'Стратегия изменения размера'
+                    )
+                  }
+                  onApplyValue={(patch) => {
+                    if (patch.resizeStrategy === 'pad-margins' || patch.resizeStrategy === 'reflow') {
+                      setStrategy(patch.resizeStrategy);
+                      onUpdateSettings({ resizeStrategy: patch.resizeStrategy });
+                    }
+                  }}
+                  onClearUserDefault={() =>
+                    defaultsCtrl.onResetGlobal(['resizeStrategy'], 'Стратегия изменения размера')
+                  }
+                />
+              )}
+            </div>
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
@@ -1374,6 +1515,74 @@ export const A4FitStudioPanel: React.FC<A4FitStudioPanelProps> = ({
             <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2 text-[11px] text-[#5C5952] dark:text-[#A0A0AC]">
                 <span>Резка стыков на A4</span>
+                {defaultsCtrl && (
+                  <DefaultSettingControl
+                    compact
+                    label="Резка стыков на A4"
+                    currentValues={{
+                      nupCutMode: effCut.cutMode,
+                      nupSharedCutInnerLine: effCut.sharedCutInnerLine,
+                      nupSharedCutOuterBleed: effCut.sharedCutOuterBleed,
+                      nupGapMm: effCut.nupGapMm,
+                    }}
+                    userValues={
+                      defaultsCtrl.profile.global.nupCutMode !== undefined ||
+                      defaultsCtrl.profile.global.nupSharedCutInnerLine !== undefined ||
+                      defaultsCtrl.profile.global.nupSharedCutOuterBleed !== undefined ||
+                      defaultsCtrl.profile.global.nupGapMm !== undefined
+                        ? {
+                            nupCutMode:
+                              defaultsCtrl.profile.global.nupCutMode ??
+                              FACTORY_BOOKLET_DEFAULTS.nupCutMode,
+                            nupSharedCutInnerLine:
+                              defaultsCtrl.profile.global.nupSharedCutInnerLine ??
+                              FACTORY_BOOKLET_DEFAULTS.nupSharedCutInnerLine,
+                            nupSharedCutOuterBleed:
+                              defaultsCtrl.profile.global.nupSharedCutOuterBleed ??
+                              FACTORY_BOOKLET_DEFAULTS.nupSharedCutOuterBleed,
+                            nupGapMm:
+                              defaultsCtrl.profile.global.nupGapMm ??
+                              FACTORY_BOOKLET_DEFAULTS.nupGapMm,
+                          }
+                        : undefined
+                    }
+                    factoryValues={{
+                      nupCutMode: FACTORY_BOOKLET_DEFAULTS.nupCutMode,
+                      nupSharedCutInnerLine: FACTORY_BOOKLET_DEFAULTS.nupSharedCutInnerLine,
+                      nupSharedCutOuterBleed: FACTORY_BOOKLET_DEFAULTS.nupSharedCutOuterBleed,
+                      nupGapMm: FACTORY_BOOKLET_DEFAULTS.nupGapMm,
+                    }}
+                    hasUserDefault={
+                      defaultsCtrl.profile.global.nupCutMode !== undefined ||
+                      defaultsCtrl.profile.global.nupSharedCutInnerLine !== undefined ||
+                      defaultsCtrl.profile.global.nupSharedCutOuterBleed !== undefined ||
+                      defaultsCtrl.profile.global.nupGapMm !== undefined
+                    }
+                    onPinCurrent={() =>
+                      defaultsCtrl.onPinGlobal(
+                        {
+                          nupCutMode: effCut.cutMode,
+                          nupSharedCutInnerLine: effCut.sharedCutInnerLine,
+                          nupSharedCutOuterBleed: effCut.sharedCutOuterBleed,
+                          nupGapMm: effCut.nupGapMm,
+                        },
+                        'Резка стыков на A4'
+                      )
+                    }
+                    onApplyValue={(patch) => onUpdateSettings(patch as Partial<BookletSettings>)}
+                    onClearUserDefault={() =>
+                      defaultsCtrl.onResetGlobal(
+                        [
+                          'nupCutMode',
+                          'nupSharedCutInnerLine',
+                          'nupSharedCutOuterBleed',
+                          'nupGapMm',
+                        ],
+                        'Резка стыков на A4'
+                      )
+                    }
+                  />
+                )}
               </div>
               <div className="grid grid-cols-2 gap-1.5">
                 {(
@@ -1448,9 +1657,35 @@ export const A4FitStudioPanel: React.FC<A4FitStudioPanelProps> = ({
 
             <div className="grid grid-cols-2 gap-2.5">
               <div className="flex flex-col gap-1 text-[11px] text-[#5C5952] dark:text-[#A0A0AC]">
-                <label htmlFor="a4-printer-margin-mm" className="leading-4">
-                  Поля принтера (мм)
-                </label>
+                <div className="flex items-center justify-between gap-1 leading-4">
+                  <label htmlFor="a4-printer-margin-mm">
+                    Поля принтера (мм)
+                  </label>
+                  {defaultsCtrl && (
+                    <DefaultSettingControl
+                      compact
+                      label="Поля принтера (A4)"
+                      currentValues={{ printerMarginMm: effCut.printerMarginMm }}
+                      userValues={
+                        defaultsCtrl.profile.global.printerMarginMm !== undefined
+                          ? { printerMarginMm: defaultsCtrl.profile.global.printerMarginMm }
+                          : undefined
+                      }
+                      factoryValues={{ printerMarginMm: FACTORY_BOOKLET_DEFAULTS.printerMarginMm }}
+                      hasUserDefault={defaultsCtrl.profile.global.printerMarginMm !== undefined}
+                      onPinCurrent={() =>
+                        defaultsCtrl.onPinGlobal(
+                          { printerMarginMm: effCut.printerMarginMm },
+                          'Поля принтера (A4)'
+                        )
+                      }
+                      onApplyValue={(patch) => onUpdateSettings(patch as Partial<BookletSettings>)}
+                      onClearUserDefault={() =>
+                        defaultsCtrl.onResetGlobal(['printerMarginMm'], 'Поля принтера (A4)')
+                      }
+                    />
+                  )}
+                </div>
                 <input
                   id="a4-printer-margin-mm"
                   type="number"
@@ -1545,25 +1780,67 @@ export const A4FitStudioPanel: React.FC<A4FitStudioPanelProps> = ({
 
             {/* Mode: Use printer unprintable margins as internal page margins (A4 edge = cut) */}
             <div className="p-2.5 rounded-lg border border-[#E2DFD5] dark:border-[#262630] bg-[#FAF9F6] dark:bg-[#17171D] space-y-2">
-              <label className="flex items-start gap-2 text-[11px] cursor-pointer text-[#3C3A35] dark:text-[#DCDCE2] select-none">
-                <input
-                  type="checkbox"
-                  data-testid="edge-as-cut-toggle"
-                  checked={effCut.nupUsePrinterMarginsAsPageMargins}
-                  onChange={(e) =>
-                    onUpdateSettings({
-                      nupUsePrinterMarginsAsPageMargins: e.target.checked,
-                    })
-                  }
-                  className="rounded border-[#C8C2B4] accent-[#C85A32] mt-0.5 shrink-0"
-                />
-                <span className="leading-snug">
-                  <strong>Поля принтера как поля страниц (край A4 = рез)</strong>
-                  <span className="block text-[10px] text-[#6B6760] dark:text-[#9696A4] mt-0.5">
-                    Блок встаёт вплотную к краю листа A4. Внешний срез заменяет заводской край бумаги — резать нужно только внутренние линии.
+              <div className="flex items-start justify-between gap-2">
+                <label className="flex items-start gap-2 text-[11px] cursor-pointer text-[#3C3A35] dark:text-[#DCDCE2] select-none flex-1">
+                  <input
+                    type="checkbox"
+                    data-testid="edge-as-cut-toggle"
+                    checked={effCut.nupUsePrinterMarginsAsPageMargins}
+                    onChange={(e) =>
+                      onUpdateSettings({
+                        nupUsePrinterMarginsAsPageMargins: e.target.checked,
+                      })
+                    }
+                    className="rounded border-[#C8C2B4] accent-[#C85A32] mt-0.5 shrink-0"
+                  />
+                  <span className="leading-snug">
+                    <strong>Поля принтера как поля страниц (край A4 = рез)</strong>
+                    <span className="block text-[10px] text-[#6B6760] dark:text-[#9696A4] mt-0.5">
+                      Блок встаёт вплотную к краю листа A4. Внешний срез заменяет заводской край бумаги — резать нужно только внутренние линии.
+                    </span>
                   </span>
-                </span>
-              </label>
+                </label>
+                {defaultsCtrl && (
+                  <DefaultSettingControl
+                    compact
+                    label="Край A4 = рез"
+                    currentValues={{
+                      nupUsePrinterMarginsAsPageMargins: effCut.nupUsePrinterMarginsAsPageMargins,
+                    }}
+                    userValues={
+                      defaultsCtrl.profile.global.nupUsePrinterMarginsAsPageMargins !== undefined
+                        ? {
+                            nupUsePrinterMarginsAsPageMargins:
+                              defaultsCtrl.profile.global.nupUsePrinterMarginsAsPageMargins,
+                          }
+                        : undefined
+                    }
+                    factoryValues={{
+                      nupUsePrinterMarginsAsPageMargins:
+                        FACTORY_BOOKLET_DEFAULTS.nupUsePrinterMarginsAsPageMargins,
+                    }}
+                    hasUserDefault={
+                      defaultsCtrl.profile.global.nupUsePrinterMarginsAsPageMargins !== undefined
+                    }
+                    onPinCurrent={() =>
+                      defaultsCtrl.onPinGlobal(
+                        {
+                          nupUsePrinterMarginsAsPageMargins:
+                            effCut.nupUsePrinterMarginsAsPageMargins,
+                        },
+                        'Край A4 = рез'
+                      )
+                    }
+                    onApplyValue={(patch) => onUpdateSettings(patch as Partial<BookletSettings>)}
+                    onClearUserDefault={() =>
+                      defaultsCtrl.onResetGlobal(
+                        ['nupUsePrinterMarginsAsPageMargins'],
+                        'Край A4 = рез'
+                      )
+                    }
+                  />
+                )}
+              </div>
 
               {effCut.nupUsePrinterMarginsAsPageMargins && edgeSafety && (
                 <div className="space-y-1.5 pt-1 border-t border-[#E6E3DA] dark:border-[#25252E]">
@@ -1620,9 +1897,71 @@ export const A4FitStudioPanel: React.FC<A4FitStudioPanelProps> = ({
 
             <div className="grid grid-cols-[minmax(0,1fr)_104px] gap-2.5">
               <div className="flex flex-col gap-1 text-[11px] text-[#5C5952] dark:text-[#A0A0AC]">
-                <label htmlFor="a4-cut-line-style" className="leading-4">
-                  Тип линии реза
-                </label>
+                <div className="flex items-center justify-between gap-1 leading-4">
+                  <label htmlFor="a4-cut-line-style">
+                    Тип линии реза
+                  </label>
+                  {defaultsCtrl && (
+                    <DefaultSettingControl
+                      compact
+                      label="Линии реза"
+                      currentValues={{
+                        cutLineStyle: effCut.cutLineStyle,
+                        cutLineWidthPt: effCut.cutLineWidthPt,
+                        cutLineGapPt: effCut.cutLineGapPt,
+                      }}
+                      userValues={
+                        defaultsCtrl.profile.global.cutLineStyle !== undefined ||
+                        defaultsCtrl.profile.global.cutLineWidthPt !== undefined ||
+                        defaultsCtrl.profile.global.cutLineGapPt !== undefined
+                          ? {
+                              cutLineStyle:
+                                defaultsCtrl.profile.global.cutLineStyle ??
+                                FACTORY_BOOKLET_DEFAULTS.cutLineStyle,
+                              cutLineWidthPt:
+                                defaultsCtrl.profile.global.cutLineWidthPt ??
+                                FACTORY_BOOKLET_DEFAULTS.cutLineWidthPt,
+                              cutLineGapPt:
+                                defaultsCtrl.profile.global.cutLineGapPt ??
+                                FACTORY_BOOKLET_DEFAULTS.cutLineGapPt,
+                            }
+                          : undefined
+                      }
+                      factoryValues={{
+                        cutLineStyle: FACTORY_BOOKLET_DEFAULTS.cutLineStyle,
+                        cutLineWidthPt: FACTORY_BOOKLET_DEFAULTS.cutLineWidthPt,
+                        cutLineGapPt: FACTORY_BOOKLET_DEFAULTS.cutLineGapPt,
+                      }}
+                      hasUserDefault={
+                        defaultsCtrl.profile.global.cutLineStyle !== undefined ||
+                        defaultsCtrl.profile.global.cutLineWidthPt !== undefined ||
+                        defaultsCtrl.profile.global.cutLineGapPt !== undefined
+                      }
+                      onPinCurrent={() =>
+                        defaultsCtrl.onPinGlobal(
+                          {
+                            cutLineStyle: effCut.cutLineStyle,
+                            cutLineWidthPt: effCut.cutLineWidthPt,
+                            cutLineGapPt: effCut.cutLineGapPt,
+                          },
+                          'Линии реза'
+                        )
+                      }
+                      onApplyValue={(patch) =>
+                        onUpdateSettings({
+                          ...(patch as Partial<BookletSettings>),
+                          cutLineStyleVersion: CURRENT_CUT_LINE_STYLE_VERSION,
+                        })
+                      }
+                      onClearUserDefault={() =>
+                        defaultsCtrl.onResetGlobal(
+                          ['cutLineStyle', 'cutLineWidthPt', 'cutLineGapPt'],
+                          'Линии реза'
+                        )
+                      }
+                    />
+                  )}
+                </div>
                 <select
                   id="a4-cut-line-style"
                   value={effCut.cutLineStyle}
@@ -1825,31 +2164,122 @@ export const A4FitStudioPanel: React.FC<A4FitStudioPanelProps> = ({
               </div>
             )}
 
-            <label
-              className={`flex items-center gap-2 text-[11px] select-none ${
-                effCut.cutLineStyle === 'none'
-                  ? 'opacity-45 cursor-not-allowed text-[#7D796F]'
-                  : 'cursor-pointer text-[#4B4842] dark:text-[#C8C8D2]'
-              }`}
-            >
-              <input
-                type="checkbox"
-                checked={effCut.cutLinesExtendToMargin}
-                disabled={effCut.cutLineStyle === 'none'}
-                onChange={(e) =>
-                  onUpdateSettings({ cutLinesExtendToMargin: e.target.checked })
-                }
-                className="rounded border-[#C8C2B4] accent-[#C85A32]"
-              />
-              <span>Направляющие реза до границ области печати</span>
-            </label>
+            <div className="flex items-center justify-between gap-2">
+              <label
+                className={`flex items-center gap-2 text-[11px] select-none flex-1 ${
+                  effCut.cutLineStyle === 'none'
+                    ? 'opacity-45 cursor-not-allowed text-[#7D796F]'
+                    : 'cursor-pointer text-[#4B4842] dark:text-[#C8C8D2]'
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={effCut.cutLinesExtendToMargin}
+                  disabled={effCut.cutLineStyle === 'none'}
+                  onChange={(e) =>
+                    onUpdateSettings({ cutLinesExtendToMargin: e.target.checked })
+                  }
+                  className="rounded border-[#C8C2B4] accent-[#C85A32]"
+                />
+                <span>Направляющие реза до границ области печати</span>
+              </label>
+              {defaultsCtrl && (
+                <DefaultSettingControl
+                  compact
+                  label="Направляющие до полей печати"
+                  currentValues={{ cutLinesExtendToMargin: effCut.cutLinesExtendToMargin }}
+                  userValues={
+                    defaultsCtrl.profile.global.cutLinesExtendToMargin !== undefined
+                      ? {
+                          cutLinesExtendToMargin:
+                            defaultsCtrl.profile.global.cutLinesExtendToMargin,
+                        }
+                      : undefined
+                  }
+                  factoryValues={{
+                    cutLinesExtendToMargin: FACTORY_BOOKLET_DEFAULTS.cutLinesExtendToMargin,
+                  }}
+                  hasUserDefault={defaultsCtrl.profile.global.cutLinesExtendToMargin !== undefined}
+                  onPinCurrent={() =>
+                    defaultsCtrl.onPinGlobal(
+                      { cutLinesExtendToMargin: effCut.cutLinesExtendToMargin },
+                      'Направляющие до полей печати'
+                    )
+                  }
+                  onApplyValue={(patch) => onUpdateSettings(patch as Partial<BookletSettings>)}
+                  onClearUserDefault={() =>
+                    defaultsCtrl.onResetGlobal(
+                      ['cutLinesExtendToMargin'],
+                      'Направляющие до полей печати'
+                    )
+                  }
+                />
+              )}
+            </div>
 
             {/* Position on A4 (Center vs Corner Anchor) */}
             <div className="pt-2.5 border-t border-[#EAE6DC]/80 dark:border-[#22222B] space-y-2">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-semibold text-[#2E2C28] dark:text-[#DCDCE2]">
-                  Позиция на A4
-                </span>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] font-semibold text-[#2E2C28] dark:text-[#DCDCE2]">
+                    Позиция на A4
+                  </span>
+                  {defaultsCtrl && (
+                    <DefaultSettingControl
+                      compact
+                      label="Позиция на A4"
+                      currentValues={{
+                        nupAnchor: effCut.anchor,
+                        nupAnchorOffsetXMm: effCut.anchorOffsetXMm,
+                        nupAnchorOffsetYMm: effCut.anchorOffsetYMm,
+                      }}
+                      userValues={
+                        defaultsCtrl.profile.global.nupAnchor !== undefined ||
+                        defaultsCtrl.profile.global.nupAnchorOffsetXMm !== undefined ||
+                        defaultsCtrl.profile.global.nupAnchorOffsetYMm !== undefined
+                          ? {
+                              nupAnchor:
+                                defaultsCtrl.profile.global.nupAnchor ??
+                                FACTORY_BOOKLET_DEFAULTS.nupAnchor,
+                              nupAnchorOffsetXMm:
+                                defaultsCtrl.profile.global.nupAnchorOffsetXMm ??
+                                FACTORY_BOOKLET_DEFAULTS.nupAnchorOffsetXMm,
+                              nupAnchorOffsetYMm:
+                                defaultsCtrl.profile.global.nupAnchorOffsetYMm ??
+                                FACTORY_BOOKLET_DEFAULTS.nupAnchorOffsetYMm,
+                            }
+                          : undefined
+                      }
+                      factoryValues={{
+                        nupAnchor: FACTORY_BOOKLET_DEFAULTS.nupAnchor,
+                        nupAnchorOffsetXMm: FACTORY_BOOKLET_DEFAULTS.nupAnchorOffsetXMm,
+                        nupAnchorOffsetYMm: FACTORY_BOOKLET_DEFAULTS.nupAnchorOffsetYMm,
+                      }}
+                      hasUserDefault={
+                        defaultsCtrl.profile.global.nupAnchor !== undefined ||
+                        defaultsCtrl.profile.global.nupAnchorOffsetXMm !== undefined ||
+                        defaultsCtrl.profile.global.nupAnchorOffsetYMm !== undefined
+                      }
+                      onPinCurrent={() =>
+                        defaultsCtrl.onPinGlobal(
+                          {
+                            nupAnchor: effCut.anchor,
+                            nupAnchorOffsetXMm: effCut.anchorOffsetXMm,
+                            nupAnchorOffsetYMm: effCut.anchorOffsetYMm,
+                          },
+                          'Позиция на A4'
+                        )
+                      }
+                      onApplyValue={(patch) => onUpdateSettings(patch as Partial<BookletSettings>)}
+                      onClearUserDefault={() =>
+                        defaultsCtrl.onResetGlobal(
+                          ['nupAnchor', 'nupAnchorOffsetXMm', 'nupAnchorOffsetYMm'],
+                          'Позиция на A4'
+                        )
+                      }
+                    />
+                  )}
+                </div>
                 <div className="inline-flex rounded-md border border-[#D4CFC2] dark:border-[#2E2E38] overflow-hidden text-[11px]">
                   <button
                     type="button"

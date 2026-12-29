@@ -28,6 +28,8 @@ interface StartScreenProps {
   cloudConfigured?: boolean;
   isAdmin?: boolean;
   onOpenAdminAccess?: () => void;
+  onOpenUserDefaults?: () => void;
+  userDefaultsCount?: number;
   onSignIn?: () => void | Promise<void>;
   onSignOut?: () => void | Promise<void>;
   onCycleTheme: () => void;
@@ -93,6 +95,8 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   cloudConfigured = true,
   isAdmin = false,
   onOpenAdminAccess,
+  onOpenUserDefaults,
+  userDefaultsCount = 0,
   onSignIn,
   onSignOut,
   onCycleTheme,
@@ -139,6 +143,8 @@ export const StartScreen: React.FC<StartScreenProps> = ({
               cloudConfigured={cloudConfigured}
               isAdmin={isAdmin}
               onOpenAdminAccess={onOpenAdminAccess}
+              onOpenUserDefaults={onOpenUserDefaults}
+              userDefaultsCount={userDefaultsCount}
               onSignIn={onSignIn}
               onSignOut={onSignOut}
               onOpenCloudProjects={onOpenCloudProjects}

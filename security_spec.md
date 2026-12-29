@@ -18,6 +18,8 @@
 10. Every string has an explicit `.size()` cap, every document ID matches `^[a-zA-Z0-9_\-]+$`, every `createdAt`/`updatedAt` equals `request.time`, and every color field (`paperTint`, `defaultTextColor`, `textColor`, `accentColor`, `backgroundColor`) matches `^#[0-9a-fA-F]{3,8}$`.
 11. Page illustration `dataUrl` values must match `^data:image/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$` (max 220,000 chars). SVG, HTML, `javascript:`, and remote URLs are rejected.
 
+12. Per-user defaults (`/users/{userId}/preferences/defaults`) are strictly owner-isolated and verified-Google-only (`isVerified() && request.auth.uid == userId`, `allow list: if false`, `prefId == 'defaults'`, explicit key allowlist `['version', 'global', 'byFormat', 'duplex', 'updatedAt']`, `updatedAt == request.time`, clamped numeric ranges, hex-validated colors, explicit per-format map validation across the 8 `PaperFormatId` values). Anonymous guests and offline users store defaults locally only (`localStorage` namespaced by UID or `local`).
+
 ## 2. Client, Import & Connector Invariants
 1. **Untrusted imports (`.json` & Smart PDF)**: All loaded projects pass through `stripDangerousKeys()` (removes `__proto__`, `constructor`, `prototype`) and `sanitizeImportedChapbookProject()` (validates page counts, kinds, lengths, hex colors, and raster-only illustration URLs).
 2. **Bounded decompression**: `.docx` ZIP extraction (`src/utils/bulkImport.ts`) caps archives at 20 MB and reads only `word/document.xml` up to 15 MB. Smart PDF embedded stream extraction (`src/utils/pdfProjectArchive.ts`) caps raw streams at 25 MB and decompressed JSON at 30 MB.
@@ -30,7 +32,7 @@
 
 ## 3. Automated Verification
 - Firestore rules linting: `npx eslint firestore.rules`
-- Security, roles, AI server guard & mirror sync unit tests: `npx tsx --test src/utils/security.test.ts src/utils/collabRoles.test.ts src/utils/mirrorSync.test.ts src/utils/aiServerGuard.test.ts src/agent/agentApi.test.ts`
+- Security, roles, AI server guard, user defaults & mirror sync unit tests: `npx tsx --test src/utils/security.test.ts src/utils/collabRoles.test.ts src/utils/mirrorSync.test.ts src/utils/aiServerGuard.test.ts src/utils/userDefaults.test.ts src/agent/agentApi.test.ts`
 - Dependency audit: `bun audit`
 
 ## 4. Core Attack Scenarios (Must Be Rejected)
@@ -57,3 +59,4 @@
 21. **Public Snapshot Enumeration / Tampering**: Unauthenticated caller attempting to `list /sharedViews` or write/delete any `/sharedViews/{shareKey}` or `/sharedViews/{shareKey}/pages/{pageId}` must be denied.
 22. **Unauthorized Project Creation (Allowlist Bypass)**: A verified Google user not in `/admins` or enabled `/allowedCreators` attempting to create `/projects/{id}` when `/appConfig/access.creationMode` is `'allowlist'` (or absent) must be denied.
 23. **Admin Escalation / Allowlist Enumeration**: Any client attempting to write `/admins/{uid}`, update `/appConfig/access` without admin membership, or `list /allowedCreators` / `get /allowedCreators/{otherEmail}` as a non-admin must be denied.
+24. **Cross-User / Anonymous Defaults Tampering**: Any other user or anonymous guest reading, listing, writing, or deleting `/users/{victimUid}/preferences/defaults`, or writing unknown keys / out-of-range geometry / non-hex colors into their own defaults doc, must be denied.

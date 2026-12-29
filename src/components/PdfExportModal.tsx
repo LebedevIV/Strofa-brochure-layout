@@ -41,6 +41,14 @@ import {
   isRunningStandaloneHtml,
 } from '../utils/standaloneHtml';
 import { getDuplexPrintHintTargets } from '../utils/guidedHints';
+import {
+  FACTORY_DUPLEX_DEFAULTS,
+  resolveDuplexDefaults,
+} from '../utils/userDefaults';
+import {
+  DefaultSettingControl,
+  type UserDefaultsController,
+} from './DefaultSettingControl';
 
 export type ExportModalTab = 'pdf' | 'docx' | 'html';
 
@@ -53,6 +61,7 @@ interface PdfExportModalProps {
   guidedHintsEnabled?: boolean;
   onClose: () => void;
   onJumpToPage?: (pageNumber: number) => void;
+  defaultsCtrl?: UserDefaultsController;
 }
 
 export const PdfExportModal: React.FC<PdfExportModalProps> = ({
@@ -64,12 +73,15 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
   guidedHintsEnabled = true,
   onClose,
   onJumpToPage,
+  defaultsCtrl,
 }) => {
   const [activeTab, setActiveTab] = useState<ExportModalTab>(
     hasActiveProject ? initialTab : 'html'
   );
   const [options, setOptions] = useState<PdfExportOptions>(() => {
-    const saved = loadStoredDuplexPrefs();
+    const saved = defaultsCtrl
+      ? resolveDuplexDefaults(defaultsCtrl.profile)
+      : { ...FACTORY_DUPLEX_DEFAULTS, ...loadStoredDuplexPrefs() };
     return {
       mode: 'duplex-imposed',
       duplexFlip: saved.duplexFlip ?? 'short-edge',
@@ -101,8 +113,12 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
     if (isOpen) {
       setActiveTab(hasActiveProject ? initialTab : 'html');
       setEmbedCurrentProject(hasActiveProject);
+      const duplex = defaultsCtrl
+        ? resolveDuplexDefaults(defaultsCtrl.profile)
+        : { ...FACTORY_DUPLEX_DEFAULTS, ...loadStoredDuplexPrefs() };
       setOptions((prev) => ({
         ...prev,
+        ...duplex,
         includeBleed: project.settings.bleedMm > 0,
         nupOnA4: project.settings.sheetWidthMm <= 215,
       }));
@@ -110,9 +126,12 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
       setErrorMsg(null);
       setLastPrintedFronts(false);
     }
-  }, [isOpen, initialTab, hasActiveProject, project.settings.bleedMm, project.settings.sheetWidthMm]);
+  }, [isOpen, initialTab, hasActiveProject, project.settings.bleedMm, project.settings.sheetWidthMm, defaultsCtrl?.profile]);
 
   useEffect(() => {
+    // Only auto-persist legacy last-used duplex prefs when modal is open and user has not pinned duplex defaults.
+    if (!isOpen) return;
+    if (defaultsCtrl && Object.keys(defaultsCtrl.profile.duplex).length > 0) return;
     saveStoredDuplexPrefs({
       duplexMethod: options.duplexMethod ?? 'manual',
       duplexFlip: options.duplexFlip,
@@ -123,6 +142,8 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
       duplexOffsetYMm: options.duplexOffsetYMm ?? 0,
     });
   }, [
+    isOpen,
+    defaultsCtrl,
     options.duplexMethod,
     options.duplexFlip,
     options.duplexPageOrder,
@@ -620,10 +641,65 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
               {/* Duplex Method, Flip Direction, Page Order & Drift Calibration */}
               {options.mode === 'duplex-imposed' && (
                 <div className="p-3.5 rounded-lg border border-[#E2DFD5] dark:border-[#262630] bg-[#F4F2EC]/70 dark:bg-[#17171D] space-y-3.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-[#171717] dark:text-[#EDEDEA]">
-                      Двусторонняя печать A4
-                    </span>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs font-semibold text-[#171717] dark:text-[#EDEDEA]">
+                        Двусторонняя печать A4
+                      </span>
+                      {defaultsCtrl && (
+                        <DefaultSettingControl
+                          compact
+                          label="Двусторонняя печать A4"
+                          currentValues={{
+                            duplexMethod: options.duplexMethod ?? 'manual',
+                            duplexFlip: options.duplexFlip,
+                            duplexPageOrder: options.duplexPageOrder ?? 'fronts-then-backs',
+                            reverseBackOrder: Boolean(options.reverseBackOrder),
+                            includeFeedMarks: options.includeFeedMarks !== false,
+                            duplexOffsetXMm: options.duplexOffsetXMm ?? 0,
+                            duplexOffsetYMm: options.duplexOffsetYMm ?? 0,
+                          }}
+                          userValues={
+                            Object.keys(defaultsCtrl.profile.duplex).length > 0
+                              ? (resolveDuplexDefaults(defaultsCtrl.profile) as unknown as Record<string, unknown>)
+                              : undefined
+                          }
+                          factoryValues={FACTORY_DUPLEX_DEFAULTS as unknown as Record<string, unknown>}
+                          hasUserDefault={Object.keys(defaultsCtrl.profile.duplex).length > 0}
+                          onPinCurrent={() =>
+                            defaultsCtrl.onPinDuplex(
+                              {
+                                duplexMethod: options.duplexMethod ?? 'manual',
+                                duplexFlip: options.duplexFlip,
+                                duplexPageOrder: options.duplexPageOrder ?? 'fronts-then-backs',
+                                reverseBackOrder: Boolean(options.reverseBackOrder),
+                                includeFeedMarks: options.includeFeedMarks !== false,
+                                duplexOffsetXMm: options.duplexOffsetXMm ?? 0,
+                                duplexOffsetYMm: options.duplexOffsetYMm ?? 0,
+                              },
+                              'Двусторонняя печать A4'
+                            )
+                          }
+                          onApplyValue={(patch) =>
+                            setOptions((o) => ({ ...o, ...(patch as Partial<PdfExportOptions>) }))
+                          }
+                          onClearUserDefault={() =>
+                            defaultsCtrl.onResetDuplex(
+                              [
+                                'duplexMethod',
+                                'duplexFlip',
+                                'duplexPageOrder',
+                                'reverseBackOrder',
+                                'includeFeedMarks',
+                                'duplexOffsetXMm',
+                                'duplexOffsetYMm',
+                              ],
+                              'Двусторонняя печать A4'
+                            )
+                          }
+                        />
+                      )}
+                    </div>
                     <span className="text-[11px] font-mono-tabular text-[#6B6760] dark:text-[#9A9AA6]">
                       {useNupActive
                         ? `${

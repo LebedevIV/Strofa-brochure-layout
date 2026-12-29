@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Cloud, LogIn, LogOut, ShieldCheck, UserRound } from 'lucide-react';
+import { Cloud, LogIn, LogOut, ShieldCheck, SlidersHorizontal, UserRound } from 'lucide-react';
 import type { User } from 'firebase/auth';
 
 export interface AccountMenuButtonProps {
@@ -17,6 +17,8 @@ export interface AccountMenuButtonProps {
   cloudConfigured?: boolean;
   isAdmin?: boolean;
   onOpenAdminAccess?: () => void;
+  onOpenUserDefaults?: () => void;
+  userDefaultsCount?: number;
 }
 
 function getUserInitials(user: User): string {
@@ -59,6 +61,8 @@ export const AccountMenuButton: React.FC<AccountMenuButtonProps> = ({
   cloudConfigured = true,
   isAdmin = false,
   onOpenAdminAccess,
+  onOpenUserDefaults,
+  userDefaultsCount = 0,
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
@@ -210,6 +214,28 @@ export const AccountMenuButton: React.FC<AccountMenuButtonProps> = ({
               >
                 <Cloud className="w-3.5 h-3.5 text-[#C85A32] shrink-0" />
                 <span>Облачные проекты</span>
+              </button>
+            )}
+
+            {onOpenUserDefaults && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onOpenUserDefaults();
+                }}
+                className="w-full px-3 py-2 text-left flex items-center justify-between gap-2 text-[#2E2C28] dark:text-[#E4E4EA] hover:bg-[#EFECE4] dark:hover:bg-[#1F1F27] transition-colors cursor-pointer"
+              >
+                <span className="flex items-center gap-2 min-w-0">
+                  <SlidersHorizontal className="w-3.5 h-3.5 text-[#C85A32] shrink-0" />
+                  <span className="truncate">Мои настройки</span>
+                </span>
+                {userDefaultsCount > 0 && (
+                  <span className="font-mono-tabular text-[10px] font-semibold text-[#C85A32] dark:text-[#F08860] shrink-0">
+                    {userDefaultsCount}
+                  </span>
+                )}
               </button>
             )}
 

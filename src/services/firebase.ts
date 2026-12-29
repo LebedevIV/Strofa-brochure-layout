@@ -46,6 +46,11 @@ import {
   type CloudAccessStatus,
   type CloudCreationMode,
 } from '../utils/accessControl';
+import {
+  fromFirestoreUserDefaultsPayload,
+  toFirestoreUserDefaultsPayload,
+  type UserDefaultsProfile,
+} from '../utils/userDefaults';
 import type {
   A4AnchorPosition,
   A4CutMode,
@@ -1670,3 +1675,45 @@ export function subscribeToLiveCloudProject(
     unsubMembers();
   };
 }
+
+export async function fetchUserDefaults(uid: string): Promise<UserDefaultsProfile | null> {
+  if (!isCloudConfigured || !uid) return null;
+  const path = `users/${uid}/preferences/defaults`;
+  try {
+    const snap = await getDoc(doc(db, 'users', uid, 'preferences', 'defaults'));
+    if (!snap.exists()) return null;
+    const data = snap.data();
+    return fromFirestoreUserDefaultsPayload(data, toMillis(data.updatedAt));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+    return null;
+  }
+}
+
+export async function saveUserDefaultsToCloud(
+  uid: string,
+  profile: UserDefaultsProfile
+): Promise<void> {
+  if (!isCloudConfigured || !uid) return;
+  const path = `users/${uid}/preferences/defaults`;
+  try {
+    const payload = toFirestoreUserDefaultsPayload(profile);
+    await setDoc(doc(db, 'users', uid, 'preferences', 'defaults'), {
+      ...payload,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteUserDefaultsFromCloud(uid: string): Promise<void> {
+  if (!isCloudConfigured || !uid) return;
+  const path = `users/${uid}/preferences/defaults`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'preferences', 'defaults'));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+

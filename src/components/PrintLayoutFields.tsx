@@ -14,6 +14,14 @@ import {
   MAX_SHEETS,
   MIN_SHEETS,
 } from '../utils/imposition';
+import {
+  FACTORY_BOOKLET_DEFAULTS,
+  getFactorySettingsForFormat,
+} from '../utils/userDefaults';
+import {
+  DefaultSettingControl,
+  type UserDefaultsController,
+} from './DefaultSettingControl';
 
 export const MIN_SHEET_DIM_MM = 45;
 export const MAX_SHEET_DIM_MM = 600;
@@ -55,6 +63,7 @@ interface FormatAndVolumeControlsProps {
   onChangeSheetCount: (newSheetCount: number) => void;
   idPrefix: string;
   layout?: 'sidebar' | 'row';
+  defaultsCtrl?: UserDefaultsController;
 }
 
 export const FormatAndVolumeControls: React.FC<FormatAndVolumeControlsProps> = ({
@@ -63,8 +72,89 @@ export const FormatAndVolumeControls: React.FC<FormatAndVolumeControlsProps> = (
   onChangeSheetCount,
   idPrefix,
   layout = 'sidebar',
+  defaultsCtrl,
 }) => {
   const totalPages = calculateTotalPages(settings.sheetCount);
+
+  const renderFormatControl = () => {
+    if (!defaultsCtrl) return null;
+    const g = defaultsCtrl.profile.global;
+    const hasUser = g.formatId !== undefined;
+    const isCustom = settings.formatId === 'custom';
+    const userPatch = hasUser
+      ? {
+          formatId: g.formatId,
+          ...(g.formatId === 'custom'
+            ? {
+                sheetWidthMm: g.sheetWidthMm ?? FACTORY_BOOKLET_DEFAULTS.sheetWidthMm,
+                sheetHeightMm: g.sheetHeightMm ?? FACTORY_BOOKLET_DEFAULTS.sheetHeightMm,
+              }
+            : {}),
+        }
+      : undefined;
+    const factoryForCur = getFactorySettingsForFormat(FACTORY_BOOKLET_DEFAULTS.formatId);
+    return (
+      <DefaultSettingControl
+        compact
+        label="Формат страницы"
+        currentValues={{
+          formatId: settings.formatId,
+          ...(isCustom ? { sheetWidthMm: settings.sheetWidthMm, sheetHeightMm: settings.sheetHeightMm } : {}),
+        }}
+        userValues={userPatch}
+        factoryValues={{
+          formatId: factoryForCur.formatId,
+          ...(isCustom
+            ? { sheetWidthMm: factoryForCur.sheetWidthMm, sheetHeightMm: factoryForCur.sheetHeightMm }
+            : {}),
+        }}
+        hasUserDefault={hasUser}
+        onPinCurrent={() => {
+          defaultsCtrl.onPinGlobal(
+            isCustom
+              ? { formatId: 'custom', sheetWidthMm: settings.sheetWidthMm, sheetHeightMm: settings.sheetHeightMm }
+              : { formatId: settings.formatId },
+            'Формат страницы'
+          );
+          if (!isCustom) {
+            defaultsCtrl.onResetGlobal(['sheetWidthMm', 'sheetHeightMm']);
+          }
+        }}
+        onApplyValue={(patch) => {
+          const nextFmt = (patch.formatId as PaperFormatId) || settings.formatId;
+          const fmtPatch = buildFormatChangePatch(settings, nextFmt) ?? { formatId: nextFmt };
+          onUpdateSettings({
+            ...fmtPatch,
+            ...(patch.sheetWidthMm !== undefined ? { sheetWidthMm: Number(patch.sheetWidthMm) } : {}),
+            ...(patch.sheetHeightMm !== undefined ? { sheetHeightMm: Number(patch.sheetHeightMm) } : {}),
+          });
+        }}
+        onClearUserDefault={() =>
+          defaultsCtrl.onResetGlobal(['formatId', 'sheetWidthMm', 'sheetHeightMm'], 'Формат страницы')
+        }
+      />
+    );
+  };
+
+  const renderVolumeControl = () => {
+    if (!defaultsCtrl) return null;
+    const g = defaultsCtrl.profile.global;
+    return (
+      <DefaultSettingControl
+        compact
+        label="Объём тетради"
+        currentValues={{ sheetCount: settings.sheetCount }}
+        userValues={g.sheetCount !== undefined ? { sheetCount: g.sheetCount } : undefined}
+        factoryValues={{ sheetCount: FACTORY_BOOKLET_DEFAULTS.sheetCount }}
+        hasUserDefault={g.sheetCount !== undefined}
+        onPinCurrent={() => defaultsCtrl.onPinGlobal({ sheetCount: settings.sheetCount }, 'Объём тетради')}
+        onApplyValue={(patch) => {
+          if (typeof patch.sheetCount === 'number') onChangeSheetCount(patch.sheetCount);
+        }}
+        onClearUserDefault={() => defaultsCtrl.onResetGlobal(['sheetCount'], 'Объём тетради')}
+      />
+    );
+  };
 
   const handleFormatChange = (formatId: PaperFormatId) => {
     const patch = buildFormatChangePatch(settings, formatId);
@@ -80,12 +170,15 @@ export const FormatAndVolumeControls: React.FC<FormatAndVolumeControlsProps> = (
       <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] gap-4 items-start">
         <div className="space-y-2">
           <div className="flex flex-col gap-1">
-            <label
-              htmlFor={`${idPrefix}-paper-format`}
-              className="text-[11px] font-medium text-[#5C5952] dark:text-[#A0A0AC]"
-            >
-              Формат готовой страницы
-            </label>
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor={`${idPrefix}-paper-format`}
+                className="text-[11px] font-medium text-[#5C5952] dark:text-[#A0A0AC]"
+              >
+                Формат готовой страницы
+              </label>
+              {renderFormatControl()}
+            </div>
             <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
               <select
                 id={`${idPrefix}-paper-format`}
@@ -172,9 +265,12 @@ export const FormatAndVolumeControls: React.FC<FormatAndVolumeControlsProps> = (
             <label htmlFor={`${idPrefix}-sheet-range`} className="font-medium text-[#2E2C28] dark:text-[#DCDCE2]">
               Объём тетради
             </label>
-            <span className="font-mono-tabular font-semibold text-[#C85A32] dark:text-[#F08860]">
-              {settings.sheetCount} лист. · {totalPages} стр.
-            </span>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <span className="font-mono-tabular font-semibold text-[#C85A32] dark:text-[#F08860]">
+                {settings.sheetCount} лист. · {totalPages} стр.
+              </span>
+              {renderVolumeControl()}
+            </div>
           </div>
           <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5">
             <input
@@ -225,12 +321,15 @@ export const FormatAndVolumeControls: React.FC<FormatAndVolumeControlsProps> = (
   return (
     <div className="space-y-3">
       <div className="space-y-1">
-        <label
-          htmlFor={`${idPrefix}-paper-format`}
-          className="block text-xs text-[#6B6760] dark:text-[#9A9AA6]"
-        >
-          Формат готовой страницы
-        </label>
+        <div className="flex items-center justify-between gap-2">
+          <label
+            htmlFor={`${idPrefix}-paper-format`}
+            className="block text-xs text-[#6B6760] dark:text-[#9A9AA6]"
+          >
+            Формат готовой страницы
+          </label>
+          {renderFormatControl()}
+        </div>
         <select
           id={`${idPrefix}-paper-format`}
           value={settings.formatId}
@@ -312,9 +411,12 @@ export const FormatAndVolumeControls: React.FC<FormatAndVolumeControlsProps> = (
           <label htmlFor={`${idPrefix}-sheet-range`} className="font-medium">
             Согнутых листов
           </label>
-          <span className="font-mono-tabular font-semibold text-[#C85A32] dark:text-[#F08860]">
-            {settings.sheetCount} лист. · {totalPages} стр.
-          </span>
+          <div className="flex items-center gap-1.5">
+            <span className="font-mono-tabular font-semibold text-[#C85A32] dark:text-[#F08860]">
+              {settings.sheetCount} лист. · {totalPages} стр.
+            </span>
+            {renderVolumeControl()}
+          </div>
         </div>
         <input
           id={`${idPrefix}-sheet-range`}
@@ -376,6 +478,7 @@ interface MarginsBleedControlsProps {
   idPrefix: string;
   showCreepInput?: boolean;
   collapsibleMargins?: boolean;
+  defaultsCtrl?: UserDefaultsController;
 }
 
 const MARGIN_FIELDS = [
@@ -391,20 +494,42 @@ export const MarginsBleedControls: React.FC<MarginsBleedControlsProps> = ({
   idPrefix,
   showCreepInput = true,
   collapsibleMargins = false,
+  defaultsCtrl,
 }) => {
   const [marginsOpen, setMarginsOpen] = useState(!collapsibleMargins);
   const geom = computePrintGeometry(settings, { includeBleed: true });
+  const fmtFactory = getFactorySettingsForFormat(settings.formatId);
+  const fmtUser = defaultsCtrl?.profile.byFormat[settings.formatId];
 
   const renderMarginsGrid = (gridClass: string) => (
     <div className={gridClass}>
       {MARGIN_FIELDS.map((m) => (
         <div key={m.key} className="flex flex-col gap-1">
-          <label
-            htmlFor={`${idPrefix}-margin-${m.key}`}
-            className="text-[11px] text-[#6B6760] dark:text-[#9A9AA6]"
-          >
-            {m.label}
-          </label>
+          <div className="flex items-center justify-between gap-1">
+            <label
+              htmlFor={`${idPrefix}-margin-${m.key}`}
+              className="text-[11px] text-[#6B6760] dark:text-[#9A9AA6] truncate"
+            >
+              {m.label}
+            </label>
+            {defaultsCtrl && (
+              <DefaultSettingControl
+                compact
+                label={m.label}
+                currentValues={{ [m.key]: settings[m.key] }}
+                userValues={fmtUser?.[m.key] !== undefined ? { [m.key]: fmtUser[m.key] } : undefined}
+                factoryValues={{ [m.key]: fmtFactory[m.key] }}
+                hasUserDefault={fmtUser?.[m.key] !== undefined}
+                onPinCurrent={() =>
+                  defaultsCtrl.onPinFormat(settings.formatId, { [m.key]: settings[m.key] }, m.label)
+                }
+                onApplyValue={(patch) => onUpdateSettings(patch as Partial<BookletSettings>)}
+                onClearUserDefault={() =>
+                  defaultsCtrl.onResetFormat(settings.formatId, [m.key], m.label)
+                }
+              />
+            )}
+          </div>
           <input
             id={`${idPrefix}-margin-${m.key}`}
             type="number"
@@ -485,12 +610,38 @@ export const MarginsBleedControls: React.FC<MarginsBleedControlsProps> = ({
       <div className={`grid ${showCreepInput ? 'grid-cols-2' : 'grid-cols-1'} gap-2.5 pt-1`}>
         {showCreepInput && (
           <div className="flex flex-col gap-1">
+          <div className="flex items-center justify-between gap-1">
             <label
               htmlFor={`${idPrefix}-creep`}
-              className="text-[11px] text-[#6B6760] dark:text-[#9A9AA6]"
+              className="text-[11px] text-[#6B6760] dark:text-[#9A9AA6] truncate"
             >
               Припуск на сгиб / лист
             </label>
+            {defaultsCtrl && (
+              <DefaultSettingControl
+                compact
+                label="Припуск на сгиб"
+                currentValues={{ creepPerSheetMm: settings.creepPerSheetMm }}
+                userValues={
+                  defaultsCtrl.profile.global.creepPerSheetMm !== undefined
+                    ? { creepPerSheetMm: defaultsCtrl.profile.global.creepPerSheetMm }
+                    : undefined
+                }
+                factoryValues={{ creepPerSheetMm: FACTORY_BOOKLET_DEFAULTS.creepPerSheetMm }}
+                hasUserDefault={defaultsCtrl.profile.global.creepPerSheetMm !== undefined}
+                onPinCurrent={() =>
+                  defaultsCtrl.onPinGlobal(
+                    { creepPerSheetMm: settings.creepPerSheetMm },
+                    'Припуск на сгиб'
+                  )
+                }
+                onApplyValue={(patch) => onUpdateSettings(patch as Partial<BookletSettings>)}
+                onClearUserDefault={() =>
+                  defaultsCtrl.onResetGlobal(['creepPerSheetMm'], 'Припуск на сгиб')
+                }
+              />
+            )}
+          </div>
             <input
               id={`${idPrefix}-creep`}
               type="number"
@@ -510,12 +661,37 @@ export const MarginsBleedControls: React.FC<MarginsBleedControlsProps> = ({
           </div>
         )}
         <div className="flex flex-col gap-1">
-          <label
-            htmlFor={`${idPrefix}-bleed`}
-            className="text-[11px] text-[#6B6760] dark:text-[#9A9AA6]"
-          >
-            Вылет под обрез
-          </label>
+          <div className="flex items-center justify-between gap-1">
+            <label
+              htmlFor={`${idPrefix}-bleed`}
+              className="text-[11px] text-[#6B6760] dark:text-[#9A9AA6] truncate"
+            >
+              Вылет под обрез
+            </label>
+            {defaultsCtrl && (
+              <DefaultSettingControl
+                compact
+                label="Вылет под обрез"
+                currentValues={{ bleedMm: settings.bleedMm }}
+                userValues={
+                  fmtUser?.bleedMm !== undefined ? { bleedMm: fmtUser.bleedMm } : undefined
+                }
+                factoryValues={{ bleedMm: fmtFactory.bleedMm }}
+                hasUserDefault={fmtUser?.bleedMm !== undefined}
+                onPinCurrent={() =>
+                  defaultsCtrl.onPinFormat(
+                    settings.formatId,
+                    { bleedMm: settings.bleedMm },
+                    'Вылет под обрез'
+                  )
+                }
+                onApplyValue={(patch) => onUpdateSettings(patch as Partial<BookletSettings>)}
+                onClearUserDefault={() =>
+                  defaultsCtrl.onResetFormat(settings.formatId, ['bleedMm'], 'Вылет под обрез')
+                }
+              />
+            )}
+          </div>
           <input
             id={`${idPrefix}-bleed`}
             type="number"

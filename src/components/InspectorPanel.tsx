@@ -28,6 +28,14 @@ import {
   FormatAndVolumeControls,
   MarginsBleedControls,
 } from './PrintLayoutFields';
+import {
+  DefaultSettingControl,
+  type UserDefaultsController,
+} from './DefaultSettingControl';
+import {
+  FACTORY_BOOKLET_DEFAULTS,
+  getFactorySettingsForFormat,
+} from '../utils/userDefaults';
 
 interface InspectorPanelProps {
   projectTitle: string;
@@ -39,6 +47,7 @@ interface InspectorPanelProps {
   onChangeSheetCount: (newSheetCount: number) => void;
   onUpdatePage: (pageNumber: number, patch: Partial<ChapbookPage>) => void;
   onResetPageStyle: (pageNumber: number) => void;
+  defaultsCtrl?: UserDefaultsController;
 }
 
 const PAGE_KINDS: Array<{ id: PageKind; label: string }> = [
@@ -164,6 +173,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onChangeSheetCount,
   onUpdatePage,
   onResetPageStyle,
+  defaultsCtrl,
 }) => {
   const [tab, setTab] = useState<'page' | 'global'>('page');
   const [imgError, setImgError] = useState<string | null>(null);
@@ -895,6 +905,24 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           </>
         ) : (
           <>
+            {/* Per-User Defaults Quick Access Bar */}
+            {defaultsCtrl && (
+              <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg border border-[#E2DFD5] dark:border-[#262630] bg-[#F4F2EC]/70 dark:bg-[#17171D]">
+                <span className="text-[11px] text-[#5C5952] dark:text-[#A4A4B0] leading-snug">
+                  {defaultsCtrl.overrideCount > 0
+                    ? `Моих умолчаний: ${defaultsCtrl.overrideCount}`
+                    : 'Закладка сохраняет значение для новых книг'}
+                </span>
+                <button
+                  type="button"
+                  onClick={defaultsCtrl.onOpenModal}
+                  className="text-[11px] font-medium text-[#C85A32] dark:text-[#F08860] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Мои умолчания
+                </button>
+              </div>
+            )}
+
             {/* Global Book Metadata */}
             <section className="space-y-3">
               <h2 className="text-xs font-semibold text-[#3C3A35] dark:text-[#D4D4DC]">
@@ -945,6 +973,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 onChangeSheetCount={onChangeSheetCount}
                 idPrefix="inspector"
                 layout="sidebar"
+                defaultsCtrl={defaultsCtrl}
               />
             </section>
 
@@ -958,6 +987,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 onUpdateSettings={onUpdateSettings}
                 idPrefix="inspector"
                 showCreepInput
+                defaultsCtrl={defaultsCtrl}
               />
             </section>
 
@@ -985,12 +1015,38 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               </div>
 
               <div>
-                <label
-                  htmlFor="global-footer-input"
-                  className="block text-[11px] text-[#6B6760] dark:text-[#9A9AA6] mb-1"
-                >
-                  Нижний колонтитул (при скрытом номере)
-                </label>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label
+                    htmlFor="global-footer-input"
+                    className="block text-[11px] text-[#6B6760] dark:text-[#9A9AA6]"
+                  >
+                    Нижний колонтитул (при скрытом номере)
+                  </label>
+                  {defaultsCtrl && (
+                    <DefaultSettingControl
+                      compact
+                      label="Нижний колонтитул"
+                      currentValues={{ footerText: settings.footerText }}
+                      userValues={
+                        defaultsCtrl.profile.global.footerText !== undefined
+                          ? { footerText: defaultsCtrl.profile.global.footerText }
+                          : undefined
+                      }
+                      factoryValues={{ footerText: FACTORY_BOOKLET_DEFAULTS.footerText }}
+                      hasUserDefault={defaultsCtrl.profile.global.footerText !== undefined}
+                      onPinCurrent={() =>
+                        defaultsCtrl.onPinGlobal(
+                          { footerText: settings.footerText },
+                          'Нижний колонтитул'
+                        )
+                      }
+                      onApplyValue={(patch) => onUpdateSettings(patch as Partial<BookletSettings>)}
+                      onClearUserDefault={() =>
+                        defaultsCtrl.onResetGlobal(['footerText'], 'Нижний колонтитул')
+                      }
+                    />
+                  )}
+                </div>
                 <input
                   id="global-footer-input"
                   type="text"
@@ -1001,23 +1057,75 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 />
               </div>
 
-              <label className="flex items-center justify-between text-xs text-[#4A4741] dark:text-[#C5C5CE] cursor-pointer">
-                <span>Нумерация страниц по умолчанию</span>
-                <input
-                  type="checkbox"
-                  checked={settings.showPageNumbers}
-                  onChange={(e) => onUpdateSettings({ showPageNumbers: e.target.checked })}
-                  className="accent-[#C85A32] w-4 h-4 rounded"
-                />
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label className="flex items-center gap-2 text-xs text-[#4A4741] dark:text-[#C5C5CE] cursor-pointer flex-1">
+                  <input
+                    type="checkbox"
+                    checked={settings.showPageNumbers}
+                    onChange={(e) => onUpdateSettings({ showPageNumbers: e.target.checked })}
+                    className="accent-[#C85A32] w-4 h-4 rounded"
+                  />
+                  <span>Нумерация страниц по умолчанию</span>
+                </label>
+                {defaultsCtrl && (
+                  <DefaultSettingControl
+                    compact
+                    label="Нумерация страниц"
+                    currentValues={{ showPageNumbers: settings.showPageNumbers }}
+                    userValues={
+                      defaultsCtrl.profile.global.showPageNumbers !== undefined
+                        ? { showPageNumbers: defaultsCtrl.profile.global.showPageNumbers }
+                        : undefined
+                    }
+                    factoryValues={{ showPageNumbers: FACTORY_BOOKLET_DEFAULTS.showPageNumbers }}
+                    hasUserDefault={defaultsCtrl.profile.global.showPageNumbers !== undefined}
+                    onPinCurrent={() =>
+                      defaultsCtrl.onPinGlobal(
+                        { showPageNumbers: settings.showPageNumbers },
+                        'Нумерация страниц'
+                      )
+                    }
+                    onApplyValue={(patch) => onUpdateSettings(patch as Partial<BookletSettings>)}
+                    onClearUserDefault={() =>
+                      defaultsCtrl.onResetGlobal(['showPageNumbers'], 'Нумерация страниц')
+                    }
+                  />
+                )}
+              </div>
 
               <div className="space-y-1.5">
-                <label
-                  htmlFor="global-font-select"
-                  className="block text-[11px] text-[#6B6760] dark:text-[#9A9AA6]"
-                >
-                  Основной шрифт книги
-                </label>
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="global-font-select"
+                    className="block text-[11px] text-[#6B6760] dark:text-[#9A9AA6]"
+                  >
+                    Основной шрифт книги
+                  </label>
+                  {defaultsCtrl && (
+                    <DefaultSettingControl
+                      compact
+                      label="Основной шрифт"
+                      currentValues={{ defaultFont: settings.defaultFont }}
+                      userValues={
+                        defaultsCtrl.profile.global.defaultFont !== undefined
+                          ? { defaultFont: defaultsCtrl.profile.global.defaultFont }
+                          : undefined
+                      }
+                      factoryValues={{ defaultFont: FACTORY_BOOKLET_DEFAULTS.defaultFont }}
+                      hasUserDefault={defaultsCtrl.profile.global.defaultFont !== undefined}
+                      onPinCurrent={() =>
+                        defaultsCtrl.onPinGlobal(
+                          { defaultFont: settings.defaultFont },
+                          'Основной шрифт'
+                        )
+                      }
+                      onApplyValue={(patch) => onUpdateSettings(patch as Partial<BookletSettings>)}
+                      onClearUserDefault={() =>
+                        defaultsCtrl.onResetGlobal(['defaultFont'], 'Основной шрифт')
+                      }
+                    />
+                  )}
+                </div>
                 <select
                   id="global-font-select"
                   value={settings.defaultFont}
@@ -1032,10 +1140,170 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 </select>
               </div>
 
+              {/* Global Font Size (per-format) & Line Height (global) */}
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-1 text-[11px] text-[#6B6760] dark:text-[#9A9AA6]">
+                    <label htmlFor="global-font-size" className="truncate">
+                      Кегль (pt)
+                    </label>
+                    {defaultsCtrl && (
+                      <DefaultSettingControl
+                        compact
+                        label="Базовый кегль"
+                        currentValues={{ defaultFontSizePt: settings.defaultFontSizePt }}
+                        userValues={
+                          defaultsCtrl.profile.byFormat[settings.formatId]?.defaultFontSizePt !== undefined
+                            ? {
+                                defaultFontSizePt:
+                                  defaultsCtrl.profile.byFormat[settings.formatId]!.defaultFontSizePt,
+                              }
+                            : undefined
+                        }
+                        factoryValues={{
+                          defaultFontSizePt: getFactorySettingsForFormat(settings.formatId).defaultFontSizePt,
+                        }}
+                        hasUserDefault={
+                          defaultsCtrl.profile.byFormat[settings.formatId]?.defaultFontSizePt !== undefined
+                        }
+                        onPinCurrent={() =>
+                          defaultsCtrl.onPinFormat(
+                            settings.formatId,
+                            { defaultFontSizePt: settings.defaultFontSizePt },
+                            'Базовый кегль'
+                          )
+                        }
+                        onApplyValue={(patch) => onUpdateSettings(patch as Partial<BookletSettings>)}
+                        onClearUserDefault={() =>
+                          defaultsCtrl.onResetFormat(
+                            settings.formatId,
+                            ['defaultFontSizePt'],
+                            'Базовый кегль'
+                          )
+                        }
+                      />
+                    )}
+                  </div>
+                  <input
+                    id="global-font-size"
+                    type="number"
+                    min={3.5}
+                    max={24}
+                    step={0.5}
+                    value={settings.defaultFontSizePt}
+                    onChange={(e) =>
+                      onUpdateSettings({
+                        defaultFontSizePt: Number(
+                          clampNumber(parseFloat(e.target.value) || 10.5, 3.5, 24).toFixed(1)
+                        ),
+                      })
+                    }
+                    className="w-full h-8 px-2.5 text-xs font-mono-tabular rounded-lg border border-[#DDD9CE] dark:border-[#2B2B34] bg-white dark:bg-[#1A1A20]"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-1 text-[11px] text-[#6B6760] dark:text-[#9A9AA6]">
+                    <label htmlFor="global-line-height" className="truncate">
+                      Интерлиньяж
+                    </label>
+                    {defaultsCtrl && (
+                      <DefaultSettingControl
+                        compact
+                        label="Интерлиньяж"
+                        currentValues={{ defaultLineHeight: settings.defaultLineHeight }}
+                        userValues={
+                          defaultsCtrl.profile.global.defaultLineHeight !== undefined
+                            ? { defaultLineHeight: defaultsCtrl.profile.global.defaultLineHeight }
+                            : undefined
+                        }
+                        factoryValues={{ defaultLineHeight: FACTORY_BOOKLET_DEFAULTS.defaultLineHeight }}
+                        hasUserDefault={defaultsCtrl.profile.global.defaultLineHeight !== undefined}
+                        onPinCurrent={() =>
+                          defaultsCtrl.onPinGlobal(
+                            { defaultLineHeight: settings.defaultLineHeight },
+                            'Интерлиньяж'
+                          )
+                        }
+                        onApplyValue={(patch) => onUpdateSettings(patch as Partial<BookletSettings>)}
+                        onClearUserDefault={() =>
+                          defaultsCtrl.onResetGlobal(['defaultLineHeight'], 'Интерлиньяж')
+                        }
+                      />
+                    )}
+                  </div>
+                  <input
+                    id="global-line-height"
+                    type="number"
+                    min={1.0}
+                    max={3.0}
+                    step={0.04}
+                    value={settings.defaultLineHeight}
+                    onChange={(e) =>
+                      onUpdateSettings({
+                        defaultLineHeight: Number(
+                          clampNumber(parseFloat(e.target.value) || 1.48, 1.0, 3.0).toFixed(2)
+                        ),
+                      })
+                    }
+                    className="w-full h-8 px-2.5 text-xs font-mono-tabular rounded-lg border border-[#DDD9CE] dark:border-[#2B2B34] bg-white dark:bg-[#1A1A20]"
+                  />
+                </div>
+              </div>
+
               <div className="space-y-1.5">
-                <span className="block text-[11px] text-[#6B6760] dark:text-[#9A9AA6]">
-                  Оттенок бумаги
-                </span>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="block text-[11px] text-[#6B6760] dark:text-[#9A9AA6]">
+                    Оттенок бумаги и цвет текста
+                  </span>
+                  {defaultsCtrl && (
+                    <DefaultSettingControl
+                      compact
+                      label="Бумага и цвет текста"
+                      currentValues={{
+                        paperTint: settings.paperTint,
+                        defaultTextColor: settings.defaultTextColor,
+                      }}
+                      userValues={
+                        defaultsCtrl.profile.global.paperTint !== undefined ||
+                        defaultsCtrl.profile.global.defaultTextColor !== undefined
+                          ? {
+                              paperTint:
+                                defaultsCtrl.profile.global.paperTint ??
+                                FACTORY_BOOKLET_DEFAULTS.paperTint,
+                              defaultTextColor:
+                                defaultsCtrl.profile.global.defaultTextColor ??
+                                FACTORY_BOOKLET_DEFAULTS.defaultTextColor,
+                            }
+                          : undefined
+                      }
+                      factoryValues={{
+                        paperTint: FACTORY_BOOKLET_DEFAULTS.paperTint,
+                        defaultTextColor: FACTORY_BOOKLET_DEFAULTS.defaultTextColor,
+                      }}
+                      hasUserDefault={
+                        defaultsCtrl.profile.global.paperTint !== undefined ||
+                        defaultsCtrl.profile.global.defaultTextColor !== undefined
+                      }
+                      onPinCurrent={() =>
+                        defaultsCtrl.onPinGlobal(
+                          {
+                            paperTint: settings.paperTint,
+                            defaultTextColor: settings.defaultTextColor,
+                          },
+                          'Бумага и цвет текста'
+                        )
+                      }
+                      onApplyValue={(patch) => onUpdateSettings(patch as Partial<BookletSettings>)}
+                      onClearUserDefault={() =>
+                        defaultsCtrl.onResetGlobal(
+                          ['paperTint', 'defaultTextColor'],
+                          'Бумага и цвет текста'
+                        )
+                      }
+                    />
+                  )}
+                </div>
                 <div className="grid grid-cols-3 gap-1.5">
                   {PAPER_TINTS.map((tint) => (
                     <button

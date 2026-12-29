@@ -9,6 +9,11 @@ import {
 } from 'lucide-react';
 import { PAPER_FORMATS, type PaperFormatId } from '../types/chapbook';
 import { calculateSheetCountFromPages, calculateTotalPages } from '../utils/imposition';
+import {
+  countUserDefaultOverrides,
+  FACTORY_BOOKLET_DEFAULTS,
+  type UserDefaultsProfile,
+} from '../utils/userDefaults';
 
 export type NewProjectStartMode = 'blank' | 'import' | 'demo';
 
@@ -28,6 +33,8 @@ interface NewProjectModalProps {
   onClose: () => void;
   onConfirm: (payload: NewProjectPayload) => void;
   onRequestOpenFile: () => void;
+  userDefaults?: UserDefaultsProfile | null;
+  onOpenDefaultsModal?: () => void;
 }
 
 export const NewProjectModal: React.FC<NewProjectModalProps> = ({
@@ -36,6 +43,8 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
   onClose,
   onConfirm,
   onRequestOpenFile,
+  userDefaults,
+  onOpenDefaultsModal,
 }) => {
   const [mode, setMode] = useState<NewProjectStartMode>('blank');
   const [title, setTitle] = useState('');
@@ -48,12 +57,26 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
 
   useEffect(() => {
     if (isOpen) {
+      const g = userDefaults?.global;
+      const initialFormat = g?.formatId ?? FACTORY_BOOKLET_DEFAULTS.formatId;
       setMode('blank');
       setTitle('');
       setAuthor('');
+      setFormatId(initialFormat);
+      setSheetCount(g?.sheetCount ?? FACTORY_BOOKLET_DEFAULTS.sheetCount);
+      if (initialFormat === 'custom') {
+        setCustomW(g?.sheetWidthMm ?? FACTORY_BOOKLET_DEFAULTS.sheetWidthMm);
+        setCustomH(g?.sheetHeightMm ?? FACTORY_BOOKLET_DEFAULTS.sheetHeightMm);
+      } else {
+        const p = PAPER_FORMATS.find((f) => f.id === initialFormat);
+        setCustomW(p?.sheetWidthMm ?? 210);
+        setCustomH(p?.sheetHeightMm ?? 148);
+      }
       setSaveSnapshotFirst(Boolean(currentProjectTitle));
     }
-  }, [isOpen, currentProjectTitle]);
+  }, [isOpen, currentProjectTitle, userDefaults]);
+
+  const savedDefaultsCount = countUserDefaultOverrides(userDefaults);
 
   if (!isOpen) return null;
 
@@ -335,6 +358,28 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
                   />
                 </div>
               </div>
+
+              {(savedDefaultsCount > 0 || onOpenDefaultsModal) && (
+                <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg border border-[#E2DFD5] dark:border-[#262630] bg-[#F4F2EC]/60 dark:bg-[#17171D] text-[11px] text-[#5C5952] dark:text-[#A4A4B0]">
+                  <span>
+                    {savedDefaultsCount > 0
+                      ? `Подставлены ваши настройки по умолчанию (${savedDefaultsCount}).`
+                      : 'Применяются заводские настройки «Строфы».'}
+                  </span>
+                  {onOpenDefaultsModal && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenDefaultsModal();
+                      }}
+                      className="font-medium text-[#C85A32] dark:text-[#F08860] hover:underline whitespace-nowrap cursor-pointer"
+                    >
+                      Мои умолчания
+                    </button>
+                  )}
+                </div>
+              )}
             </>
           )}
 

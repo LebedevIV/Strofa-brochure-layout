@@ -15,32 +15,14 @@ import {
   DEFAULT_DOTTED_LINE,
   getActiveDefaultCutLinePreset,
 } from '../utils/cutLinePresets';
+import {
+  FACTORY_BOOKLET_DEFAULTS,
+  resolveInitialSettings,
+  type UserDefaultsProfile,
+} from '../utils/userDefaults';
 
 export const DEFAULT_BOOKLET_SETTINGS: BookletSettings = {
-  formatId: 'a5-half',
-  sheetWidthMm: 210,
-  sheetHeightMm: 148,
-  sheetCount: 10, // 10 folded A5 sheets = 40 A6 pages
-  marginTopMm: 13,
-  marginBottomMm: 14,
-  marginInnerMm: 13,
-  marginOuterMm: 10,
-  creepPerSheetMm: 0.2,
-  bleedMm: 3,
-  showCropMarks: true,
-  showFoldLine: true,
-  showPageNumbers: true,
-  cutLineStyle: DEFAULT_DOTTED_LINE.style,
-  cutLineWidthPt: DEFAULT_DOTTED_LINE.widthPt,
-  cutLineGapPt: DEFAULT_DOTTED_LINE.gapPt,
-  cutLineStyleVersion: CURRENT_CUT_LINE_STYLE_VERSION,
-  headerText: 'Шёпот бумаги',
-  footerText: '',
-  paperTint: '#FAF7F0',
-  defaultFont: 'Cormorant Garamond',
-  defaultFontSizePt: 10.5,
-  defaultLineHeight: 1.48,
-  defaultTextColor: '#1D1B18',
+  ...FACTORY_BOOKLET_DEFAULTS,
 };
 
 function resolveInitialCutLineSettings(): Pick<
@@ -400,24 +382,30 @@ export function createEmptyChapbookProject(
   ownerId = 'local',
   ownerName = 'Автор',
   formatId: PaperFormatId = 'a5-half',
-  customSheetSize?: { widthMm: number; heightMm: number }
+  customSheetSize?: { widthMm: number; heightMm: number },
+  userDefaults?: UserDefaultsProfile | null
 ): ChapbookProject {
   const safeSheets = Math.min(25, Math.max(1, Math.round(sheetCount)));
   const totalPages = safeSheets * 4;
-  const recommended = getRecommendedSettingsForFormat(formatId);
+  const resolved = userDefaults
+    ? resolveInitialSettings(userDefaults, formatId, customSheetSize)
+    : {
+        ...DEFAULT_BOOKLET_SETTINGS,
+        ...resolveInitialCutLineSettings(),
+        ...getRecommendedSettingsForFormat(formatId),
+        formatId,
+        ...(formatId === 'custom' && customSheetSize
+          ? {
+              sheetWidthMm: Math.min(600, Math.max(45, customSheetSize.widthMm)),
+              sheetHeightMm: Math.min(600, Math.max(45, customSheetSize.heightMm)),
+            }
+          : {}),
+      };
   const nextSettings: BookletSettings = {
-    ...DEFAULT_BOOKLET_SETTINGS,
-    ...resolveInitialCutLineSettings(),
-    ...recommended,
+    ...resolved,
     formatId,
     sheetCount: safeSheets,
     headerText: title || 'Новый сборник',
-    ...(formatId === 'custom' && customSheetSize
-      ? {
-          sheetWidthMm: Math.min(600, Math.max(45, customSheetSize.widthMm)),
-          sheetHeightMm: Math.min(600, Math.max(45, customSheetSize.heightMm)),
-        }
-      : {}),
   };
   const coverTitleSize = Math.max(
     6.5,

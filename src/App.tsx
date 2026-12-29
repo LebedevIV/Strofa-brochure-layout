@@ -37,6 +37,8 @@ import { HelpView } from './components/HelpView';
 import { StartScreen } from './components/StartScreen';
 import { AccountMenuButton } from './components/AccountMenuButton';
 import { ThemeCycleButton } from './components/ThemeCycleButton';
+import type { UserDefaultsController } from './components/DefaultSettingControl';
+import { UserDefaultsModal } from './components/UserDefaultsModal';
 import {
   ManuscriptView,
   type ManuscriptExternalAction,
@@ -72,9 +74,11 @@ import {
   deleteCloudProjectById,
   deleteProjectInvite,
   deletePublicSharedView,
+  deleteUserDefaultsFromCloud,
   fetchCloudAccessStatus,
   fetchCloudProjectSnapshot,
   fetchPublicSharedView,
+  fetchUserDefaults,
   inspectProjectInvite,
   isCloudConfigured,
   joinProjectWithInvite,
@@ -87,6 +91,7 @@ import {
   rotateProjectInvite,
   saveCloudPage,
   saveCloudPageTextOnly,
+  saveUserDefaultsToCloud,
   signInAnonymouslyAsGuest,
   signInWithGoogle,
   signOutUser,
@@ -183,6 +188,20 @@ import {
   saveThemeMode,
   type ThemeMode,
 } from './utils/themePreference';
+import {
+  captureProjectAsUserDefaults,
+  countUserDefaultOverrides,
+  createEmptyUserDefaults,
+  loadLocalUserDefaults,
+  pinDuplexSetting,
+  pinFormatSetting,
+  pinGlobalSetting,
+  resetDuplexKeys,
+  resetFormatKeys,
+  resetGlobalKeys,
+  saveLocalUserDefaults,
+  type UserDefaultsProfile,
+} from './utils/userDefaults';
 import { registerOfflineBrowserFonts } from './utils/vectorPdfFonts';
 import { extractProjectFromPdfBytes } from './utils/pdfProjectArchive';
 import { exportChapbookToPdf, triggerBlobDownload } from './utils/pdfExporter';
@@ -488,6 +507,116 @@ function StudioApp() {
   const isVerifiedAdmin = Boolean(
     isCloudConfigured && user && !user.isAnonymous && user.emailVerified && cloudAccess.isAdmin
   );
+  const isVerifiedGoogleUser = Boolean(
+    isCloudConfigured && user && !user.isAnonymous && user.emailVerified
+  );
+  const defaultsNamespaceUid = isVerifiedGoogleUser && user ? user.uid : null;
+  const [userDefaults, setUserDefaults] = useState<UserDefaultsProfile>(() =>
+    loadLocalUserDefaults(null)
+  );
+  const [userDefaultsModalOpen, setUserDefaultsModalOpen] = useState<boolean>(false);
+
+  // Sync per-user defaults when auth state resolves or account changes
+  useEffect(() => {
+    const localProfile = loadLocalUserDefaults(defaultsNamespaceUid);
+    setUserDefaults(localProfile);
+    if (!authReady || !isVerifiedGoogleUser || !user) return;
+    let cancelled = false;
+    void fetchUserDefaults(user.uid)
+      .then((cloudProfile) => {
+        if (cancelled || !cloudProfile) return;
+        setUserDefaults(cloudProfile);
+        saveLocalUserDefaults(user.uid, cloudProfile);
+      })
+      .catch(() => {
+        // Keep local copy gracefully if offline or rules deny
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, isVerifiedGoogleUser, defaultsNamespaceUid, user]);
+
+  const commitUserDefaults = useCallback(
+    (next: UserDefaultsProfile, toastMsg?: string) => {
+      setUserDefaults(next);
+      saveLocalUserDefaults(defaultsNamespaceUid, next);
+      if (isVerifiedGoogleUser && user) {
+        void saveUserDefaultsToCloud(user.uid, next).catch(() => {
+          showToast('Сохранено локально (не удалось синхронизировать с облаком).');
+        });
+      }
+      if (toastMsg) showToast(toastMsg);
+    },
+    [defaultsNamespaceUid, isVerifiedGoogleUser, user, showToast]
+  );
+
+  const defaultsCtrl = useMemo<UserDefaultsController>(
+    () => ({
+      profile: userDefaults,
+      overrideCount: countUserDefaultOverrides(userDefaults),
+      cloudSynced: isVerifiedGoogleUser,
+      onPinGlobal: (patch, label) => {
+        const next = pinGlobalSetting(userDefaults, patch);
+        commitUserDefaults(
+          next,
+          label ? `«${label}» сохранено по умолчанию для новых проектов.` : 'Настройка сохранена по умолчанию.'
+        );
+      },
+      onResetGlobal: (keys, label) => {
+        const next = resetGlobalKeys(userDefaults, keys);
+        commitUserDefaults(
+          next,
+          label ? `Умолчание «${label}» сброшено к заводскому.` : 'Настройка сброшена к заводскому.'
+        );
+      },
+      onPinFormat: (formatId, patch, label) => {
+        const next = pinFormatSetting(userDefaults, formatId, patch);
+        commitUserDefaults(
+          next,
+          label ? `«${label}» сохранено для формата.` : 'Параметры формата сохранены по умолчанию.'
+        );
+      },
+      onResetFormat: (formatId, keys, label) => {
+        const next = resetFormatKeys(userDefaults, formatId, keys);
+        commitUserDefaults(
+          next,
+          label ? `Умолчание «${label}» для формата сброшено.` : 'Параметры формата сброшены.'
+        );
+      },
+      onPinDuplex: (patch, label) => {
+        const next = pinDuplexSetting(userDefaults, patch);
+        commitUserDefaults(
+          next,
+          label ? `«${label}» сохранено по умолчанию.` : 'Параметры двусторонней печати сохранены.'
+        );
+      },
+      onResetDuplex: (keys, label) => {
+        const next = resetDuplexKeys(userDefaults, keys);
+        commitUserDefaults(
+          next,
+          label ? `Умолчание «${label}» сброшено.` : 'Параметры двусторонней печати сброшены.'
+        );
+      },
+      onCaptureCurrentProject: (duplex) => {
+        const next = captureProjectAsUserDefaults(userDefaults, currentProjectRef.current.settings, duplex);
+        commitUserDefaults(next, 'Текущие настройки проекта сохранены как ваши по умолчанию.');
+      },
+      onResetAll: () => {
+        const empty = createEmptyUserDefaults();
+        setUserDefaults(empty);
+        saveLocalUserDefaults(defaultsNamespaceUid, empty);
+        if (isVerifiedGoogleUser && user) {
+          void deleteUserDefaultsFromCloud(user.uid).catch(() => {
+            showToast('Сброшено локально (облако сейчас недоступно).');
+          });
+        }
+        showToast('Все ваши настройки по умолчанию сброшены к заводским.');
+      },
+      onOpenModal: () => setUserDefaultsModalOpen(true),
+    }),
+    [userDefaults, isVerifiedGoogleUser, defaultsNamespaceUid, user, commitUserDefaults, showToast]
+  );
+
   const [cloudProjects, setCloudProjects] = useState<CloudProjectSummary[]>([]);
   const [loadingCloudList, setLoadingCloudList] = useState<boolean>(false);
   const [activeCloudId, setActiveCloudId] = useState<string | null>(null);
@@ -1893,7 +2022,8 @@ function StudioApp() {
         user?.uid || 'local',
         user?.displayName || payload.author,
         payload.formatId,
-        payload.customSheetSize
+        payload.customSheetSize,
+        userDefaults
       );
       activateProject(fresh, {
         isDemo: false,
@@ -1910,7 +2040,7 @@ function StudioApp() {
         showToast(`Создан новый сборник «${fresh.title}».`);
       }
     },
-    [hasActiveProject, project, user, activateProject, showToast]
+    [hasActiveProject, project, user, userDefaults, activateProject, showToast]
   );
 
   const handleOpenProjectFile = useCallback(
@@ -2858,6 +2988,8 @@ function StudioApp() {
             setActiveTab('projects');
             pushUrlHash('#projects');
           }}
+          onOpenUserDefaults={() => setUserDefaultsModalOpen(true)}
+          userDefaultsCount={defaultsCtrl.overrideCount}
           onOpenHelp={() => {
             setShowStartScreen(false);
             setActiveTab('help');
@@ -2877,6 +3009,7 @@ function StudioApp() {
           initialTab="html"
           guidedHintsEnabled={guidedHintsEnabled}
           onClose={() => setExportModalOpen(false)}
+          defaultsCtrl={defaultsCtrl}
         />
         <NewProjectModal
           isOpen={newProjectModalOpen}
@@ -2884,6 +3017,14 @@ function StudioApp() {
           onClose={() => setNewProjectModalOpen(false)}
           onConfirm={handleConfirmNewProject}
           onRequestOpenFile={() => openFileInputRef.current?.click()}
+          userDefaults={userDefaults}
+          onOpenDefaultsModal={() => setUserDefaultsModalOpen(true)}
+        />
+        <UserDefaultsModal
+          isOpen={userDefaultsModalOpen}
+          onClose={() => setUserDefaultsModalOpen(false)}
+          defaultsCtrl={defaultsCtrl}
+          hasActiveProject={false}
         />
         <BulkImportModal
           project={project}
@@ -2966,6 +3107,8 @@ function StudioApp() {
             onSignIn={handleGoogleSignIn}
             onSignOut={handleSignOut}
             onOpenCloudProjects={() => openWorkspaceTab('projects')}
+            onOpenUserDefaults={() => setUserDefaultsModalOpen(true)}
+            userDefaultsCount={defaultsCtrl.overrideCount}
           />
 
           {isCloudConfigured &&
@@ -3303,6 +3446,7 @@ function StudioApp() {
                 onChangeSheetCount={handleChangeSheetCount}
                 onUpdatePage={handleUpdatePage}
                 onResetPageStyle={handleResetPageStyle}
+                defaultsCtrl={defaultsCtrl}
               />
             </div>
 
@@ -3332,6 +3476,7 @@ function StudioApp() {
                       onChangeSheetCount={handleChangeSheetCount}
                       onUpdatePage={handleUpdatePage}
                       onResetPageStyle={handleResetPageStyle}
+                      defaultsCtrl={defaultsCtrl}
                     />
                   </div>
                 </div>
@@ -3371,6 +3516,7 @@ function StudioApp() {
             }}
             onOpenPdfExport={() => openExportModal('pdf')}
             guidedHintsEnabled={guidedHintsEnabled}
+            defaultsCtrl={defaultsCtrl}
           />
         )}
 
@@ -3420,7 +3566,10 @@ function StudioApp() {
                 author,
                 sheetCount,
                 user?.uid || 'local',
-                user?.displayName || author
+                user?.displayName || author,
+                undefined,
+                undefined,
+                userDefaults
               );
               setPublicViewMeta(null);
               setPublicViewKey('');
@@ -3538,6 +3687,7 @@ function StudioApp() {
           setActivePageNumber(pageNum);
           openWorkspaceTab('editor');
         }}
+        defaultsCtrl={defaultsCtrl}
       />
 
       {/* New Project Wizard Modal */}
@@ -3547,6 +3697,16 @@ function StudioApp() {
         onClose={() => setNewProjectModalOpen(false)}
         onConfirm={handleConfirmNewProject}
         onRequestOpenFile={() => openFileInputRef.current?.click()}
+        userDefaults={userDefaults}
+        onOpenDefaultsModal={() => setUserDefaultsModalOpen(true)}
+      />
+
+      {/* Per-user Defaults Review Modal */}
+      <UserDefaultsModal
+        isOpen={userDefaultsModalOpen}
+        onClose={() => setUserDefaultsModalOpen(false)}
+        defaultsCtrl={defaultsCtrl}
+        hasActiveProject={hasActiveProject}
       />
 
       {/* Bulk Poem Import Modal (.docx / .md / .txt) */}
