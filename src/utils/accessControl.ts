@@ -48,6 +48,41 @@ export function isValidCreatorEmail(raw: string): boolean {
   return /^[^/\s@]+@[^/\s@]+\.[^/\s@]+$/.test(email);
 }
 
+const COMMON_EMAIL_DOMAIN_TYPOS: Readonly<Record<string, string>> = {
+  'gmail.co': 'gmail.com',
+  'gmail.cm': 'gmail.com',
+  'gmail.con': 'gmail.com',
+  'gmail.om': 'gmail.com',
+  'gmal.com': 'gmail.com',
+  'gmial.com': 'gmail.com',
+  'gmail.ru': 'gmail.com',
+  'googlemail.co': 'googlemail.com',
+  'yandex.r': 'yandex.ru',
+  'yandex.con': 'yandex.ru',
+  'mail.r': 'mail.ru',
+  'bk.r': 'bk.ru',
+  'inbox.r': 'inbox.ru',
+  'list.r': 'list.ru',
+  'outlook.co': 'outlook.com',
+  'hotmail.co': 'hotmail.com',
+  'icloud.co': 'icloud.com',
+  'yahoo.co': 'yahoo.com',
+};
+
+/**
+ * Returns a suggested corrected email if the domain matches a common typo (e.g. `@gmail.co` → `@gmail.com`).
+ */
+export function detectEmailDomainTypo(raw: string): string | null {
+  const normalized = normalizeCreatorEmail(raw);
+  const atIdx = normalized.lastIndexOf('@');
+  if (atIdx <= 0 || atIdx === normalized.length - 1) return null;
+  const local = normalized.slice(0, atIdx);
+  const domain = normalized.slice(atIdx + 1);
+  const suggestedDomain = COMMON_EMAIL_DOMAIN_TYPOS[domain];
+  if (!suggestedDomain) return null;
+  return `${local}@${suggestedDomain}`;
+}
+
 export function computeCloudAccessStatus(input: {
   isCloudConfigured: boolean;
   isSignedIn: boolean;

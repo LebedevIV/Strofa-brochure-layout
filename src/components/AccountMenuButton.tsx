@@ -81,10 +81,15 @@ export const AccountMenuButton: React.FC<AccountMenuButtonProps> = ({
     if (!menuOpen) setCopiedEmail(false);
   }, [menuOpen]);
 
+  const displayEmail =
+    user && !user.isAnonymous
+      ? user.email || user.providerData?.find((p) => p.email)?.email || ''
+      : '';
+
   const handleCopyEmail = async () => {
-    if (!user?.email) return;
+    if (!displayEmail) return;
     try {
-      await navigator.clipboard.writeText(user.email);
+      await navigator.clipboard.writeText(displayEmail);
       setCopiedEmail(true);
       window.setTimeout(() => setCopiedEmail(false), 1800);
     } catch {
@@ -207,13 +212,13 @@ export const AccountMenuButton: React.FC<AccountMenuButtonProps> = ({
             <div className="font-semibold text-[#171717] dark:text-[#F4F4F2] truncate">
               {fullName}
             </div>
-            {!user.isAnonymous && user.email && (
+            {displayEmail && (
               <div className="flex items-center justify-between gap-1.5 min-w-0">
                 <span
                   className="font-mono text-[11px] text-[#3D3A34] dark:text-[#CFCFD8] truncate select-all"
-                  title={user.email}
+                  title={displayEmail}
                 >
-                  {user.email}
+                  {displayEmail}
                 </span>
                 <button
                   type="button"

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   computeCloudAccessStatus,
+  detectEmailDomainTypo,
   formatCloudSaveError,
   isValidCreatorEmail,
   normalizeCreatorEmail,
@@ -14,6 +15,12 @@ test('normalizeCreatorEmail and isValidCreatorEmail enforce clean lowercased ema
   assert.equal(isValidCreatorEmail('not-an-email'), false);
   assert.equal(isValidCreatorEmail('a@b'), false);
   assert.equal(isValidCreatorEmail('user @example.com'), false);
+  assert.equal(
+    detectEmailDomainTypo('lebedev.igor.viktorovich@gmail.co'),
+    'lebedev.igor.viktorovich@gmail.com'
+  );
+  assert.equal(detectEmailDomainTypo('author@yandex.r'), 'author@yandex.ru');
+  assert.equal(detectEmailDomainTypo('author@gmail.com'), null);
 });
 
 test('computeCloudAccessStatus enforces fail-closed allowlist default', () => {

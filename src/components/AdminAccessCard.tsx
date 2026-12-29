@@ -1,10 +1,14 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Lock, Plus, RefreshCw, ShieldCheck, Trash2, Unlock } from 'lucide-react';
+import { AlertTriangle, Lock, Plus, RefreshCw, ShieldCheck, Trash2, Unlock } from 'lucide-react';
 import type {
   AllowedCreatorEntry,
   CloudCreationMode,
 } from '../utils/accessControl';
-import { isValidCreatorEmail, normalizeCreatorEmail } from '../utils/accessControl';
+import {
+  detectEmailDomainTypo,
+  isValidCreatorEmail,
+  normalizeCreatorEmail,
+} from '../utils/accessControl';
 
 interface AdminAccessCardProps {
   creationMode: CloudCreationMode;
@@ -289,6 +293,29 @@ export const AdminAccessCard: React.FC<AdminAccessCardProps> = ({
         </button>
       </form>
 
+      {(() => {
+        const suggestion = detectEmailDomainTypo(emailInput);
+        if (!suggestion) return null;
+        return (
+          <div className="px-3 py-2 rounded-lg border border-[#D4A67A]/70 dark:border-[#6B4A2E] bg-[#FDF8F2] dark:bg-[#1A1511] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#8A4A1C] dark:text-[#F0B482]">
+            <span className="inline-flex items-center gap-1.5">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                Похоже на опечатку в домене. Возможно, вы имели в виду{' '}
+                <strong className="font-mono">{suggestion}</strong>?
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setEmailInput(suggestion)}
+              className="px-2 py-0.5 rounded border border-[#D4A67A] dark:border-[#6B4A2E] font-medium hover:bg-[#C85A32]/10 transition-colors cursor-pointer"
+            >
+              Исправить
+            </button>
+          </div>
+        );
+      })()}
+
       {/* Allowlist Table */}
       <div className="space-y-2">
         <div className="text-[11px] font-medium text-[#6B6760] dark:text-[#9A9AA6]">
@@ -307,6 +334,7 @@ export const AdminAccessCard: React.FC<AdminAccessCardProps> = ({
           <div className="divide-y divide-[#ECE9DF] dark:divide-[#202029] rounded-lg border border-[#E6E3DA] dark:border-[#24242D] bg-[#FAF9F6] dark:bg-[#16161C]">
             {creators.map((entry) => {
               const isConfirming = confirmDeleteEmail === entry.email;
+              const typoSuggestion = detectEmailDomainTypo(entry.email);
               return (
                 <div
                   key={entry.email}
@@ -316,6 +344,14 @@ export const AdminAccessCard: React.FC<AdminAccessCardProps> = ({
                     <div className="text-xs font-mono-tabular font-medium text-[#171717] dark:text-[#EDEDEA] truncate">
                       {entry.email}
                     </div>
+                    {typoSuggestion && (
+                      <div className="inline-flex items-center gap-1 text-[11px] text-[#9E521C] dark:text-[#F0B482] mt-0.5">
+                        <AlertTriangle className="w-3 h-3 shrink-0" />
+                        <span>
+                          Возможна опечатка — должно быть <span className="font-mono">{typoSuggestion}</span>?
+                        </span>
+                      </div>
+                    )}
                     {entry.note && (
                       <div className="text-[11px] text-[#6B6760] dark:text-[#9494A0] truncate">
                         {entry.note}
