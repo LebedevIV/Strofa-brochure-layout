@@ -414,6 +414,9 @@ export interface CloudProjectSummary {
   isShared: boolean;
   shareCode?: string;
   updatedAtMs: number;
+  ownerId?: string;
+  ownerName?: string;
+  isAdminView?: boolean;
 }
 
 export type WorkspaceTab = 'editor' | 'manuscript' | 'imposition' | 'preview3d' | 'projects' | 'help';

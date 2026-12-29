@@ -140,12 +140,14 @@ service cloud.firestore {
     function canAccessProjectById(projectId) {
       return exists(projectPath(projectId)) &&
         (get(projectPath(projectId)).data.ownerId == request.auth.uid ||
+         isAdmin() ||
          exists(memberPath(projectId, request.auth.uid)));
     }
 
     function isProjectTypesetterOrOwner(projectId) {
       return exists(projectPath(projectId)) && (
         get(projectPath(projectId)).data.ownerId == request.auth.uid ||
+        isAdmin() ||
         (
           exists(memberPath(projectId, request.auth.uid)) &&
           get(memberPath(projectId, request.auth.uid)).data.role in ['owner', 'typesetter']
@@ -393,6 +395,46 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidProjectMessage(data, messageId) {
+      return data is map
+        && data.keys().hasAll([
+          'id', 'authorUid', 'authorName', 'authorRole', 'isAdminAuthor', 'authorColor', 'text', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'authorUid', 'authorName', 'authorRole', 'isAdminAuthor', 'authorColor', 'text', 'pageRef', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && data.id == messageId
+        && isValidId(data.authorUid)
+        && data.authorUid == request.auth.uid
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
+        && data.authorRole in ['owner', 'typesetter', 'editor', 'viewer', 'admin']
+        && data.isAdminAuthor is bool
+        && isValidHexColor(data.authorColor)
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 2000
+        && (!('pageRef' in data) || (data.pageRef is int && data.pageRef >= 1 && data.pageRef <= 100))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidMessageAuthorRole(projectId, data) {
+      return (
+          data.isAdminAuthor == true
+          && isAdmin()
+          && data.authorRole in ['admin', 'owner']
+        )
+        || (
+          data.isAdminAuthor == false
+          && data.authorRole == 'owner'
+          && isProjectOwnerById(projectId)
+        )
+        || (
+          data.isAdminAuthor == false
+          && data.authorRole in ['typesetter', 'editor', 'viewer']
+          && exists(memberPath(projectId, request.auth.uid))
+          && get(memberPath(projectId, request.auth.uid)).data.role == data.authorRole
+        );
+    }
+
     function isValidSharedView(data, shareKey) {
       return data.keys().hasAll([
           'shareKey', 'projectId', 'ownerId', 'title', 'subtitle', 'author', 'ownerName',
@@ -612,11 +654,11 @@ service cloud.firestore {
 
     // --- Collection: /projects/{projectId} ---
     match /projects/{projectId} {
-      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
 
       allow get: if isSignedIn()
         && isValidId(projectId)
-        && (existing().ownerId == request.auth.uid || isProjectMemberById(projectId));
+        && (existing().ownerId == request.auth.uid || isProjectMemberById(projectId) || isAdmin());
 
       allow create: if canCreateProjects()
         && isValidId(projectId)
@@ -634,6 +676,14 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
+          // Tier 0: Database admin has full edit rights over all projects
+          (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'subtitle', 'author', 'ownerName', 'shareCode', 'isShared', 'settings', 'updatedBy', 'updatedAt'
+            ])
+          )
+          ||
           // Tier 1: Verified owner can edit metadata, settings, and sharing controls
           (
             isVerified()
@@ -654,7 +704,7 @@ service cloud.firestore {
 
       allow delete: if isVerified()
         && isValidId(projectId)
-        && existing().ownerId == request.auth.uid;
+        && (existing().ownerId == request.auth.uid || isAdmin());
 
       // --- Subcollection: /projects/{projectId}/pages/{pageId} ---
       match /pages/{pageId} {
@@ -707,14 +757,15 @@ service cloud.firestore {
       // --- Subcollection: /projects/{projectId}/invites/{inviteKey} ---
       match /invites/{inviteKey} {
         // Never allow strangers or guests to enumerate invite secrets
-        allow list: if isSignedIn() && isProjectOwnerById(projectId);
+        allow list: if isSignedIn() && (isProjectOwnerById(projectId) || isAdmin());
 
-        // Exact-key lookup allows owner, verified user, or anonymous guest (when invite permits allowAnonymous)
+        // Exact-key lookup allows owner, admin, verified user, or anonymous guest (when invite permits allowAnonymous)
         allow get: if isSignedIn()
           && isValidId(projectId)
           && isValidInviteKey(inviteKey)
           && (
             isProjectOwnerById(projectId)
+            || isAdmin()
             || (isInviteRedeemable(existing()) && isInviteAllowedForActor(existing()))
           );
 
@@ -726,7 +777,7 @@ service cloud.firestore {
           && incoming().usedCount == 0
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
-          && isProjectOwnerById(projectId);
+          && (isProjectOwnerById(projectId) || isAdmin());
 
         allow update: if isAllowedActor()
           && isValidId(projectId)
@@ -740,10 +791,10 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && exists(projectPath(projectId))
           && (
-            // Action 1: Verified owner manages invite status, label, anonymous flag, TTL, or usage limit
+            // Action 1: Verified owner or admin manages invite status, label, anonymous flag, TTL, or usage limit
             (
               isVerified()
-              && isProjectOwnerById(projectId)
+              && (isProjectOwnerById(projectId) || isAdmin())
               && incoming().usedCount == existing().usedCount
               && incoming().diff(existing()).affectedKeys().hasOnly([
                 'label', 'enabled', 'allowAnonymous', 'maxUses', 'expiresAt', 'updatedAt'
@@ -767,7 +818,7 @@ service cloud.firestore {
         allow delete: if isVerified()
           && isValidId(projectId)
           && isValidInviteKey(inviteKey)
-          && isProjectOwnerById(projectId);
+          && (isProjectOwnerById(projectId) || isAdmin());
       }
 
       // --- Subcollection: /projects/{projectId}/members/{memberUid} ---
@@ -822,10 +873,10 @@ service cloud.firestore {
               ])
             )
             ||
-            // Action 2: Verified owner promotes/demotes a guest collaborator
+            // Action 2: Verified owner or admin promotes/demotes a guest collaborator
             (
               isVerified()
-              && isProjectOwnerById(projectId)
+              && (isProjectOwnerById(projectId) || isAdmin())
               && existing().role != 'owner'
               && incoming().role in ['viewer', 'editor', 'typesetter']
               && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -851,8 +902,40 @@ service cloud.firestore {
           && isValidId(memberUid)
           && (
             (request.auth.uid == memberUid && existing().role != 'owner')
-            || (isVerified() && isProjectOwnerById(projectId) && existing().role != 'owner')
-            || (isVerified() && isProjectOwnerById(projectId) && request.auth.uid == memberUid)
+            || (isVerified() && (isProjectOwnerById(projectId) || isAdmin()) && existing().role != 'owner')
+            || (isVerified() && (isProjectOwnerById(projectId) || isAdmin()) && request.auth.uid == memberUid)
+          );
+      }
+
+      // --- Subcollection: /projects/{projectId}/messages/{messageId} (Immutable Project Chat) ---
+      match /messages/{messageId} {
+        allow list: if isSignedIn()
+          && isValidId(projectId)
+          && canAccessProjectById(projectId);
+
+        allow get: if isSignedIn()
+          && isValidId(projectId)
+          && isValidId(messageId)
+          && canAccessProjectById(projectId);
+
+        allow create: if isAllowedActor()
+          && isValidId(projectId)
+          && isValidId(messageId)
+          && isValidProjectMessage(incoming(), messageId)
+          && incoming().createdAt == request.time
+          && canAccessProjectById(projectId)
+          && isValidMessageAuthorRole(projectId, incoming());
+
+        allow update: if false;
+
+        allow delete: if isAllowedActor()
+          && isValidId(projectId)
+          && isValidId(messageId)
+          && exists(projectPath(projectId))
+          && (
+            existing().authorUid == request.auth.uid
+            || isProjectOwnerById(projectId)
+            || isAdmin()
           );
       }
     }
@@ -945,8 +1028,8 @@ service cloud.firestore {
 
     // --- Collection: /sharedViews/{shareKey} (Unauthenticated Read-Only Published Snapshots) ---
     match /sharedViews/{shareKey} {
-      // Owner may list own published views; strangers can never enumerate snapshots
-      allow list: if isVerified() && existing().ownerId == request.auth.uid;
+      // Owner or admin may list published views; strangers can never enumerate snapshots
+      allow list: if isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
 
       // Anyone with the exact 26-char CSPRNG shareKey (~130 bits) can view without logging in
       allow get: if isValidInviteKey(shareKey) && shareKey.size() >= 22;
@@ -958,13 +1041,13 @@ service cloud.firestore {
         && incoming().ownerId == request.auth.uid
         && incoming().publishedAt == request.time
         && incoming().updatedAt == request.time
-        && isProjectOwnerById(incoming().projectId);
+        && (isProjectOwnerById(incoming().projectId) || isAdmin());
 
       allow update: if isVerified()
         && isValidInviteKey(shareKey)
         && shareKey.size() >= 22
         && isValidSharedView(incoming(), shareKey)
-        && existing().ownerId == request.auth.uid
+        && (existing().ownerId == request.auth.uid || isAdmin())
         && incoming().shareKey == existing().shareKey
         && incoming().projectId == existing().projectId
         && incoming().ownerId == existing().ownerId
@@ -974,7 +1057,7 @@ service cloud.firestore {
       allow delete: if isVerified()
         && isValidInviteKey(shareKey)
         && shareKey.size() >= 22
-        && existing().ownerId == request.auth.uid;
+        && (existing().ownerId == request.auth.uid || isAdmin());
 
       // Snapshot page subcollection avoids Firestore's 1MB single-document limit
       match /pages/{pageId} {
@@ -994,14 +1077,14 @@ service cloud.firestore {
           && isValidPage(incoming())
           && incoming().updatedAt == request.time
           && exists(sharedViewPath(shareKey))
-          && get(sharedViewPath(shareKey)).data.ownerId == request.auth.uid;
+          && (get(sharedViewPath(shareKey)).data.ownerId == request.auth.uid || isAdmin());
 
         allow delete: if isVerified()
           && isValidInviteKey(shareKey)
           && shareKey.size() >= 22
           && isValidId(pageId)
           && exists(sharedViewPath(shareKey))
-          && get(sharedViewPath(shareKey)).data.ownerId == request.auth.uid;
+          && (get(sharedViewPath(shareKey)).data.ownerId == request.auth.uid || isAdmin());
       }
     }
   }

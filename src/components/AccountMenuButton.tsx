@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Cloud, LogIn, LogOut, ShieldCheck, SlidersHorizontal, UserRound } from 'lucide-react';
+import { Check, Cloud, Copy, LogIn, LogOut, ShieldCheck, SlidersHorizontal, UserRound } from 'lucide-react';
 import type { User } from 'firebase/auth';
 
 export interface AccountMenuButtonProps {
@@ -66,6 +66,7 @@ export const AccountMenuButton: React.FC<AccountMenuButtonProps> = ({
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
+  const [copiedEmail, setCopiedEmail] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
 
@@ -75,6 +76,21 @@ export const AccountMenuButton: React.FC<AccountMenuButtonProps> = ({
   useEffect(() => {
     setAvatarFailed(false);
   }, [user?.photoURL]);
+
+  useEffect(() => {
+    if (!menuOpen) setCopiedEmail(false);
+  }, [menuOpen]);
+
+  const handleCopyEmail = async () => {
+    if (!user?.email) return;
+    try {
+      await navigator.clipboard.writeText(user.email);
+      setCopiedEmail(true);
+      window.setTimeout(() => setCopiedEmail(false), 1800);
+    } catch {
+      // Clipboard API may be blocked in restricted browser contexts
+    }
+  };
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -185,12 +201,35 @@ export const AccountMenuButton: React.FC<AccountMenuButtonProps> = ({
         <div
           role="menu"
           aria-label="Меню аккаунта"
-          className="absolute right-0 mt-1.5 w-60 rounded-xl border border-[#DDD9CE] dark:border-[#2A2A34] bg-[#FAF9F6] dark:bg-[#141419] shadow-xl py-1.5 z-50 text-xs"
+          className="absolute right-0 mt-1.5 w-68 rounded-xl border border-[#DDD9CE] dark:border-[#2A2A34] bg-[#FAF9F6] dark:bg-[#141419] shadow-xl py-1.5 z-50 text-xs"
         >
-          <div className="px-3 py-2 border-b border-[#EAE6DC] dark:border-[#23232B] space-y-0.5">
+          <div className="px-3 py-2 border-b border-[#EAE6DC] dark:border-[#23232B] space-y-1">
             <div className="font-semibold text-[#171717] dark:text-[#F4F4F2] truncate">
               {fullName}
             </div>
+            {!user.isAnonymous && user.email && (
+              <div className="flex items-center justify-between gap-1.5 min-w-0">
+                <span
+                  className="font-mono text-[11px] text-[#3D3A34] dark:text-[#CFCFD8] truncate select-all"
+                  title={user.email}
+                >
+                  {user.email}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyEmail()}
+                  aria-label="Скопировать email"
+                  title={copiedEmail ? 'Скопировано' : 'Скопировать email'}
+                  className="p-1 rounded-md text-[#6B6760] hover:text-[#171717] dark:text-[#9696A2] dark:hover:text-white hover:bg-[#EAE6DC] dark:hover:bg-[#23232B] transition-colors shrink-0 cursor-pointer"
+                >
+                  {copiedEmail ? (
+                    <Check className="w-3 h-3 text-[#2E7D6B]" />
+                  ) : (
+                    <Copy className="w-3 h-3" />
+                  )}
+                </button>
+              </div>
+            )}
             <div className="text-[11px] text-[#6B6760] dark:text-[#9696A2] truncate">
               {user.isAnonymous
                 ? 'Гостевой сеанс (без Google)'

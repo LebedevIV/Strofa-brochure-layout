@@ -424,6 +424,23 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["version", "global", "byFormat", "duplex", "updatedAt"]
+    },
+    "ProjectMessage": {
+      "title": "ProjectMessage",
+      "description": "Immutable collaboration chat message scoped to a cloud chapbook project (collaborators + database admin, zero PII/email).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "authorRole": { "type": "string", "enum": ["owner", "typesetter", "editor", "viewer", "admin"] },
+        "isAdminAuthor": { "type": "boolean" },
+        "authorColor": { "type": "string", "minLength": 4, "maxLength": 16, "pattern": "^#[0-9a-fA-F]{3,8}$" },
+        "text": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "pageRef": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "authorUid", "authorName", "authorRole", "isAdminAuthor", "authorColor", "text", "createdAt"]
     }
   },
   "firestore": {
@@ -454,6 +471,10 @@
     "/projects/{projectId}/members/{memberUid}": {
       "schema": { "$ref": "#/entities/ProjectMember" },
       "description": "Collaborator memberships and live active-page presence for a project (no invite secrets stored here)."
+    },
+    "/projects/{projectId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ProjectMessage" },
+      "description": "Immutable real-time collaboration chat messages scoped to project members, owner, and database admins."
     },
     "/users/{userId}/memberships/{projectId}": {
       "schema": { "$ref": "#/entities/UserProjectRef" },

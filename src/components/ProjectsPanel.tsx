@@ -15,7 +15,9 @@ import {
   Lock,
   LogIn,
   LogOut,
+  MessageSquare,
   Plus,
+  RefreshCw,
   RotateCcw,
   Trash2,
   Upload,
@@ -46,10 +48,11 @@ import { sanitizeImportedChapbookProject } from '../utils/imposition';
 import { triggerBlobDownload } from '../utils/pdfExporter';
 import { extractProjectFromPdfBytes } from '../utils/pdfProjectArchive';
 import { isRunningStandaloneHtml } from '../utils/standaloneHtml';
-import type {
-  AllowedCreatorEntry,
-  CloudAccessStatus,
-  CloudCreationMode,
+import {
+  formatCloudSaveError,
+  type AllowedCreatorEntry,
+  type CloudAccessStatus,
+  type CloudCreationMode,
 } from '../utils/accessControl';
 import { AdminAccessCard } from './AdminAccessCard';
 import { ShareProjectSection } from './ShareProjectSection';
@@ -115,6 +118,8 @@ interface ProjectsPanelProps {
   onDeleteAllowedCreator?: (email: string) => Promise<void>;
   onChangeCreationMode?: (mode: CloudCreationMode) => Promise<void>;
   adminAccessFocusSeq?: number;
+  onRefreshCloudAccess?: () => Promise<CloudAccessStatus>;
+  onOpenProjectChat?: () => void;
 }
 
 export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
@@ -171,6 +176,8 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
   onDeleteAllowedCreator,
   onChangeCreationMode,
   adminAccessFocusSeq = 0,
+  onRefreshCloudAccess,
+  onOpenProjectChat,
 }) => {
   const [newTitle, setNewTitle] = useState('');
   const [newAuthor, setNewAuthor] = useState('');
@@ -185,12 +192,47 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
   const [feedback, setFeedback] = useState<string | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [copiedUid, setCopiedUid] = useState(false);
+  const [copiedEmail, setCopiedEmail] = useState(false);
+  const [checkingAccess, setCheckingAccess] = useState(false);
+  const [cloudFilter, setCloudFilter] = useState<'all' | 'mine' | 'other'>('all');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const isCreationRestricted =
     isCloudConfigured &&
     Boolean(user && !user.isAnonymous) &&
     Boolean(cloudAccess?.loaded && !cloudAccess.canCreateProjects);
+
+  const handleCopyOwnEmail = async () => {
+    if (!user?.email) return;
+    try {
+      await navigator.clipboard.writeText(user.email);
+      setCopiedEmail(true);
+      setFeedback('Email скопирован в буфер обмена.');
+      window.setTimeout(() => setCopiedEmail(false), 2000);
+    } catch {
+      setErrorText(`Не удалось скопировать автоматически. Ваш email: ${user.email}`);
+    }
+  };
+
+  const handleRecheckAccess = async () => {
+    if (!onRefreshCloudAccess || checkingAccess) return;
+    setCheckingAccess(true);
+    setErrorText(null);
+    try {
+      const status = await onRefreshCloudAccess();
+      if (status.canCreateProjects) {
+        setFeedback('Доступ подтверждён! Теперь вы можете сохранять проекты в облако.');
+      } else if (status.checkError) {
+        setErrorText('Не удалось проверить доступ на сервере Firebase. Проверьте соединение и повторите.');
+      } else {
+        setFeedback('Права пока не изменились. Убедитесь, что указанный ниже email добавлен администратором с enabled: true.');
+      }
+    } catch (err) {
+      setErrorText(formatCloudSaveError(err, { isAllowlisted: cloudAccess?.isAllowlisted, isAdmin: cloudAccess?.isAdmin }));
+    } finally {
+      setCheckingAccess(false);
+    }
+  };
 
   const handleCopyOwnUid = async () => {
     if (!user?.uid) return;
@@ -477,16 +519,48 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
             aria-label="Ограничение на создание облачных проектов"
             className="p-4 sm:p-5 rounded-xl border border-[#D4A67A]/60 dark:border-[#6B4A2E] bg-[#FDF8F2] dark:bg-[#1A1511] space-y-2.5"
           >
-            <div className="flex items-center gap-2 text-xs font-semibold text-[#8A4A1C] dark:text-[#F0B482]">
-              <Lock className="w-4 h-4 shrink-0" />
-              <span>Нет прав на сохранение новых проектов в эту облачную базу</span>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[#8A4A1C] dark:text-[#F0B482]">
+                <Lock className="w-4 h-4 shrink-0" />
+                <span>
+                  {cloudAccess?.checkError
+                    ? 'Не удалось подтвердить права на сохранение новых проектов'
+                    : 'Нет прав на сохранение новых проектов в эту облачную базу'}
+                </span>
+              </div>
+              {onRefreshCloudAccess && (
+                <button
+                  type="button"
+                  disabled={checkingAccess}
+                  onClick={() => void handleRecheckAccess()}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium rounded-md border border-[#D4A67A] dark:border-[#6B4A2E] bg-white/80 dark:bg-[#120F0C] text-[#8A4A1C] dark:text-[#F0B482] hover:bg-[#C85A32]/10 disabled:opacity-55 transition-colors cursor-pointer"
+                >
+                  <RefreshCw className={`w-3 h-3 ${checkingAccess ? 'animate-spin' : ''}`} />
+                  <span>{checkingAccess ? 'Проверка…' : 'Проверить доступ снова'}</span>
+                </button>
+              )}
             </div>
             <p className="text-xs text-[#5C4939] dark:text-[#C8B4A0] leading-relaxed">
-              Владелец базы Firebase включил режим белого списка (allowlist). Вы по-прежнему можете работать со своими
-              уже сохранёнными проектами, редактировать приглашённые сборники и хранить любые книги локально в браузере.
-              Чтобы получить доступ на создание новых проектов, передайте администратору базы свой email или UID:
+              {cloudAccess?.checkError
+                ? 'Проверка белого списка на сервере Firebase завершилась с ошибкой сети или правил доступа. Нажмите «Проверить доступ снова» или убедитесь, что вошли под нужным аккаунтом Google:'
+                : 'Владелец базы Firebase включил режим белого списка (allowlist). Вы по-прежнему можете работать со своими уже сохранёнными проектами, редактировать приглашённые сборники и хранить книги локально. Чтобы получить доступ на создание новых проектов, проверьте email или передайте администратору UID:'}
             </p>
             <div className="flex flex-wrap items-center gap-2">
+              {user.email && (
+                <>
+                  <code className="px-2.5 py-1 rounded-md bg-white/80 dark:bg-[#120F0C] border border-[#E5D5C3] dark:border-[#3A2D22] text-[11px] font-mono text-[#3C2D21] dark:text-[#E8D8C8] select-all">
+                    {user.email}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyOwnEmail()}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium rounded-md border border-[#D4A67A] dark:border-[#6B4A2E] text-[#8A4A1C] dark:text-[#F0B482] hover:bg-[#C85A32]/10 transition-colors cursor-pointer"
+                  >
+                    {copiedEmail ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                    <span>{copiedEmail ? 'Скопировано' : 'Скопировать email'}</span>
+                  </button>
+                </>
+              )}
               <code className="px-2.5 py-1 rounded-md bg-white/80 dark:bg-[#120F0C] border border-[#E5D5C3] dark:border-[#3A2D22] text-[11px] font-mono-tabular text-[#3C2D21] dark:text-[#E8D8C8] select-all">
                 {user.uid}
               </code>
@@ -811,13 +885,12 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
                       await onSaveCurrentToCloud();
                       setFeedback('Проект сохранён в облако. Включена автосинхронизация.');
                     } catch (err) {
-                      const msg =
-                        err instanceof Error && err.message.includes('Missing or insufficient permissions')
-                          ? 'Недостаточно прав: создание новых проектов ограничено белым списком владельца базы.'
-                          : err instanceof Error
-                            ? err.message
-                            : 'Ошибка сохранения в облако.';
-                      setErrorText(msg);
+                      setErrorText(
+                        formatCloudSaveError(err, {
+                          isAllowlisted: cloudAccess?.isAllowlisted,
+                          isAdmin: cloudAccess?.isAdmin,
+                        })
+                      );
                     } finally {
                       setBusyAction(null);
                     }
@@ -839,33 +912,50 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
                 </button>
               </div>
             ) : (
-              <ShareProjectSection
-                projectId={currentProject.id}
-                currentRole={currentCloudRole}
-                currentUid={user?.uid || null}
-                invites={projectInvites}
-                loadingInvites={loadingInvites}
-                collaborators={collaborators}
-                publishedView={publishedView}
-                loadingPublishedView={loadingPublishedView}
-                projectUpdatedAtMs={currentProject.updatedAtMs}
-                guidedHintsEnabled={guidedHintsEnabled}
-                onPublishView={onPublishView}
-                onRotateView={onRotateView}
-                onDeleteView={onDeleteView}
-                onCreateInvite={onCreateInvite}
-                onToggleInviteEnabled={onToggleInviteEnabled}
-                onToggleInviteAnonymous={onToggleInviteAnonymous}
-                onRotateInvite={onRotateInvite}
-                onDeleteInvite={onDeleteInvite}
-                onChangeMemberRole={onChangeMemberRole}
-                onRemoveMember={onRemoveMember}
-                onNotify={(msg) => {
-                  setErrorText(null);
-                  setFeedback(msg);
-                }}
-                onError={(msg) => setErrorText(msg)}
-              />
+              <div className="space-y-4">
+                {user && !isLocalFileMode && onOpenProjectChat && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#E6E3DA] dark:border-[#222228]">
+                    <span className="text-xs text-[#5C5952] dark:text-[#9E9EA8]">
+                      Обсуждение правок, вёрстки и замечаний с участниками проекта и администратором.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={onOpenProjectChat}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-[#C85A32]/50 bg-[#C85A32]/8 text-[#A63F1E] dark:text-[#F49A74] hover:bg-[#C85A32]/15 transition-colors whitespace-nowrap cursor-pointer"
+                    >
+                      <MessageSquare className="w-3.5 h-3.5 shrink-0" />
+                      <span>Чат проекта</span>
+                    </button>
+                  </div>
+                )}
+                <ShareProjectSection
+                  projectId={currentProject.id}
+                  currentRole={currentCloudRole}
+                  currentUid={user?.uid || null}
+                  invites={projectInvites}
+                  loadingInvites={loadingInvites}
+                  collaborators={collaborators}
+                  publishedView={publishedView}
+                  loadingPublishedView={loadingPublishedView}
+                  projectUpdatedAtMs={currentProject.updatedAtMs}
+                  guidedHintsEnabled={guidedHintsEnabled}
+                  onPublishView={onPublishView}
+                  onRotateView={onRotateView}
+                  onDeleteView={onDeleteView}
+                  onCreateInvite={onCreateInvite}
+                  onToggleInviteEnabled={onToggleInviteEnabled}
+                  onToggleInviteAnonymous={onToggleInviteAnonymous}
+                  onRotateInvite={onRotateInvite}
+                  onDeleteInvite={onDeleteInvite}
+                  onChangeMemberRole={onChangeMemberRole}
+                  onRemoveMember={onRemoveMember}
+                  onNotify={(msg) => {
+                    setErrorText(null);
+                    setFeedback(msg);
+                  }}
+                  onError={(msg) => setErrorText(msg)}
+                />
+              </div>
             )}
           </div>
 
@@ -1044,9 +1134,35 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
 
         {/* Cloud Library List */}
         <section className="space-y-3">
-          <h2 className="text-sm font-semibold text-[#3C3A35] dark:text-[#D4D4DC]">
-            Ваши облачные проекты
-          </h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-[#3C3A35] dark:text-[#D4D4DC]">
+              {cloudAccess?.isAdmin && cloudProjects.some((p) => p.isAdminView)
+                ? 'Облачные проекты (все участники)'
+                : 'Ваши облачные проекты'}
+            </h2>
+            {cloudAccess?.isAdmin && cloudProjects.some((p) => p.isAdminView) && (
+              <div className="inline-flex items-center rounded-lg border border-[#DDD9CE] dark:border-[#2A2A34] bg-[#F3F1EB] dark:bg-[#17171D] p-0.5 text-[11px]">
+                {([
+                  ['all', 'Все'],
+                  ['mine', 'Мои'],
+                  ['other', 'Других авторов'],
+                ] as const).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setCloudFilter(key)}
+                    className={`px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer ${
+                      cloudFilter === key
+                        ? 'bg-white dark:bg-[#23232D] text-[#171717] dark:text-white shadow-xs'
+                        : 'text-[#6B6760] dark:text-[#9A9AA6] hover:text-[#171717] dark:hover:text-white'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
 
           {!user ? (
             <div className="p-6 rounded-xl border border-[#DDD9CE] dark:border-[#24242C] bg-white dark:bg-[#131317] text-xs text-[#6B6760] dark:text-[#9A9AA6]">
@@ -1062,7 +1178,13 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {cloudProjects.map((item) => {
+              {cloudProjects
+                .filter((item) => {
+                  if (!cloudAccess?.isAdmin || cloudFilter === 'all') return true;
+                  if (cloudFilter === 'mine') return !item.isAdminView;
+                  return Boolean(item.isAdminView);
+                })
+                .map((item) => {
                 const isCurrent = item.id === currentProject.id && currentProject.isCloud;
                 const formatName =
                   PAPER_FORMATS.find((f) => f.id === item.formatId)?.shortLabel || 'Свой';
@@ -1081,12 +1203,17 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
                           {item.title}
                         </h3>
                         <span className="text-[11px] text-[#6B6760] dark:text-[#8E8E98] shrink-0">
-                          {ROLE_LABELS_RU[item.role]}
+                          {item.isAdminView ? 'Админ' : ROLE_LABELS_RU[item.role]}
                         </span>
                       </div>
                       <div className="text-xs text-[#6B6760] dark:text-[#9A9AA6] font-mono-tabular">
                         {formatName} · {item.sheetCount} лист. ({item.sheetCount * 4} стр.)
                       </div>
+                      {item.isAdminView && item.ownerName && (
+                        <div className="text-[11px] text-[#8A4A1C] dark:text-[#F0B482] truncate">
+                          Владелец: {item.ownerName}
+                        </div>
+                      )}
                     </div>
 
                     <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#EFECE5] dark:border-[#1E1E25]">
@@ -1099,7 +1226,7 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
                         <span>{isCurrent ? 'Открыт сейчас' : 'Открыть'}</span>
                       </button>
 
-                      {item.role === 'owner' && (
+                      {(item.role === 'owner' || cloudAccess?.isAdmin) && (
                         <button
                           type="button"
                           onClick={() => void onDeleteCloudProject(item.id)}

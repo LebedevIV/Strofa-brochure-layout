@@ -22,6 +22,7 @@ import {
   initializeFirestore,
   limit,
   onSnapshot,
+  orderBy,
   persistentLocalCache,
   persistentMultipleTabManager,
   query,
@@ -86,6 +87,16 @@ import {
   type PublishedSharedViewSummary,
   type ShareableRole,
 } from '../utils/collabRoles';
+import {
+  generateChatMessageId,
+  MAX_CHAT_AUTHOR_NAME_LENGTH,
+  MAX_CHAT_HISTORY,
+  normalizeChatPageRef,
+  sortChatMessagesChronological,
+  validateChatDraft,
+  type ChatAuthorRole,
+  type ProjectChatMessage,
+} from '../utils/projectChat';
 
 // Optional bundled config: missing file in forks builds cleanly and falls back to env or local-only mode.
 const bundledConfigModules = import.meta.glob<FirebaseFileConfigLike>(
@@ -257,7 +268,10 @@ export async function signOutUser(): Promise<void> {
  * Fetches current user's cloud project creation permissions (admins/{uid}, appConfig/access, own allowedCreators/{email}).
  * Always fails closed to 'allowlist' when /appConfig/access does not exist yet or cannot be read.
  */
-export async function fetchCloudAccessStatus(user: User | null): Promise<CloudAccessStatus> {
+export async function fetchCloudAccessStatus(
+  user: User | null,
+  options?: { preferServer?: boolean }
+): Promise<CloudAccessStatus> {
   if (!isCloudConfigured || !db) {
     return computeCloudAccessStatus({
       isCloudConfigured: false,
@@ -295,15 +309,42 @@ export async function fetchCloudAccessStatus(user: User | null): Promise<CloudAc
     });
   }
 
+  const preferServer = options?.preferServer ?? true;
+  const readFresh = async (ref: ReturnType<typeof doc>) => {
+    if (preferServer) {
+      try {
+        return await getDocFromServer(ref);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+        // Offline/network unavailable: gracefully fall back to local persistent cache
+        if (msg.includes('offline') || msg.includes('unavailable') || msg.includes('network')) {
+          return await getDoc(ref);
+        }
+        throw err;
+      }
+    }
+    return await getDoc(ref);
+  };
+
   const emailKey = user.email && isValidCreatorEmail(user.email)
     ? normalizeCreatorEmail(user.email)
     : '';
 
   const [adminRes, configRes, allowRes] = await Promise.allSettled([
-    getDoc(doc(db, 'admins', user.uid)),
-    getDoc(doc(db, 'appConfig', 'access')),
-    emailKey ? getDoc(doc(db, 'allowedCreators', emailKey)) : Promise.resolve(null),
+    readFresh(doc(db, 'admins', user.uid)),
+    readFresh(doc(db, 'appConfig', 'access')),
+    emailKey ? readFresh(doc(db, 'allowedCreators', emailKey)) : Promise.resolve(null),
   ]);
+
+  if (adminRes.status === 'rejected') {
+    console.warn('Could not verify admin access:', adminRes.reason);
+  }
+  if (configRes.status === 'rejected') {
+    console.warn('Could not read appConfig/access:', configRes.reason);
+  }
+  if (allowRes.status === 'rejected') {
+    console.warn('Could not check creator allowlist:', allowRes.reason);
+  }
 
   const isAdmin =
     adminRes.status === 'fulfilled' && adminRes.value !== null && adminRes.value.exists();
@@ -320,6 +361,9 @@ export async function fetchCloudAccessStatus(user: User | null): Promise<CloudAc
     allowRes.value.exists() &&
     allowRes.value.data().enabled === true;
 
+  const checkError =
+    configRes.status === 'rejected' || (Boolean(emailKey) && allowRes.status === 'rejected');
+
   return computeCloudAccessStatus({
     isCloudConfigured: true,
     isSignedIn: true,
@@ -329,6 +373,7 @@ export async function fetchCloudAccessStatus(user: User | null): Promise<CloudAc
     isAdmin,
     creationMode,
     isAllowlisted,
+    checkError,
   });
 }
 
@@ -611,12 +656,15 @@ function mapInviteDoc(id: string, d: Record<string, unknown>): ProjectInvite {
   };
 }
 
-export async function listUserCloudProjects(uid: string): Promise<CloudProjectSummary[]> {
+export async function listUserCloudProjects(
+  uid: string,
+  options?: { isAdmin?: boolean }
+): Promise<CloudProjectSummary[]> {
   if (!isCloudConfigured || !db) return [];
   const summaries = new Map<string, CloudProjectSummary>();
+  const projectsPath = 'projects';
 
   // 1. Owned projects
-  const projectsPath = 'projects';
   try {
     const ownedQuery = query(
       collection(db, projectsPath),
@@ -634,6 +682,8 @@ export async function listUserCloudProjects(uid: string): Promise<CloudProjectSu
         formatId: d.settings?.formatId || 'a5-half',
         role: 'owner',
         isShared: Boolean(d.isShared),
+        ownerId: String(d.ownerId || uid),
+        ownerName: String(d.ownerName || ''),
         updatedAtMs: toMillis(d.updatedAt),
       });
     });
@@ -657,9 +707,11 @@ export async function listUserCloudProjects(uid: string): Promise<CloudProjectSu
         if (projSnap.exists() && memberSnap.exists()) {
           const d = projSnap.data();
           const md = memberSnap.data();
-          const role: CollaboratorRole = isValidCollaboratorRole(md.role)
-            ? md.role
-            : 'viewer';
+          const role: CollaboratorRole = options?.isAdmin
+            ? 'owner'
+            : isValidCollaboratorRole(md.role)
+              ? md.role
+              : 'viewer';
           summaries.set(pid, {
             id: pid,
             title: String(d.title || refData.title || 'Совместный проект'),
@@ -668,6 +720,9 @@ export async function listUserCloudProjects(uid: string): Promise<CloudProjectSu
             formatId: d.settings?.formatId || 'a5-half',
             role,
             isShared: Boolean(d.isShared),
+            ownerId: String(d.ownerId || ''),
+            ownerName: String(d.ownerName || ''),
+            ...(options?.isAdmin && d.ownerId !== uid ? { isAdminView: true } : {}),
             updatedAtMs: toMillis(d.updatedAt),
           });
         }
@@ -677,6 +732,33 @@ export async function listUserCloudProjects(uid: string): Promise<CloudProjectSu
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, membershipsPath);
+  }
+
+  // 3. Verified admin full access: also list all other cloud projects across the workspace
+  if (options?.isAdmin) {
+    try {
+      const allSnap = await getDocs(query(collection(db, projectsPath), limit(60)));
+      allSnap.forEach((docSnap) => {
+        if (summaries.has(docSnap.id)) return;
+        const d = docSnap.data();
+        const ownerId = String(d.ownerId || '');
+        summaries.set(docSnap.id, {
+          id: docSnap.id,
+          title: String(d.title || 'Без названия'),
+          author: String(d.author || ''),
+          sheetCount: Number(d.settings?.sheetCount || 10),
+          formatId: d.settings?.formatId || 'a5-half',
+          role: 'owner',
+          isShared: Boolean(d.isShared),
+          ownerId,
+          ownerName: String(d.ownerName || ''),
+          isAdminView: ownerId !== uid,
+          updatedAtMs: toMillis(d.updatedAt),
+        });
+      });
+    } catch (error) {
+      console.warn('Could not list all workspace projects for admin:', error);
+    }
   }
 
   return Array.from(summaries.values()).sort((a, b) => b.updatedAtMs - a.updatedAtMs);
@@ -1262,6 +1344,7 @@ export async function deleteCloudProjectById(projectId: string): Promise<void> {
       ['pages', 100],
       ['invites', 50],
       ['members', 50],
+      ['messages', 100],
     ] as const) {
       try {
         const snap = await getDocs(query(collection(db, `${path}/${sub}`), limit(maxDocs)));
@@ -1716,4 +1799,141 @@ export async function deleteUserDefaultsFromCloud(uid: string): Promise<void> {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
+
+// --- Real-Time Project Collaboration Chat (/projects/{projectId}/messages/{messageId}) ---
+
+const VALID_CHAT_ROLES: readonly ChatAuthorRole[] = [
+  'admin',
+  'owner',
+  'typesetter',
+  'editor',
+  'viewer',
+];
+
+export function subscribeToProjectMessages(
+  projectId: string,
+  onMessages: (messages: ProjectChatMessage[]) => void,
+  onError: (err: Error) => void
+): () => void {
+  if (!isCloudConfigured || !db || !projectId) {
+    onMessages([]);
+    return () => {};
+  }
+  const messagesPath = `projects/${projectId}/messages`;
+  const q = query(
+    collection(db, messagesPath),
+    orderBy('createdAt', 'desc'),
+    limit(MAX_CHAT_HISTORY)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: ProjectChatMessage[] = [];
+      snap.forEach((docSnap) => {
+        const d = docSnap.data();
+        const role: ChatAuthorRole = VALID_CHAT_ROLES.includes(d.authorRole as ChatAuthorRole)
+          ? (d.authorRole as ChatAuthorRole)
+          : 'viewer';
+        const pageRef = normalizeChatPageRef(d.pageRef, 100);
+        list.push({
+          id: String(d.id || docSnap.id),
+          authorUid: String(d.authorUid || ''),
+          authorName: String(d.authorName || 'Участник').slice(0, MAX_CHAT_AUTHOR_NAME_LENGTH),
+          authorRole: role,
+          isAdminAuthor: Boolean(d.isAdminAuthor),
+          authorColor: isValidHexColor(String(d.authorColor || ''))
+            ? String(d.authorColor)
+            : '#C85A32',
+          text: String(d.text || ''),
+          ...(pageRef !== undefined ? { pageRef } : {}),
+          createdAtMs: toMillis(d.createdAt),
+        });
+      });
+      onMessages(sortChatMessagesChronological(list));
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, messagesPath);
+      } catch (e) {
+        onError(e instanceof Error ? e : new Error(String(e)));
+      }
+    }
+  );
+}
+
+export async function sendProjectMessage(
+  projectId: string,
+  input: {
+    text: string;
+    user: User;
+    authorRole: ChatAuthorRole;
+    isAdminAuthor: boolean;
+    pageRef?: number;
+    maxPages?: number;
+  }
+): Promise<ProjectChatMessage> {
+  if (!isCloudConfigured || !db) {
+    throw new Error('CLOUD_NOT_CONFIGURED');
+  }
+  const validation = validateChatDraft(input.text);
+  if (!validation.ok) {
+    throw new Error(validation.error);
+  }
+  const id = generateChatMessageId();
+  const path = `projects/${projectId}/messages/${id}`;
+  const authorName = (
+    input.user.displayName?.trim() ||
+    (input.user.isAnonymous ? 'Гость' : 'Автор')
+  ).slice(0, MAX_CHAT_AUTHOR_NAME_LENGTH);
+  const authorColor = pickCollaboratorColor(input.user.uid);
+  const safePageRef = normalizeChatPageRef(input.pageRef, input.maxPages ?? 100);
+
+  const payload: Record<string, unknown> = {
+    id,
+    authorUid: input.user.uid,
+    authorName,
+    authorRole: input.authorRole,
+    isAdminAuthor: Boolean(input.isAdminAuthor),
+    authorColor,
+    text: validation.text,
+    createdAt: serverTimestamp(),
+  };
+  if (safePageRef !== undefined) {
+    payload.pageRef = safePageRef;
+  }
+
+  try {
+    await setDoc(doc(db, path), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+
+  return {
+    id,
+    authorUid: input.user.uid,
+    authorName,
+    authorRole: input.authorRole,
+    isAdminAuthor: Boolean(input.isAdminAuthor),
+    authorColor,
+    text: validation.text,
+    ...(safePageRef !== undefined ? { pageRef: safePageRef } : {}),
+    createdAtMs: Date.now(),
+  };
+}
+
+export async function deleteProjectMessage(
+  projectId: string,
+  messageId: string
+): Promise<void> {
+  if (!isCloudConfigured || !db) {
+    throw new Error('CLOUD_NOT_CONFIGURED');
+  }
+  const path = `projects/${projectId}/messages/${messageId}`;
+  try {
+    await deleteDoc(doc(db, path));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
 

@@ -18,6 +18,7 @@ import {
   Layers,
   Link2,
   Loader2,
+  MessageSquare,
   Redo2,
   SlidersHorizontal,
   Undo2,
@@ -39,6 +40,7 @@ import { AccountMenuButton } from './components/AccountMenuButton';
 import { ThemeCycleButton } from './components/ThemeCycleButton';
 import type { UserDefaultsController } from './components/DefaultSettingControl';
 import { UserDefaultsModal } from './components/UserDefaultsModal';
+import { ProjectChatDrawer } from './components/ProjectChatDrawer';
 import { ensureFontsForProject } from './utils/fontLoader';
 import {
   ManuscriptView,
@@ -108,6 +110,7 @@ import {
 } from './services/firebase';
 import {
   computeCloudAccessStatus,
+  formatCloudSaveError,
   INITIAL_CLOUD_ACCESS_STATUS,
   type AllowedCreatorEntry,
   type CloudAccessStatus,
@@ -509,6 +512,7 @@ function StudioApp() {
     })
   );
   const [adminAccessFocusSeq, setAdminAccessFocusSeq] = useState<number>(0);
+  const [chatOpen, setChatOpen] = useState<boolean>(false);
   const isVerifiedAdmin = Boolean(
     isCloudConfigured && user && !user.isAnonymous && user.emailVerified && cloudAccess.isAdmin
   );
@@ -702,13 +706,14 @@ function StudioApp() {
   const currentCloudRole = useMemo<CollaboratorRole>(() => {
     if (publicViewMeta) return 'viewer';
     if (!activeCloudId || !project.isCloud || !user) return 'owner';
+    if (isVerifiedAdmin) return 'owner';
     if (project.ownerId === user.uid) return 'owner';
     const liveMember = collaborators.find((m) => m.uid === user.uid);
     if (liveMember) return liveMember.role;
     const listSummary = cloudProjects.find((p) => p.id === activeCloudId);
     if (listSummary) return listSummary.role;
     return 'viewer';
-  }, [publicViewMeta, activeCloudId, project.isCloud, project.ownerId, user, collaborators, cloudProjects]);
+  }, [publicViewMeta, activeCloudId, project.isCloud, project.ownerId, user, isVerifiedAdmin, collaborators, cloudProjects]);
 
   const currentCloudRoleRef = useRef<CollaboratorRole>(currentCloudRole);
   currentCloudRoleRef.current = currentCloudRole;
@@ -977,10 +982,10 @@ function StudioApp() {
   }, []);
 
   // Firebase Auth listener
-  const refreshCloudList = useCallback(async (uid: string) => {
+  const refreshCloudList = useCallback(async (uid: string, isAdminOverride?: boolean) => {
     setLoadingCloudList(true);
     try {
-      const list = await listUserCloudProjects(uid);
+      const list = await listUserCloudProjects(uid, { isAdmin: isAdminOverride });
       setCloudProjects(list);
     } catch (err) {
       console.error('Failed to list cloud projects:', err);
@@ -988,6 +993,15 @@ function StudioApp() {
       setLoadingCloudList(false);
     }
   }, []);
+
+  const handleRefreshCloudAccess = useCallback(async (): Promise<CloudAccessStatus> => {
+    const status = await fetchCloudAccessStatus(user, { preferServer: true });
+    setCloudAccess(status);
+    if (user && status.isAdmin) {
+      void refreshCloudList(user.uid, true);
+    }
+    return status;
+  }, [user, refreshCloudList]);
 
   useEffect(() => {
     let active = true;
@@ -997,12 +1011,17 @@ function StudioApp() {
       setAuthReady(true);
       if (nextUser) {
         setSyncStatus('Готов к синхронизации');
-        void refreshCloudList(nextUser.uid);
+        void refreshCloudList(nextUser.uid, false);
         setCloudAccess(INITIAL_CLOUD_ACCESS_STATUS);
-        void fetchCloudAccessStatus(nextUser).then((status) => {
-          if (active) setCloudAccess(status);
+        void fetchCloudAccessStatus(nextUser, { preferServer: true }).then((status) => {
+          if (!active) return;
+          setCloudAccess(status);
+          if (status.isAdmin) {
+            void refreshCloudList(nextUser.uid, true);
+          }
         });
       } else {
+        setChatOpen(false);
         setCloudProjects([]);
         setActiveCloudId(null);
         setCollaborators([]);
@@ -1029,6 +1048,21 @@ function StudioApp() {
       unsub();
     };
   }, [refreshCloudList]);
+
+  // Automatically re-check server permissions when opening Projects tab while restricted
+  useEffect(() => {
+    if (
+      activeTab === 'projects' &&
+      isCloudConfigured &&
+      user &&
+      !user.isAnonymous &&
+      user.emailVerified &&
+      cloudAccess.loaded &&
+      !cloudAccess.canCreateProjects
+    ) {
+      void handleRefreshCloudAccess();
+    }
+  }, [activeTab, user, cloudAccess.loaded, cloudAccess.canCreateProjects, handleRefreshCloudAccess]);
 
   // Live Firestore real-time subscription & bidirectional IndexedDB mirror helpers
   const pendingPageTimersRef = useRef<Map<number, number>>(new Map());
@@ -2183,7 +2217,7 @@ function StudioApp() {
       setActiveCloudId(saved.id);
       setSyncStatus('Сохранено в облаке');
       showToast('Проект сохранён в облаке.');
-      await refreshCloudList(user.uid);
+      await refreshCloudList(user.uid, isVerifiedAdmin);
     } finally {
       setSavingToCloud(false);
     }
@@ -2195,20 +2229,35 @@ function StudioApp() {
       showToast('Проект уже в облаке — изменения сохраняются автоматически.');
       return;
     }
-    if (cloudAccess.loaded && !cloudAccess.canCreateProjects) {
-      openWorkspaceTab('projects');
-      showToast('Создание новых проектов ограничено белым списком владельца базы.');
-      return;
-    }
-    void handleSaveCurrentToCloud().catch((err) => {
-      const msg =
-        err instanceof Error && err.message.includes('Missing or insufficient permissions')
-          ? 'Недостаточно прав: создание новых проектов ограничено белым списком владельца базы.'
-          : err instanceof Error
-            ? err.message
-            : 'Не удалось сохранить проект в облако.';
-      showToast(msg);
-    });
+    void (async () => {
+      let currentStatus = cloudAccess;
+      if (user && !user.isAnonymous && (!cloudAccess.loaded || !cloudAccess.canCreateProjects)) {
+        currentStatus = await fetchCloudAccessStatus(user, { preferServer: true });
+        setCloudAccess(currentStatus);
+        if (currentStatus.isAdmin) {
+          void refreshCloudList(user.uid, true);
+        }
+      }
+      if (currentStatus.loaded && !currentStatus.canCreateProjects) {
+        openWorkspaceTab('projects');
+        showToast(
+          currentStatus.checkError
+            ? 'Не удалось проверить права на сервере Firebase. Попробуйте снова.'
+            : 'Создание новых проектов ограничено белым списком владельца базы.'
+        );
+        return;
+      }
+      try {
+        await handleSaveCurrentToCloud();
+      } catch (err) {
+        showToast(
+          formatCloudSaveError(err, {
+            isAllowlisted: currentStatus.isAllowlisted,
+            isAdmin: currentStatus.isAdmin,
+          })
+        );
+      }
+    })();
   };
 
   const handleListAllowedCreators = useCallback(async (): Promise<AllowedCreatorEntry[]> => {
@@ -2441,11 +2490,12 @@ function StudioApp() {
     await deleteCloudProjectById(projectId);
     unlinkCloudIdFromLocalMirrors(projectId);
     if (activeCloudId === projectId) {
+      setChatOpen(false);
       setActiveCloudId(null);
       setPageConflicts([]);
       updateProjectWithHistory((prev) => ({ ...prev, isCloud: false }), { skipHistory: true });
     }
-    await refreshCloudList(user.uid);
+    await refreshCloudList(user.uid, isVerifiedAdmin);
   };
 
   // Mount unified AI agent connectors (WebMCP, window.strofa, same-origin postMessage)
@@ -2720,6 +2770,7 @@ function StudioApp() {
 
   const handleSignOut = useCallback(async () => {
     try {
+      setChatOpen(false);
       await signOutUser();
     } catch {
       showToast('Не удалось выйти из аккаунта. Попробуйте ещё раз.');
@@ -3299,6 +3350,24 @@ function StudioApp() {
             <span>Импорт стихов</span>
           </button>
 
+          {isCloudConfigured &&
+            hasActiveProject &&
+            project.isCloud &&
+            user &&
+            !publicViewMeta &&
+            !(typeof window !== 'undefined' && window.location.protocol === 'file:') && (
+              <button
+                type="button"
+                onClick={() => setChatOpen(true)}
+                title="Открыть чат участников проекта и администратора"
+                aria-label="Открыть чат проекта"
+                className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 rounded-md border border-[#DDD9CE] dark:border-[#2A2A33] text-[#4A4741] dark:text-[#C5C5CE] hover:border-[#C85A32] hover:text-[#171717] dark:hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <MessageSquare className="w-3.5 h-3.5 text-[#C85A32]" />
+                <span className="hidden sm:inline">Чат</span>
+              </button>
+            )}
+
           {activeTab === 'editor' && (
             <button
               type="button"
@@ -3565,6 +3634,8 @@ function StudioApp() {
             onDeleteAllowedCreator={handleDeleteAllowedCreator}
             onChangeCreationMode={handleChangeCreationMode}
             adminAccessFocusSeq={adminAccessFocusSeq}
+            onRefreshCloudAccess={handleRefreshCloudAccess}
+            onOpenProjectChat={() => setChatOpen(true)}
             onCreateNewProject={(title, author, sheetCount) => {
               const fresh = createEmptyChapbookProject(
                 title,
@@ -3620,6 +3691,7 @@ function StudioApp() {
             guidedHintsEnabled={guidedHintsEnabled}
             onToggleGuidedHints={handleToggleGuidedHints}
             onOpenStartScreen={() => {
+              setChatOpen(false);
               setShowStartScreen(true);
               pushUrlHash('#start');
             }}
@@ -3726,6 +3798,23 @@ function StudioApp() {
           setManuscriptDraft({ text: rawText, filename });
           setActiveTab('manuscript');
           pushUrlHash('#manuscript');
+        }}
+      />
+      {/* Real-Time Project Collaboration Chat Drawer */}
+      <ProjectChatDrawer
+        open={chatOpen && Boolean(activeCloudId && project.isCloud && user && !publicViewMeta)}
+        onClose={() => setChatOpen(false)}
+        projectId={activeCloudId}
+        projectTitle={project.title}
+        user={user}
+        authorRole={isVerifiedAdmin ? 'admin' : currentCloudRole}
+        isAdmin={isVerifiedAdmin}
+        isOwner={Boolean(user && project.ownerId === user.uid)}
+        activePageNumber={activePageNumber}
+        totalPages={project.pages.length}
+        onJumpToPage={(pageNum) => {
+          setActivePageNumber(pageNum);
+          openWorkspaceTab('editor');
         }}
       />
     </div>

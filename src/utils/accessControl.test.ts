@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   computeCloudAccessStatus,
+  formatCloudSaveError,
   isValidCreatorEmail,
   normalizeCreatorEmail,
 } from './accessControl.ts';
@@ -29,6 +30,20 @@ test('computeCloudAccessStatus enforces fail-closed allowlist default', () => {
   assert.equal(restricted.canCreateProjects, false);
   assert.equal(restricted.isAdmin, false);
   assert.equal(restricted.reason, 'restricted');
+  assert.equal(restricted.checkError, undefined);
+
+  const errored = computeCloudAccessStatus({
+    isCloudConfigured: true,
+    isSignedIn: true,
+    isAnonymous: false,
+    isEmailVerified: true,
+    loaded: true,
+    isAdmin: false,
+    creationMode: 'allowlist',
+    isAllowlisted: false,
+    checkError: true,
+  });
+  assert.equal(errored.checkError, true);
 });
 
 test('computeCloudAccessStatus grants creation to admins, open mode, and allowlisted verified users', () => {
@@ -101,4 +116,37 @@ test('computeCloudAccessStatus denies anonymous/unverified/unconfigured callers'
     }).canCreateProjects,
     false
   );
+});
+
+test('formatCloudSaveError distinguishes whitelist, page validation, allowlisted rule denials, and network', () => {
+  const pagePerm = new Error(
+    JSON.stringify({
+      error: 'Missing or insufficient permissions.',
+      operationType: 'write',
+      path: 'projects/chapbook_1/pages',
+    })
+  );
+  assert.match(formatCloudSaveError(pagePerm), /ошибка проверки данных страницы/);
+
+  const allowlistedPerm = new Error(
+    JSON.stringify({
+      error: 'Missing or insufficient permissions.',
+      operationType: 'create',
+      path: 'projects/chapbook_1',
+    })
+  );
+  assert.match(
+    formatCloudSaveError(allowlistedPerm, { isAllowlisted: true }),
+    /enabled: true/
+  );
+  assert.match(
+    formatCloudSaveError(allowlistedPerm, { isAllowlisted: false }),
+    /белым списком/
+  );
+
+  assert.match(
+    formatCloudSaveError(new Error('Failed to get document because the client is offline.')),
+    /Нет связи/
+  );
+  assert.match(formatCloudSaveError(new Error('Quota exceeded.')), /дневной лимит/);
 });

@@ -19,6 +19,8 @@
 11. Page illustration `dataUrl` values must match `^data:image/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$` (max 220,000 chars). SVG, HTML, `javascript:`, and remote URLs are rejected.
 
 12. Per-user defaults (`/users/{userId}/preferences/defaults`) are strictly owner-isolated and verified-Google-only (`isVerifiedGoogle()` checking `email_verified == true` AND `firebase.sign_in_provider == 'google.com'`, `request.auth.uid == userId`, `allow list: if false`, `prefId == 'defaults'`, explicit key allowlist `['version', 'global', 'byFormat', 'duplex', 'updatedAt']`, immutable `version == 1` on update, `updatedAt == request.time`, clamped numeric ranges + format-aware margin sum bounds across the 8 `PaperFormatId` values, safe ASCII font name regex `isValidFontName()` matching `^[A-Za-z0-9][A-Za-z0-9 \\-]{0,63}$`, hex-validated colors). Hard 1-second write cooldown is intentionally omitted so rapid consecutive bookmark clicks by the owner do not fail. Anonymous guests and offline users store defaults locally only (`localStorage` namespaced by UID or `local`).
+13. Verified database administrators (`/admins/{uid}`, `email_verified == true`) hold full rights across all cloud `/projects/{projectId}`, their `pages`, `invites`, `members`, `messages`, and `/sharedViews` (while `ownerId` and `createdAt` remain immutable on update and `affectedKeys().hasOnly(...)` still applies).
+14. Project collaboration chat (`/projects/{projectId}/messages/{messageId}`) is strictly immutable (`allow update: if false`), requires `canAccessProjectById(projectId)` (parent must exist), enforces plain text 1..2000 chars with optional `pageRef` 1..100, stores zero PII/emails, validates `createdAt == request.time`, prevents spoofing `isAdminAuthor` / `authorRole` via `isValidMessageAuthorRole()`, and allows deletion only by the message author, project owner, or database admin. Client listeners bound reads to `limit(60)` and attach only while the drawer is open.
 
 ## 2. Client, Import & Connector Invariants
 1. **Untrusted imports (`.json` & Smart PDF)**: All loaded projects pass through `stripDangerousKeys()` (removes `__proto__`, `constructor`, `prototype`) and `sanitizeImportedChapbookProject()` (validates page counts, kinds, lengths, hex colors, and raster-only illustration URLs).
@@ -32,7 +34,7 @@
 
 ## 3. Automated Verification
 - Firestore rules linting: `npx eslint firestore.rules`
-- Security, roles, AI server guard, user defaults & mirror sync unit tests: `npx tsx --test src/utils/security.test.ts src/utils/collabRoles.test.ts src/utils/mirrorSync.test.ts src/utils/aiServerGuard.test.ts src/utils/userDefaults.test.ts src/agent/agentApi.test.ts`
+- Security, roles, access control, chat, AI server guard, user defaults & mirror sync unit tests: `npx tsx --test src/utils/security.test.ts src/utils/collabRoles.test.ts src/utils/accessControl.test.ts src/utils/projectChat.test.ts src/utils/mirrorSync.test.ts src/utils/aiServerGuard.test.ts src/utils/userDefaults.test.ts src/agent/agentApi.test.ts`
 - Dependency audit: `bun audit`
 
 ## 4. Core Attack Scenarios (Must Be Rejected)
@@ -60,3 +62,4 @@
 22. **Unauthorized Project Creation (Allowlist Bypass)**: A verified Google user not in `/admins` or enabled `/allowedCreators` attempting to create `/projects/{id}` when `/appConfig/access.creationMode` is `'allowlist'` (or absent) must be denied.
 23. **Admin Escalation / Allowlist Enumeration**: Any client attempting to write `/admins/{uid}`, update `/appConfig/access` without admin membership, or `list /allowedCreators` / `get /allowedCreators/{otherEmail}` as a non-admin must be denied.
 24. **Cross-User / Anonymous / Malformed Defaults Tampering**: Any other user, non-Google provider, or anonymous guest reading, listing, writing, or deleting `/users/{victimUid}/preferences/defaults`, mutating `version`, writing unsafe font names, unknown keys, out-of-range/overflowing format margins, or non-hex colors into their own defaults doc, must be denied.
+25. **Project Chat Spoofing / Mutation / Oversized Text**: Attempting to update an existing message, post `isAdminAuthor: true` without `/admins/{uid}`, claim `authorRole: "owner"` when not the owner, post >2000 chars or invalid `pageRef`, spoof another `authorUid`, or read/write messages without project access must be denied.
