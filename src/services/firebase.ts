@@ -41,6 +41,7 @@ import {
 } from '../utils/firebaseConfig';
 import {
   computeCloudAccessStatus,
+  findProjectRuleViolation,
   isValidCreatorEmail,
   normalizeCreatorEmail,
   type AllowedCreatorEntry,
@@ -796,6 +797,11 @@ export async function createCloudProject(
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
+
+  const violation = findProjectRuleViolation(projectDoc, uid);
+  if (violation) {
+    throw new Error(`PROJECT_RULE_VIOLATION: ${violation}`);
+  }
 
   try {
     await setDoc(doc(db, projectPath), projectDoc);

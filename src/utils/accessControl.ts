@@ -168,6 +168,245 @@ export function computeCloudAccessStatus(input: {
   };
 }
 
+const PROJECT_REQUIRED_KEYS = [
+  'id',
+  'title',
+  'subtitle',
+  'author',
+  'ownerId',
+  'ownerName',
+  'shareCode',
+  'isShared',
+  'settings',
+  'updatedBy',
+  'createdAt',
+  'updatedAt',
+] as const;
+
+const SETTINGS_REQUIRED_KEYS = [
+  'formatId',
+  'sheetWidthMm',
+  'sheetHeightMm',
+  'sheetCount',
+  'marginTopMm',
+  'marginBottomMm',
+  'marginInnerMm',
+  'marginOuterMm',
+  'creepPerSheetMm',
+  'bleedMm',
+  'showCropMarks',
+  'showFoldLine',
+  'showPageNumbers',
+  'headerText',
+  'footerText',
+  'paperTint',
+  'defaultFont',
+  'defaultFontSizePt',
+  'defaultLineHeight',
+  'defaultTextColor',
+] as const;
+
+const SETTINGS_ALLOWED_KEYS = new Set<string>([
+  ...SETTINGS_REQUIRED_KEYS,
+  'creepMode',
+  'cutLineStyle',
+  'cutLineWidthPt',
+  'cutLineGapPt',
+  'cutLineStyleVersion',
+  'cutLinesExtendToMargin',
+  'printerMarginMm',
+  'nupUsePrinterMarginsAsPageMargins',
+  'nupGapMm',
+  'nupStripMode',
+  'nupLayoutMode',
+  'nupCopies',
+  'nupAnchor',
+  'nupAnchorOffsetXMm',
+  'nupAnchorOffsetYMm',
+  'nupCutMode',
+  'nupSharedCutInnerLine',
+  'nupSharedCutOuterBleed',
+  'resizeStrategy',
+]);
+
+const VALID_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+const VALID_SHARE_CODE_RE = /^[A-Z0-9]{6,16}$/;
+const VALID_HEX_COLOR_RE = /^#[0-9a-fA-F]{3,8}$/;
+
+function isNumInRange(v: unknown, min: number, max: number): boolean {
+  return typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max;
+}
+
+function isIntInRange(v: unknown, min: number, max: number): boolean {
+  return isNumInRange(v, min, max) && Number.isInteger(v);
+}
+
+function isEnumValue(v: unknown, allowed: readonly string[]): boolean {
+  return typeof v === 'string' && allowed.includes(v);
+}
+
+/**
+ * Pure mirror of `isValidProject()` / `isValidSettings()` in `firestore.rules`.
+ * Returns the exact violating field name and reason (never raw PII or secrets), or `null` when valid.
+ */
+export function findProjectRuleViolation(
+  data: Record<string, unknown>,
+  expectedUid?: string
+): string | null {
+  const allowedTop = new Set<string>(PROJECT_REQUIRED_KEYS);
+  for (const key of PROJECT_REQUIRED_KEYS) {
+    if (!(key in data)) return `отсутствует поле ${key}`;
+  }
+  for (const key of Object.keys(data)) {
+    if (!allowedTop.has(key)) return `лишнее поле ${key}`;
+  }
+
+  if (typeof data.id !== 'string' || !VALID_ID_RE.test(data.id)) return 'id';
+  if (typeof data.title !== 'string' || data.title.length < 1 || data.title.length > 120) return 'title (1..120)';
+  if (typeof data.subtitle !== 'string' || data.subtitle.length > 180) return 'subtitle (<=180)';
+  if (typeof data.author !== 'string' || data.author.length > 100) return 'author (<=100)';
+  if (typeof data.ownerId !== 'string' || !VALID_ID_RE.test(data.ownerId)) return 'ownerId';
+  if (expectedUid && data.ownerId !== expectedUid) return 'ownerId != uid';
+  if (typeof data.ownerName !== 'string' || data.ownerName.length > 80) return 'ownerName (<=80)';
+  if (typeof data.shareCode !== 'string' || !VALID_SHARE_CODE_RE.test(data.shareCode)) return 'shareCode (6..16 A-Z0-9)';
+  if (typeof data.isShared !== 'boolean') return 'isShared';
+  if (typeof data.updatedBy !== 'string' || !VALID_ID_RE.test(data.updatedBy)) return 'updatedBy';
+  if (expectedUid && data.updatedBy !== expectedUid) return 'updatedBy != uid';
+
+  const s = data.settings;
+  if (!s || typeof s !== 'object' || Array.isArray(s)) return 'settings (не объект)';
+  const settings = s as Record<string, unknown>;
+
+  for (const key of SETTINGS_REQUIRED_KEYS) {
+    if (!(key in settings)) return `отсутствует settings.${key}`;
+  }
+  for (const key of Object.keys(settings)) {
+    if (!SETTINGS_ALLOWED_KEYS.has(key)) return `лишнее поле settings.${key}`;
+  }
+
+  if (typeof settings.formatId !== 'string' || settings.formatId.length < 1 || settings.formatId.length > 32) {
+    return 'settings.formatId (1..32)';
+  }
+  if (!isNumInRange(settings.sheetWidthMm, 45, 600)) return 'settings.sheetWidthMm (45..600)';
+  if (!isNumInRange(settings.sheetHeightMm, 45, 600)) return 'settings.sheetHeightMm (45..600)';
+  if (!isIntInRange(settings.sheetCount, 1, 25)) return 'settings.sheetCount (целое 1..25)';
+  if (!isNumInRange(settings.marginTopMm, 0, 60)) return 'settings.marginTopMm (0..60)';
+  if (!isNumInRange(settings.marginBottomMm, 0, 60)) return 'settings.marginBottomMm (0..60)';
+  if (!isNumInRange(settings.marginInnerMm, 0, 60)) return 'settings.marginInnerMm (0..60)';
+  if (!isNumInRange(settings.marginOuterMm, 0, 60)) return 'settings.marginOuterMm (0..60)';
+  if (!isNumInRange(settings.creepPerSheetMm, 0, 5)) return 'settings.creepPerSheetMm (0..5)';
+  if ('creepMode' in settings && !isEnumValue(settings.creepMode, ['shift-content', 'trim-width'])) {
+    return 'settings.creepMode';
+  }
+  if (!isNumInRange(settings.bleedMm, 0, 15)) return 'settings.bleedMm (0..15)';
+  if (typeof settings.showCropMarks !== 'boolean') return 'settings.showCropMarks';
+  if (typeof settings.showFoldLine !== 'boolean') return 'settings.showFoldLine';
+  if (typeof settings.showPageNumbers !== 'boolean') return 'settings.showPageNumbers';
+  if (
+    'cutLineStyle' in settings &&
+    !isEnumValue(settings.cutLineStyle, ['dotted', 'dashed', 'dash-dot', 'solid', 'corner-ticks', 'none'])
+  ) {
+    return 'settings.cutLineStyle';
+  }
+  if ('cutLineWidthPt' in settings && !isNumInRange(settings.cutLineWidthPt, 0.1, 1.5)) {
+    return 'settings.cutLineWidthPt (0.1..1.5)';
+  }
+  if ('cutLineGapPt' in settings && !isNumInRange(settings.cutLineGapPt, 0.3, 10)) {
+    return 'settings.cutLineGapPt (0.3..10)';
+  }
+  if ('cutLineStyleVersion' in settings && !isIntInRange(settings.cutLineStyleVersion, 1, 10)) {
+    return 'settings.cutLineStyleVersion (целое 1..10)';
+  }
+  if ('cutLinesExtendToMargin' in settings && typeof settings.cutLinesExtendToMargin !== 'boolean') {
+    return 'settings.cutLinesExtendToMargin';
+  }
+  if ('printerMarginMm' in settings && !isNumInRange(settings.printerMarginMm, 0, 25)) {
+    return 'settings.printerMarginMm (0..25)';
+  }
+  if (
+    'nupUsePrinterMarginsAsPageMargins' in settings &&
+    typeof settings.nupUsePrinterMarginsAsPageMargins !== 'boolean'
+  ) {
+    return 'settings.nupUsePrinterMarginsAsPageMargins';
+  }
+  if ('nupGapMm' in settings && !isNumInRange(settings.nupGapMm, 0, 15)) {
+    return 'settings.nupGapMm (0..15)';
+  }
+  if ('nupStripMode' in settings && typeof settings.nupStripMode !== 'boolean') {
+    return 'settings.nupStripMode';
+  }
+  if (
+    'nupLayoutMode' in settings &&
+    !isEnumValue(settings.nupLayoutMode, ['repeat-columns', 'strip', 'grid'])
+  ) {
+    return 'settings.nupLayoutMode';
+  }
+  if ('nupCopies' in settings && !isIntInRange(settings.nupCopies, 1, 100)) {
+    return 'settings.nupCopies (целое 1..100)';
+  }
+  if (
+    'nupAnchor' in settings &&
+    !isEnumValue(settings.nupAnchor, ['center', 'top-left', 'top-right', 'bottom-left', 'bottom-right'])
+  ) {
+    return 'settings.nupAnchor';
+  }
+  if ('nupAnchorOffsetXMm' in settings && !isNumInRange(settings.nupAnchorOffsetXMm, 0, 250)) {
+    return 'settings.nupAnchorOffsetXMm (0..250)';
+  }
+  if ('nupAnchorOffsetYMm' in settings && !isNumInRange(settings.nupAnchorOffsetYMm, 0, 200)) {
+    return 'settings.nupAnchorOffsetYMm (0..200)';
+  }
+  if ('nupCutMode' in settings && !isEnumValue(settings.nupCutMode, ['shared-cut', 'with-bleed'])) {
+    return 'settings.nupCutMode';
+  }
+  if ('nupSharedCutInnerLine' in settings && typeof settings.nupSharedCutInnerLine !== 'boolean') {
+    return 'settings.nupSharedCutInnerLine';
+  }
+  if ('nupSharedCutOuterBleed' in settings && typeof settings.nupSharedCutOuterBleed !== 'boolean') {
+    return 'settings.nupSharedCutOuterBleed';
+  }
+  if ('resizeStrategy' in settings && !isEnumValue(settings.resizeStrategy, ['pad-margins', 'reflow'])) {
+    return 'settings.resizeStrategy';
+  }
+  if (typeof settings.headerText !== 'string' || settings.headerText.length > 120) {
+    return 'settings.headerText (<=120)';
+  }
+  if (typeof settings.footerText !== 'string' || settings.footerText.length > 120) {
+    return 'settings.footerText (<=120)';
+  }
+  if (
+    typeof settings.paperTint !== 'string' ||
+    settings.paperTint.length < 4 ||
+    settings.paperTint.length > 16 ||
+    !VALID_HEX_COLOR_RE.test(settings.paperTint)
+  ) {
+    return 'settings.paperTint (#hex)';
+  }
+  if (
+    typeof settings.defaultFont !== 'string' ||
+    settings.defaultFont.length < 1 ||
+    settings.defaultFont.length > 64
+  ) {
+    return 'settings.defaultFont (1..64)';
+  }
+  if (!isNumInRange(settings.defaultFontSizePt, 3.5, 36)) {
+    return 'settings.defaultFontSizePt (3.5..36)';
+  }
+  if (!isNumInRange(settings.defaultLineHeight, 1.0, 3.0)) {
+    return 'settings.defaultLineHeight (1.0..3.0)';
+  }
+  if (
+    typeof settings.defaultTextColor !== 'string' ||
+    settings.defaultTextColor.length < 4 ||
+    settings.defaultTextColor.length > 16 ||
+    !VALID_HEX_COLOR_RE.test(settings.defaultTextColor)
+  ) {
+    return 'settings.defaultTextColor (#hex)';
+  }
+
+  return null;
+}
+
 /**
  * Formats Firestore errors thrown by handleFirestoreError() into honest, actionable Russian messages
  * without blaming the allowlist when the failure happened on pages/members validation or network.
@@ -178,6 +417,11 @@ export function formatCloudSaveError(
 ): string {
   const raw = err instanceof Error ? err.message : String(err || '');
   if (!raw) return 'Не удалось сохранить проект в облако.';
+
+  if (raw.startsWith('PROJECT_RULE_VIOLATION:')) {
+    const field = raw.slice('PROJECT_RULE_VIOLATION:'.length).trim();
+    return `Данные проекта не прошли проверку перед отправкой в облако (поле: ${field}).`;
+  }
 
   let parsedError = raw;
   let parsedPath = '';

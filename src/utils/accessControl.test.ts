@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   computeCloudAccessStatus,
   detectEmailDomainTypo,
+  findProjectRuleViolation,
   formatCloudSaveError,
   isValidCreatorEmail,
   normalizeCreatorEmail,
@@ -156,4 +157,89 @@ test('formatCloudSaveError distinguishes whitelist, page validation, allowlisted
     /Нет связи/
   );
   assert.match(formatCloudSaveError(new Error('Quota exceeded.')), /дневной лимит/);
+  assert.match(
+    formatCloudSaveError(new Error('PROJECT_RULE_VIOLATION: settings.sheetCount (целое 1..25)')),
+    /settings\.sheetCount/
+  );
+});
+
+test('findProjectRuleViolation catches schema mismatches mirroring firestore.rules', () => {
+  const validPayload = {
+    id: 'chapbook_my8if38f_e0a70836f0cb7779',
+    title: 'Тестовый сборник',
+    subtitle: 'Подзаголовок',
+    author: 'Автор',
+    ownerId: 'uid_abc123',
+    ownerName: 'Автор',
+    shareCode: 'INVITEONLY',
+    isShared: false,
+    updatedBy: 'uid_abc123',
+    createdAt: {},
+    updatedAt: {},
+    settings: {
+      formatId: 'a5-half',
+      sheetWidthMm: 210,
+      sheetHeightMm: 148,
+      sheetCount: 10,
+      marginTopMm: 13,
+      marginBottomMm: 14,
+      marginInnerMm: 13,
+      marginOuterMm: 10,
+      creepPerSheetMm: 0.2,
+      creepMode: 'trim-width',
+      bleedMm: 3,
+      showCropMarks: true,
+      showFoldLine: true,
+      showPageNumbers: true,
+      cutLineStyle: 'dotted',
+      cutLineWidthPt: 0.45,
+      cutLineGapPt: 0.9,
+      cutLineStyleVersion: 2,
+      cutLinesExtendToMargin: true,
+      printerMarginMm: 8,
+      nupUsePrinterMarginsAsPageMargins: false,
+      nupGapMm: 0,
+      nupStripMode: true,
+      nupLayoutMode: 'strip',
+      nupCopies: 2,
+      nupAnchor: 'center',
+      nupAnchorOffsetXMm: 0,
+      nupAnchorOffsetYMm: 0,
+      nupCutMode: 'shared-cut',
+      nupSharedCutInnerLine: false,
+      nupSharedCutOuterBleed: false,
+      resizeStrategy: 'reflow',
+      headerText: 'Тест',
+      footerText: '',
+      paperTint: '#FAF7F0',
+      defaultFont: 'Cormorant Garamond',
+      defaultFontSizePt: 10.5,
+      defaultLineHeight: 1.48,
+      defaultTextColor: '#1D1B18',
+    },
+  };
+
+  assert.equal(findProjectRuleViolation(validPayload, 'uid_abc123'), null);
+  assert.match(
+    findProjectRuleViolation({ ...validPayload, shareCode: 'BAD' }, 'uid_abc123') || '',
+    /shareCode/
+  );
+  assert.match(
+    findProjectRuleViolation({ ...validPayload, extraField: 1 }, 'uid_abc123') || '',
+    /extraField/
+  );
+  assert.match(
+    findProjectRuleViolation(
+      { ...validPayload, settings: { ...validPayload.settings, sheetCount: 10.5 } },
+      'uid_abc123'
+    ) || '',
+    /sheetCount/
+  );
+  assert.match(
+    findProjectRuleViolation(
+      { ...validPayload, settings: { ...validPayload.settings, paperTint: 'ivory' } },
+      'uid_abc123'
+    ) || '',
+    /paperTint/
+  );
 });
