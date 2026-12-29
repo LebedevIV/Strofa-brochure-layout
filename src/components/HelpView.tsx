@@ -644,6 +644,50 @@ export const HelpView: React.FC<HelpViewProps> = ({
                   </ul>
                 )}
 
+                {ch.table && (
+                  <div className="mt-5 rounded-xl border border-[#DDD9CE] dark:border-[#24242E] bg-[#FAF9F6] dark:bg-[#131318] overflow-hidden">
+                    {ch.table.caption && (
+                      <div className="px-4 py-2.5 text-xs font-medium text-[#5C5952] dark:text-[#9E9EAB] border-b border-[#E5E1D6] dark:border-[#22222B] bg-[#F3F0E8]/70 dark:bg-[#181820]">
+                        {ch.table.caption}
+                      </div>
+                    )}
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs leading-relaxed">
+                        <thead>
+                          <tr className="border-b border-[#E5E1D6] dark:border-[#22222B] text-[#6B6760] dark:text-[#9696A4]">
+                            {ch.table.headers.map((header, idx) => (
+                              <th key={idx} className="py-2.5 px-3.5 font-semibold whitespace-nowrap">
+                                {header}
+                              </th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {ch.table.rows.map((row, rowIdx) => (
+                            <tr
+                              key={rowIdx}
+                              className="border-b last:border-b-0 border-[#ECE8DE] dark:border-[#1E1E26] align-top"
+                            >
+                              {row.map((cell, cellIdx) => (
+                                <td
+                                  key={cellIdx}
+                                  className={`py-2 px-3.5 ${
+                                    cellIdx === 0 || cellIdx === 1
+                                      ? 'font-mono-tabular text-[11px] text-[#1D1B18] dark:text-[#ECECF2] whitespace-nowrap'
+                                      : 'text-[#34312C] dark:text-[#D0D0DA] min-w-[200px]'
+                                  }`}
+                                >
+                                  {cell}
+                                </td>
+                              ))}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+
                 {ch.diagramId && (
                   <div
                     className="mt-6 rounded-xl overflow-hidden border border-[#DDD9CE] dark:border-[#272732]"

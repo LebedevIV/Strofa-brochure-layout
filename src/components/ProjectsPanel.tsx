@@ -114,6 +114,7 @@ interface ProjectsPanelProps {
   onUpsertAllowedCreator?: (input: { email: string; enabled: boolean; note: string }) => Promise<AllowedCreatorEntry>;
   onDeleteAllowedCreator?: (email: string) => Promise<void>;
   onChangeCreationMode?: (mode: CloudCreationMode) => Promise<void>;
+  adminAccessFocusSeq?: number;
 }
 
 export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
@@ -169,6 +170,7 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
   onUpsertAllowedCreator,
   onDeleteAllowedCreator,
   onChangeCreationMode,
+  adminAccessFocusSeq = 0,
 }) => {
   const [newTitle, setNewTitle] = useState('');
   const [newAuthor, setNewAuthor] = useState('');
@@ -508,6 +510,7 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
           onChangeCreationMode && (
             <AdminAccessCard
               creationMode={cloudAccess.creationMode}
+              focusSeq={adminAccessFocusSeq}
               onListCreators={onListAllowedCreators}
               onUpsertCreator={onUpsertAllowedCreator}
               onDeleteCreator={onDeleteAllowedCreator}

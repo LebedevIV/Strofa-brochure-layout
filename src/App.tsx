@@ -484,6 +484,10 @@ function StudioApp() {
       isAllowlisted: false,
     })
   );
+  const [adminAccessFocusSeq, setAdminAccessFocusSeq] = useState<number>(0);
+  const isVerifiedAdmin = Boolean(
+    isCloudConfigured && user && !user.isAnonymous && user.emailVerified && cloudAccess.isAdmin
+  );
   const [cloudProjects, setCloudProjects] = useState<CloudProjectSummary[]>([]);
   const [loadingCloudList, setLoadingCloudList] = useState<boolean>(false);
   const [activeCloudId, setActiveCloudId] = useState<string | null>(null);
@@ -2831,6 +2835,13 @@ function StudioApp() {
           authReady={authReady}
           signingIn={signingIn}
           cloudConfigured={isCloudConfigured}
+          isAdmin={isVerifiedAdmin}
+          onOpenAdminAccess={() => {
+            setShowStartScreen(false);
+            setActiveTab('projects');
+            pushUrlHash('#projects');
+            setAdminAccessFocusSeq((n) => n + 1);
+          }}
           onSignIn={handleGoogleSignIn}
           onSignOut={handleSignOut}
           onCycleTheme={handleCycleTheme}
@@ -2945,6 +2956,11 @@ function StudioApp() {
             authReady={authReady}
             signingIn={signingIn}
             cloudConfigured={isCloudConfigured}
+            isAdmin={isVerifiedAdmin}
+            onOpenAdminAccess={() => {
+              openWorkspaceTab('projects');
+              setAdminAccessFocusSeq((n) => n + 1);
+            }}
             syncStatus={project.isCloud ? syncStatus : undefined}
             labelBreakpoint="lg"
             onSignIn={handleGoogleSignIn}
@@ -3397,6 +3413,7 @@ function StudioApp() {
             onUpsertAllowedCreator={handleUpsertAllowedCreator}
             onDeleteAllowedCreator={handleDeleteAllowedCreator}
             onChangeCreationMode={handleChangeCreationMode}
+            adminAccessFocusSeq={adminAccessFocusSeq}
             onCreateNewProject={(title, author, sheetCount) => {
               const fresh = createEmptyChapbookProject(
                 title,

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Cloud, LogIn, LogOut, UserRound } from 'lucide-react';
+import { Cloud, LogIn, LogOut, ShieldCheck, UserRound } from 'lucide-react';
 import type { User } from 'firebase/auth';
 
 export interface AccountMenuButtonProps {
@@ -15,6 +15,8 @@ export interface AccountMenuButtonProps {
   compactLabelOnMobile?: boolean;
   labelBreakpoint?: 'sm' | 'lg';
   cloudConfigured?: boolean;
+  isAdmin?: boolean;
+  onOpenAdminAccess?: () => void;
 }
 
 function getUserInitials(user: User): string {
@@ -55,6 +57,8 @@ export const AccountMenuButton: React.FC<AccountMenuButtonProps> = ({
   compactLabelOnMobile = true,
   labelBreakpoint = 'sm',
   cloudConfigured = true,
+  isAdmin = false,
+  onOpenAdminAccess,
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
@@ -184,7 +188,11 @@ export const AccountMenuButton: React.FC<AccountMenuButtonProps> = ({
               {fullName}
             </div>
             <div className="text-[11px] text-[#6B6760] dark:text-[#9696A2] truncate">
-              {user.isAnonymous ? 'Гостевой сеанс (без Google)' : 'Вход через Google'}
+              {user.isAnonymous
+                ? 'Гостевой сеанс (без Google)'
+                : isAdmin && user.emailVerified
+                  ? 'Вход через Google · Администратор'
+                  : 'Вход через Google'}
               {syncStatus ? ` · ${syncStatus}` : ''}
             </div>
           </div>
@@ -205,6 +213,21 @@ export const AccountMenuButton: React.FC<AccountMenuButtonProps> = ({
               </button>
             )}
 
+            {isAdmin && !user.isAnonymous && user.emailVerified && onOpenAdminAccess && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onOpenAdminAccess();
+                }}
+                className="w-full px-3 py-2 text-left flex items-center gap-2 text-[#2E2C28] dark:text-[#E4E4EA] hover:bg-[#EFECE4] dark:hover:bg-[#1F1F27] transition-colors cursor-pointer"
+              >
+                <ShieldCheck className="w-3.5 h-3.5 text-[#C85A32] shrink-0" />
+                <span>Управление доступом</span>
+              </button>
+            )}
+
             {user.isAnonymous && (
               <button
                 type="button"
@@ -219,6 +242,8 @@ export const AccountMenuButton: React.FC<AccountMenuButtonProps> = ({
                 <span>Войти через Google</span>
               </button>
             )}
+
+            <div className="my-1 border-t border-[#EAE6DC] dark:border-[#23232B]" />
 
             <button
               type="button"

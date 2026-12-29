@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Lock, Plus, RefreshCw, ShieldCheck, Trash2, Unlock } from 'lucide-react';
 import type {
   AllowedCreatorEntry,
@@ -12,6 +12,7 @@ interface AdminAccessCardProps {
   onUpsertCreator: (input: { email: string; enabled: boolean; note: string }) => Promise<AllowedCreatorEntry>;
   onDeleteCreator: (email: string) => Promise<void>;
   onChangeCreationMode: (mode: CloudCreationMode) => Promise<void>;
+  focusSeq?: number;
   onNotify?: (msg: string) => void;
   onError?: (msg: string) => void;
 }
@@ -22,9 +23,12 @@ export const AdminAccessCard: React.FC<AdminAccessCardProps> = ({
   onUpsertCreator,
   onDeleteCreator,
   onChangeCreationMode,
+  focusSeq = 0,
   onNotify,
   onError,
 }) => {
+  const sectionRef = useRef<HTMLElement | null>(null);
+  const [highlighted, setHighlighted] = useState(false);
   const [creators, setCreators] = useState<AllowedCreatorEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [busyKey, setBusyKey] = useState<string | null>(null);
@@ -32,6 +36,14 @@ export const AdminAccessCard: React.FC<AdminAccessCardProps> = ({
   const [emailInput, setEmailInput] = useState('');
   const [noteInput, setNoteInput] = useState('');
   const [localError, setLocalError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!focusSeq) return;
+    sectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    setHighlighted(true);
+    const timer = window.setTimeout(() => setHighlighted(false), 2000);
+    return () => window.clearTimeout(timer);
+  }, [focusSeq]);
 
   const loadList = useCallback(async () => {
     setLoading(true);
@@ -148,8 +160,14 @@ export const AdminAccessCard: React.FC<AdminAccessCardProps> = ({
 
   return (
     <section
+      id="admin-access-panel"
+      ref={sectionRef}
       aria-label="Управление доступом к облачной базе"
-      className="p-5 rounded-xl border border-[#C85A32]/35 dark:border-[#C85A32]/40 bg-white dark:bg-[#131317] space-y-4"
+      className={`scroll-mt-6 p-5 rounded-xl border bg-white dark:bg-[#131317] space-y-4 transition-all duration-300 ${
+        highlighted
+          ? 'border-[#C85A32] ring-2 ring-[#C85A32]/35'
+          : 'border-[#C85A32]/35 dark:border-[#C85A32]/40'
+      }`}
     >
       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
         <div className="space-y-1">

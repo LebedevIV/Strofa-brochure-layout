@@ -202,9 +202,15 @@ export const AgentApiHelpSection: React.FC<AgentApiHelpSectionProps> = ({
           </strong>{' '}
           никакого <code className="font-mono-tabular text-[11px]">eval</code> и открытого{' '}
           <code className="font-mono-tabular text-[11px]">postMessage(&apos;*&apos;)</code>; каждый
-          вызов проходит строгую проверку типов и диапазонов JSON Schema, все правки сборника
-          идут через историю Undo/Redo, а удаление облачных проектов и изменение прав доступа
-          намеренно исключены из API.
+          вызов проходит строгую проверку типов и диапазонов JSON Schema, все правки сборника идут
+          через историю Undo/Redo с учётом ролей соавторов
+          (<code className="font-mono-tabular text-[11px]">READ_ONLY</code> /{' '}
+          <code className="font-mono-tabular text-[11px]">FORBIDDEN_ROLE</code>), а вход/выход,
+          удаление облачных проектов, изменение ролей и управление белым списком администратора
+          (<code className="font-mono-tabular text-[11px]">admins</code> /{' '}
+          <code className="font-mono-tabular text-[11px]">appConfig/access</code> /{' '}
+          <code className="font-mono-tabular text-[11px]">allowedCreators</code>) намеренно
+          исключены из API.
         </p>
       </div>
 

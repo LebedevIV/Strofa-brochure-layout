@@ -122,6 +122,29 @@ export function buildHelpStandaloneHtml(params: {
             .join('\n')}</ul>`
         : '';
 
+      const tableHtml = ch.table
+        ? `<div class="help-table-wrap">
+            ${ch.table.caption ? `<div class="help-table-caption">${escapeHtml(ch.table.caption)}</div>` : ''}
+            <table class="help-table">
+              <thead><tr>${ch.table.headers
+                .map((h) => `<th>${escapeHtml(h)}</th>`)
+                .join('')}</tr></thead>
+              <tbody>${ch.table.rows
+                .map(
+                  (row) =>
+                    `<tr>${row
+                      .map((cell, ci) =>
+                        ci <= 1
+                          ? `<td class="mono">${escapeHtml(cell)}</td>`
+                          : `<td>${escapeHtml(cell)}</td>`
+                      )
+                      .join('')}</tr>`
+                )
+                .join('\n')}</tbody>
+            </table>
+          </div>`
+        : '';
+
       const tipHtml = ch.tip
         ? `<aside class="help-tip">
             <div class="tip-title">${escapeHtml(ch.tip.title)}</div>
@@ -136,6 +159,7 @@ export function buildHelpStandaloneHtml(params: {
         ${figureHtml}
         ${paragraphsHtml}
         ${bulletsHtml}
+        ${tableHtml}
         ${diagramHtml}
         ${tipHtml}
       </section>`;
@@ -387,6 +411,39 @@ export function buildHelpStandaloneHtml(params: {
       text-align: left;
       padding: 10px 12px;
       border-bottom: 1px solid var(--border);
+    }
+    .help-table-wrap {
+      margin-top: 16px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow-x: auto;
+      background: var(--surface);
+      break-inside: avoid;
+    }
+    .help-table-caption {
+      padding: 9px 12px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+      border-bottom: 1px solid var(--border);
+      background: var(--surface-alt);
+    }
+    .help-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.5px;
+    }
+    .help-table th, .help-table td {
+      text-align: left;
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    .help-table tr:last-child td { border-bottom: none; }
+    .help-table td.mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      white-space: nowrap;
     }
     kbd {
       display: inline-block;
@@ -888,6 +945,86 @@ export async function exportHelpToPdf(
         cursorY += 8;
       }
       cursorY += 8;
+    }
+
+    // Optional reference table (e.g. Firebase env var mapping)
+    if (ch.table && ch.table.headers.length > 0 && ch.table.rows.length > 0) {
+      const colCount = ch.table.headers.length;
+      const colWidths =
+        colCount === 3
+          ? [Math.round(contentW * 0.41), Math.round(contentW * 0.22), contentW - Math.round(contentW * 0.63)]
+          : ch.table.headers.map(() => Math.floor(contentW / colCount));
+      const padX = 12;
+      const lineStep = Math.round(4.1 * pxPerMm);
+
+      if (ch.table.caption) {
+        ctx.font = `600 ${Math.round(3.1 * pxPerMm)}px 'Manrope', sans-serif`;
+        const capLines = wrapCanvasLines(ctx, ch.table.caption, contentW - padX * 2);
+        ensureSpace(capLines.length * lineStep + 48);
+        ctx.fillStyle = '#5C5952';
+        for (const cl of capLines) {
+          ctx.fillText(cl, marginX, cursorY);
+          cursorY += lineStep;
+        }
+        cursorY += 8;
+      }
+
+      // Header row
+      const drawTableHeader = () => {
+        const hdrH = Math.round(8.2 * pxPerMm);
+        ctx.fillStyle = '#EFECE3';
+        ctx.strokeStyle = '#D8D3C6';
+        ctx.lineWidth = 1.2;
+        ctx.fillRect(marginX, cursorY, contentW, hdrH);
+        ctx.strokeRect(marginX, cursorY, contentW, hdrH);
+        ctx.fillStyle = '#171717';
+        ctx.font = `700 ${Math.round(2.75 * pxPerMm)}px 'Manrope', sans-serif`;
+        let hx = marginX;
+        for (let ci = 0; ci < colCount; ci++) {
+          ctx.fillText(ch.table!.headers[ci], hx + padX, cursorY + Math.round(hdrH * 0.64));
+          hx += colWidths[ci];
+        }
+        cursorY += hdrH;
+      };
+
+      ensureSpace(96);
+      drawTableHeader();
+
+      for (const row of ch.table.rows) {
+        const wrappedCells = row.map((cell, ci) => {
+          ctx.font =
+            ci <= 1
+              ? `500 ${Math.round(2.35 * pxPerMm)}px monospace`
+              : `400 ${Math.round(2.65 * pxPerMm)}px 'Manrope', sans-serif`;
+          return wrapCanvasLines(ctx, cell, Math.max(40, colWidths[ci] - padX * 2));
+        });
+        const maxLines = Math.max(1, ...wrappedCells.map((lines) => lines.length));
+        const rowH = maxLines * Math.round(3.75 * pxPerMm) + 18;
+        ensureSpace(rowH + 12);
+
+        ctx.fillStyle = '#FAF9F6';
+        ctx.strokeStyle = '#E2DDD0';
+        ctx.lineWidth = 1;
+        ctx.fillRect(marginX, cursorY, contentW, rowH);
+        ctx.strokeRect(marginX, cursorY, contentW, rowH);
+
+        let rx = marginX;
+        for (let ci = 0; ci < colCount; ci++) {
+          ctx.fillStyle = ci <= 1 ? '#1D1B18' : '#34312C';
+          ctx.font =
+            ci <= 1
+              ? `500 ${Math.round(2.35 * pxPerMm)}px monospace`
+              : `400 ${Math.round(2.65 * pxPerMm)}px 'Manrope', sans-serif`;
+          let ry = cursorY + 26;
+          for (const line of wrappedCells[ci] ?? []) {
+            ctx.fillText(line, rx + padX, ry);
+            ry += Math.round(3.75 * pxPerMm);
+          }
+          rx += colWidths[ci];
+        }
+        cursorY += rowH;
+      }
+      cursorY += 20;
     }
 
     // Vector Technical Diagram
