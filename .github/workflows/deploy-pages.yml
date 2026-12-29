@@ -19,6 +19,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -52,6 +53,7 @@ jobs:
         uses: actions/upload-pages-artifact@v3
         with:
           path: docs
+          retention-days: 1
 
   deploy:
     environment:
@@ -63,3 +65,50 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+
+  cleanup:
+    runs-on: ubuntu-latest
+    needs: deploy
+    if: always()
+    continue-on-error: true
+    permissions:
+      actions: write
+    steps:
+      - name: Prune old workflow runs (keep max 5 completed, max 7 days)
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const MAX_KEEP = 5;
+            const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+            const cutoff = Date.now() - MAX_AGE_MS;
+
+            const { data } = await github.rest.actions.listWorkflowRuns({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              workflow_id: 'deploy-pages.yml',
+              per_page: 100,
+            });
+
+            const completed = data.workflow_runs
+              .filter((r) => r.status === 'completed' && r.id !== context.runId)
+              .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+
+            let deleted = 0;
+            for (let i = 0; i < completed.length; i += 1) {
+              const run = completed[i];
+              const isOlderThanLimit = new Date(run.created_at).getTime() < cutoff;
+              const exceedsKeepCount = i >= MAX_KEEP;
+              if (isOlderThanLimit || exceedsKeepCount) {
+                try {
+                  await github.rest.actions.deleteWorkflowRun({
+                    owner: context.repo.owner,
+                    repo: context.repo.repo,
+                    run_id: run.id,
+                  });
+                  deleted += 1;
+                } catch (err) {
+                  core.warning(`Could not delete run ${run.id}: ${err.message}`);
+                }
+              }
+            }
+            core.info(`Pruned ${deleted} old workflow run(s). Kept up to ${MAX_KEEP} within 7 days.`);
