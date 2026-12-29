@@ -39,6 +39,7 @@ import { AccountMenuButton } from './components/AccountMenuButton';
 import { ThemeCycleButton } from './components/ThemeCycleButton';
 import type { UserDefaultsController } from './components/DefaultSettingControl';
 import { UserDefaultsModal } from './components/UserDefaultsModal';
+import { ensureFontsForProject } from './utils/fontLoader';
 import {
   ManuscriptView,
   type ManuscriptExternalAction,
@@ -410,6 +411,10 @@ function StudioApp() {
   useEffect(() => {
     void registerOfflineBrowserFonts();
   }, []);
+
+  useEffect(() => {
+    ensureFontsForProject(project);
+  }, [project]);
 
   useEffect(() => {
     let active = true;

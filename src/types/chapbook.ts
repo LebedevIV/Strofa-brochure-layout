@@ -116,25 +116,88 @@ export const PAPER_FORMATS: PaperFormatPreset[] = [
   },
 ];
 
+export type FontCategory =
+  | 'Антиква'
+  | 'Гротеск'
+  | 'Акцидентный'
+  | 'Рукописный'
+  | 'Моноширинный';
+
+export const FONT_CATEGORIES: readonly FontCategory[] = [
+  'Антиква',
+  'Гротеск',
+  'Акцидентный',
+  'Рукописный',
+  'Моноширинный',
+] as const;
+
 export interface FontOption {
   id: string;
   name: string;
-  category: 'Антиква' | 'Гротеск' | 'Рукописный' | 'Моноширинный';
+  category: FontCategory;
   cssFamily: string;
+  note?: string;
+  isCore?: boolean;
 }
 
 export const CHAPBOOK_FONTS: FontOption[] = [
-  { id: 'Cormorant Garamond', name: 'Cormorant Garamond', category: 'Антиква', cssFamily: "'Cormorant Garamond', 'StrofaSerif', Georgia, serif" },
-  { id: 'Playfair Display', name: 'Playfair Display', category: 'Антиква', cssFamily: "'Playfair Display', 'StrofaSerif', Georgia, serif" },
-  { id: 'EB Garamond', name: 'EB Garamond', category: 'Антиква', cssFamily: "'EB Garamond', 'StrofaSerif', Georgia, serif" },
-  { id: 'Lora', name: 'Lora', category: 'Антиква', cssFamily: "'Lora', 'StrofaSerif', Georgia, serif" },
-  { id: 'Literata', name: 'Literata', category: 'Антиква', cssFamily: "'Literata', 'StrofaSerif', Georgia, serif" },
-  { id: 'PT Serif', name: 'PT Serif', category: 'Антиква', cssFamily: "'PT Serif', 'StrofaSerif', Georgia, serif" },
-  { id: 'Manrope', name: 'Manrope', category: 'Гротеск', cssFamily: "'Manrope', 'StrofaSans', sans-serif" },
-  { id: 'Caveat', name: 'Caveat', category: 'Рукописный', cssFamily: "'Caveat', 'StrofaSerif', cursive" },
-  { id: 'Marck Script', name: 'Marck Script', category: 'Рукописный', cssFamily: "'Marck Script', 'StrofaSerif', cursive" },
-  { id: 'Bad Script', name: 'Bad Script', category: 'Рукописный', cssFamily: "'Bad Script', 'StrofaSerif', cursive" },
-  { id: 'JetBrains Mono', name: 'JetBrains Mono', category: 'Моноширинный', cssFamily: "'JetBrains Mono', 'StrofaSans', monospace" },
+  // Антиква (книжные и поэтические шрифты — 15)
+  { id: 'Cormorant Garamond', name: 'Cormorant Garamond', category: 'Антиква', cssFamily: "'Cormorant Garamond', 'StrofaSerif', Georgia, serif", note: 'Поэтическая классика', isCore: true },
+  { id: 'EB Garamond', name: 'EB Garamond', category: 'Антиква', cssFamily: "'EB Garamond', 'StrofaSerif', Georgia, serif", note: 'Старостильная книжная', isCore: true },
+  { id: 'Lora', name: 'Lora', category: 'Антиква', cssFamily: "'Lora', 'StrofaSerif', Georgia, serif", note: 'Мягкая современная', isCore: true },
+  { id: 'Literata', name: 'Literata', category: 'Антиква', cssFamily: "'Literata', 'StrofaSerif', Georgia, serif", note: 'Книжная для чтения', isCore: true },
+  { id: 'PT Serif', name: 'PT Serif', category: 'Антиква', cssFamily: "'PT Serif', 'StrofaSerif', Georgia, serif", note: 'Универсальная русская', isCore: true },
+  { id: 'Playfair Display', name: 'Playfair Display', category: 'Антиква', cssFamily: "'Playfair Display', 'StrofaSerif', Georgia, serif", note: 'Контрастная титульная', isCore: true },
+  { id: 'Spectral', name: 'Spectral', category: 'Антиква', cssFamily: "'Spectral', 'StrofaSerif', Georgia, serif", note: 'Утончённая книжная' },
+  { id: 'Old Standard TT', name: 'Old Standard TT', category: 'Антиква', cssFamily: "'Old Standard TT', 'StrofaSerif', Georgia, serif", note: 'Традиция XIX века' },
+  { id: 'Cormorant Infant', name: 'Cormorant Infant', category: 'Антиква', cssFamily: "'Cormorant Infant', 'StrofaSerif', Georgia, serif", note: 'Изящные строчные' },
+  { id: 'Alegreya', name: 'Alegreya', category: 'Антиква', cssFamily: "'Alegreya', 'StrofaSerif', Georgia, serif", note: 'Ритмичная литературная' },
+  { id: 'Vollkorn', name: 'Vollkorn', category: 'Антиква', cssFamily: "'Vollkorn', 'StrofaSerif', Georgia, serif", note: 'Тёплая плотная антиква' },
+  { id: 'Merriweather', name: 'Merriweather', category: 'Антиква', cssFamily: "'Merriweather', 'StrofaSerif', Georgia, serif", note: 'Плотная журнальная' },
+  { id: 'Philosopher', name: 'Philosopher', category: 'Антиква', cssFamily: "'Philosopher', 'StrofaSerif', Georgia, serif", note: 'Гуманистичная мягкая' },
+  { id: 'Bitter', name: 'Bitter', category: 'Антиква', cssFamily: "'Bitter', 'StrofaSerif', Georgia, serif", note: 'Брусковая чёткая' },
+  { id: 'Ledger', name: 'Ledger', category: 'Антиква', cssFamily: "'Ledger', 'StrofaSerif', Georgia, serif", note: 'Газетно-книжная' },
+
+  // Гротеск (современные шрифты без засечек — 9)
+  { id: 'Manrope', name: 'Manrope', category: 'Гротеск', cssFamily: "'Manrope', 'StrofaSans', sans-serif", note: 'Чистый современный', isCore: true },
+  { id: 'Inter', name: 'Inter', category: 'Гротеск', cssFamily: "'Inter', 'StrofaSans', sans-serif", note: 'Нейтральный строгий' },
+  { id: 'PT Sans', name: 'PT Sans', category: 'Гротеск', cssFamily: "'PT Sans', 'StrofaSans', sans-serif", note: 'Гуманистический русский' },
+  { id: 'Source Sans 3', name: 'Source Sans 3', category: 'Гротеск', cssFamily: "'Source Sans 3', 'StrofaSans', sans-serif", note: 'Лёгкий для подписей' },
+  { id: 'Golos Text', name: 'Golos Text', category: 'Гротеск', cssFamily: "'Golos Text', 'StrofaSans', sans-serif", note: 'Русский журнальный' },
+  { id: 'Tenor Sans', name: 'Tenor Sans', category: 'Гротеск', cssFamily: "'Tenor Sans', 'StrofaSans', sans-serif", note: 'Элегантный для обложек' },
+  { id: 'Rubik', name: 'Rubik', category: 'Гротеск', cssFamily: "'Rubik', 'StrofaSans', sans-serif", note: 'Мягкие скругления' },
+  { id: 'Montserrat', name: 'Montserrat', category: 'Гротеск', cssFamily: "'Montserrat', 'StrofaSans', sans-serif", note: 'Геометричный чёткий' },
+  { id: 'Oswald', name: 'Oswald', category: 'Гротеск', cssFamily: "'Oswald', 'StrofaSans', sans-serif", note: 'Узкий плакатный' },
+
+  // Акцидентный (обложки, титулы, эпохи и характер — 11)
+  { id: 'Prata', name: 'Prata', category: 'Акцидентный', cssFamily: "'Prata', 'StrofaSerif', Georgia, serif", note: 'Аристократичный титул' },
+  { id: 'Yeseva One', name: 'Yeseva One', category: 'Акцидентный', cssFamily: "'Yeseva One', 'StrofaSerif', Georgia, serif", note: 'Выразительный заголовок' },
+  { id: 'Oranienbaum', name: 'Oranienbaum', category: 'Акцидентный', cssFamily: "'Oranienbaum', 'StrofaSerif', Georgia, serif", note: 'Русский неоклассицизм' },
+  { id: 'Forum', name: 'Forum', category: 'Акцидентный', cssFamily: "'Forum', 'StrofaSerif', Georgia, serif", note: 'Античные пропорции' },
+  { id: 'Alice', name: 'Alice', category: 'Акцидентный', cssFamily: "'Alice', 'StrofaSerif', Georgia, serif", note: 'Сказочная книга' },
+  { id: 'Poiret One', name: 'Poiret One', category: 'Акцидентный', cssFamily: "'Poiret One', 'StrofaSans', sans-serif", note: 'Серебряный век / ар-деко' },
+  { id: 'El Messiri', name: 'El Messiri', category: 'Акцидентный', cssFamily: "'El Messiri', 'StrofaSerif', sans-serif", note: 'Восточный изящный' },
+  { id: 'Kurale', name: 'Kurale', category: 'Акцидентный', cssFamily: "'Kurale', 'StrofaSerif', serif", note: 'Мягкая каллиграфичность' },
+  { id: 'Kelly Slab', name: 'Kelly Slab', category: 'Акцидентный', cssFamily: "'Kelly Slab', 'StrofaSans', serif", note: 'Конструктивизм / авангард' },
+  { id: 'Lobster', name: 'Lobster', category: 'Акцидентный', cssFamily: "'Lobster', 'StrofaSerif', cursive", note: 'Винтажный акцент' },
+  { id: 'Pacifico', name: 'Pacifico', category: 'Акцидентный', cssFamily: "'Pacifico', 'StrofaSerif', cursive", note: 'Ретро-росчерк' },
+
+  // Рукописный (автографы, дневники, посвящения — 8)
+  { id: 'Caveat', name: 'Caveat', category: 'Рукописный', cssFamily: "'Caveat', 'StrofaSerif', cursive", note: 'Живой почерк пером', isCore: true },
+  { id: 'Marck Script', name: 'Marck Script', category: 'Рукописный', cssFamily: "'Marck Script', 'StrofaSerif', cursive", note: 'Тонкая каллиграфия', isCore: true },
+  { id: 'Bad Script', name: 'Bad Script', category: 'Рукописный', cssFamily: "'Bad Script', 'StrofaSerif', cursive", note: 'Дневниковая запись', isCore: true },
+  { id: 'Neucha', name: 'Neucha', category: 'Рукописный', cssFamily: "'Neucha', 'StrofaSans', cursive", note: 'Карандаш в тетради' },
+  { id: 'Comforter', name: 'Comforter', category: 'Рукописный', cssFamily: "'Comforter', 'StrofaSerif', cursive", note: 'Экспрессивная кисть' },
+  { id: 'Shantell Sans', name: 'Shantell Sans', category: 'Рукописный', cssFamily: "'Shantell Sans', 'StrofaSans', cursive", note: 'Тёплый маркер' },
+  { id: 'Pangolin', name: 'Pangolin', category: 'Рукописный', cssFamily: "'Pangolin', 'StrofaSans', cursive", note: 'Лёгкий рукописный' },
+  { id: 'Amatic SC', name: 'Amatic SC', category: 'Рукописный', cssFamily: "'Amatic SC', 'StrofaSans', cursive", note: 'Узкий авторский лист' },
+
+  // Моноширинный (самиздат, пишущая машинка — 5)
+  { id: 'JetBrains Mono', name: 'JetBrains Mono', category: 'Моноширинный', cssFamily: "'JetBrains Mono', 'StrofaSans', monospace", note: 'Чёткий современный', isCore: true },
+  { id: 'IBM Plex Mono', name: 'IBM Plex Mono', category: 'Моноширинный', cssFamily: "'IBM Plex Mono', 'StrofaSans', monospace", note: 'Строгая машинопись' },
+  { id: 'PT Mono', name: 'PT Mono', category: 'Моноширинный', cssFamily: "'PT Mono', 'StrofaSans', monospace", note: 'Классический самиздат' },
+  { id: 'Source Code Pro', name: 'Source Code Pro', category: 'Моноширинный', cssFamily: "'Source Code Pro', 'StrofaSans', monospace", note: 'Чистый геометричный' },
+  { id: 'Roboto Mono', name: 'Roboto Mono', category: 'Моноширинный', cssFamily: "'Roboto Mono', 'StrofaSans', monospace", note: 'Ровный компактный' },
 ];
 
 export interface PaperTintPreset {

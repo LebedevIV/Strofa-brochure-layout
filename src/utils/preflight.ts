@@ -1,9 +1,10 @@
-import type {
-  BookletSettings,
-  ChapbookPage,
-  ChapbookProject,
-  PageIllustration,
-  PdfExportOptions,
+import {
+  CHAPBOOK_FONTS,
+  type BookletSettings,
+  type ChapbookPage,
+  type ChapbookProject,
+  type PageIllustration,
+  type PdfExportOptions,
 } from '../types/chapbook';
 import { computePrintGeometry, resolvePageMargins, resolvePageStyle } from './imposition';
 
@@ -160,7 +161,13 @@ function estimateWrappedLineCount(text: string, fontSizePt: number, maxWidthMm: 
   return lines;
 }
 
-const SCRIPT_OR_DECORATIVE_FONTS = new Set(['Caveat', 'Marck Script', 'Bad Script']);
+const SCRIPT_OR_DECORATIVE_FONTS = new Set([
+  ...CHAPBOOK_FONTS.filter((f) => f.category === 'Рукописный').map((f) => f.id),
+  'Lobster',
+  'Pacifico',
+  'Poiret One',
+  'Kelly Slab',
+]);
 
 /**
  * Pure prepress preflight validator run prior to PDF export.

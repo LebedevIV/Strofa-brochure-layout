@@ -1,4 +1,5 @@
 import type { jsPDF } from 'jspdf';
+import { CHAPBOOK_FONTS } from '../types/chapbook';
 
 export interface VectorFontBundle {
   serifRegular: string;
@@ -158,6 +159,16 @@ export function resolveVectorPdfFontName(fontFamily: string): {
   pdfFont: 'BookSerif' | 'BookSans';
   preferItalicBody: boolean;
 } {
+  const meta = CHAPBOOK_FONTS.find((f) => f.id === fontFamily);
+  if (meta) {
+    if (meta.category === 'Гротеск' || meta.category === 'Моноширинный') {
+      return { pdfFont: 'BookSans', preferItalicBody: false };
+    }
+    if (meta.category === 'Рукописный') {
+      return { pdfFont: 'BookSerif', preferItalicBody: true };
+    }
+    return { pdfFont: 'BookSerif', preferItalicBody: false };
+  }
   if (fontFamily === 'Manrope' || fontFamily === 'JetBrains Mono') {
     return { pdfFont: 'BookSans', preferItalicBody: false };
   }

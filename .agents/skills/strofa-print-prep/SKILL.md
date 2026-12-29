@@ -18,8 +18,8 @@ Use this skill to move a finished chapbook safely from screen layout to double-s
    - If `sync.state === "conflict"`, warn the human to resolve the per-page conflict banner before printing (a local safety auto-snapshot is already saved).
    - If `sync.state === "pending"` or `"offline"`, inform the human that the export reflects the local `IndexedDB` mirror and cloud sync will resume when online.
 2. Call `run_preflight` for the target engine:
-   - `"vector"` (default, sharpest Cyrillic TTF text, compact files) — note if handwritten web fonts are used on any page (vector mode substitutes Liberation Serif Italic).
-   - `"raster"` (300/450/600 DPI) when 100% pixel-identical handwritten or display webfonts are required.
+   - `"vector"` (default, sharpest Cyrillic TTF text, compact files) — maps all 48 catalog fonts by category (`Гротеск`/`Моноширинный` → Liberation Sans; `Антиква`/`Акцидентный` → Liberation Serif; `Рукописный` → Liberation Serif Italic).
+   - `"raster"` (300/450/600 DPI) when 100% pixel-identical handwritten, calligraphic, or expressive display webfonts (`Caveat`, `Marck Script`, `Neucha`, `Comforter`, `Amatic SC`, `Lobster`, `Pacifico`, `Poiret One`, `Old Standard TT`, etc.) are required.
 3. Call `get_imposition_plan` with `{ includeBleed: true }` to confirm:
    - Saddle-stitch sheet order, centerfold, and creep offsets (default **Model 2 `trim-width`** narrows inner spreads instead of shifting text; resize default is **`reflow`**; live mm margins also appear in the editor's **«Поля и вылет»** mode).
    - How many spreads fit per landscape A4 sheet (`a4DuplexPlan`: A9 = 9/A4, A8 = 4/A4, A7 = 2/A4 rotated 90°, A6 = 1/A4 centered).

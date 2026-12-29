@@ -293,8 +293,11 @@ export function sanitizeGlobalDefaults(raw: unknown): GlobalBookletDefaults {
   }
   if (typeof src.footerText === 'string') out.footerText = src.footerText.slice(0, 120);
   if (isValidHexColor(src.paperTint)) out.paperTint = src.paperTint;
-  if (typeof src.defaultFont === 'string' && src.defaultFont.trim().length > 0) {
-    out.defaultFont = src.defaultFont.trim().slice(0, 64);
+  if (typeof src.defaultFont === 'string') {
+    const trimmedFont = src.defaultFont.trim().slice(0, 64);
+    if (/^[A-Za-z0-9][A-Za-z0-9 -]{0,63}$/.test(trimmedFont)) {
+      out.defaultFont = trimmedFont;
+    }
   }
   const lh = numInRange(src.defaultLineHeight, 1.0, 3.0, 2);
   if (lh !== undefined) out.defaultLineHeight = lh;

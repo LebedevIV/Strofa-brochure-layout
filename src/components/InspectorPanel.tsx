@@ -10,7 +10,6 @@ import {
   Type,
 } from 'lucide-react';
 import {
-  CHAPBOOK_FONTS,
   PAPER_TINTS,
   type BookletSettings,
   type ChapbookPage,
@@ -32,6 +31,7 @@ import {
   DefaultSettingControl,
   type UserDefaultsController,
 } from './DefaultSettingControl';
+import { FontPicker } from './FontPicker';
 import {
   FACTORY_BOOKLET_DEFAULTS,
   getFactorySettingsForFormat,
@@ -434,19 +434,13 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 >
                   Шрифт
                 </label>
-                <select
+                <FontPicker
                   id="page-font-select"
                   value={resolved.fontFamily}
-                  onChange={(e) => updateStyle({ fontFamily: e.target.value })}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#DDD9CE] dark:border-[#2B2B34] bg-white dark:bg-[#1A1A20] text-[#171717] dark:text-[#EDEDEA] focus:outline-none focus:border-[#C85A32]"
-                  style={{ fontFamily: resolved.cssFontFamily }}
-                >
-                  {CHAPBOOK_FONTS.map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {f.name} ({f.category})
-                    </option>
-                  ))}
-                </select>
+                  onChange={(fontId) => updateStyle({ fontFamily: fontId })}
+                  sampleText={activePage.title || activePage.body.split('\n').find((l) => l.trim()) || ''}
+                  ariaLabel="Шрифт страницы"
+                />
               </div>
 
               {/* Font size & Title size */}
@@ -1126,18 +1120,14 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                     />
                   )}
                 </div>
-                <select
+                <FontPicker
                   id="global-font-select"
                   value={settings.defaultFont}
-                  onChange={(e) => onUpdateSettings({ defaultFont: e.target.value })}
-                  className="w-full px-3 py-2 text-xs rounded-lg border border-[#DDD9CE] dark:border-[#2B2B34] bg-white dark:bg-[#1A1A20]"
-                >
-                  {CHAPBOOK_FONTS.map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {f.name} ({f.category})
-                    </option>
-                  ))}
-                </select>
+                  onChange={(fontId) => onUpdateSettings({ defaultFont: fontId })}
+                  sampleText={activePage.title || activePage.body.split('\n').find((l) => l.trim()) || ''}
+                  compact
+                  ariaLabel="Основной шрифт книги"
+                />
               </div>
 
               {/* Global Font Size (per-format) & Line Height (global) */}

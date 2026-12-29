@@ -16,6 +16,12 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
+    function isVerifiedGoogle() {
+      return isVerified()
+        && ('firebase' in request.auth.token)
+        && request.auth.token.firebase.sign_in_provider == 'google.com';
+    }
+
     function isValidEmailKey(email) {
       return email is string
         && email.size() >= 5
@@ -84,6 +90,13 @@ service cloud.firestore {
 
     function isValidHexColor(color) {
       return color is string && color.size() >= 4 && color.size() <= 16 && color.matches('^#[0-9a-fA-F]{3,8}$');
+    }
+
+    function isValidFontName(name) {
+      return name is string
+        && name.size() >= 1
+        && name.size() <= 64
+        && name.matches('^[A-Za-z0-9][A-Za-z0-9 \\-]{0,63}$');
     }
 
     function roleRank(role) {
@@ -440,16 +453,18 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    function isValidFormatGeometryMap(f) {
+    function isValidFormatGeometryMapBounded(f, maxW, maxH) {
       return f is map
         && f.keys().hasOnly([
           'marginTopMm', 'marginBottomMm', 'marginInnerMm', 'marginOuterMm',
           'defaultFontSizePt', 'bleedMm'
         ])
-        && (!('marginTopMm' in f) || (f.marginTopMm is number && f.marginTopMm >= 0 && f.marginTopMm <= 60))
-        && (!('marginBottomMm' in f) || (f.marginBottomMm is number && f.marginBottomMm >= 0 && f.marginBottomMm <= 60))
-        && (!('marginInnerMm' in f) || (f.marginInnerMm is number && f.marginInnerMm >= 0 && f.marginInnerMm <= 60))
-        && (!('marginOuterMm' in f) || (f.marginOuterMm is number && f.marginOuterMm >= 0 && f.marginOuterMm <= 60))
+        && (!('marginTopMm' in f) || (f.marginTopMm is number && f.marginTopMm >= 0 && f.marginTopMm <= 60 && f.marginTopMm <= maxH))
+        && (!('marginBottomMm' in f) || (f.marginBottomMm is number && f.marginBottomMm >= 0 && f.marginBottomMm <= 60 && f.marginBottomMm <= maxH))
+        && (!('marginInnerMm' in f) || (f.marginInnerMm is number && f.marginInnerMm >= 0 && f.marginInnerMm <= 60 && f.marginInnerMm <= maxW))
+        && (!('marginOuterMm' in f) || (f.marginOuterMm is number && f.marginOuterMm >= 0 && f.marginOuterMm <= 60 && f.marginOuterMm <= maxW))
+        && (!('marginInnerMm' in f) || !('marginOuterMm' in f) || (f.marginInnerMm + f.marginOuterMm <= maxW))
+        && (!('marginTopMm' in f) || !('marginBottomMm' in f) || (f.marginTopMm + f.marginBottomMm <= maxH))
         && (!('defaultFontSizePt' in f) || (f.defaultFontSizePt is number && f.defaultFontSizePt >= 3.5 && f.defaultFontSizePt <= 36))
         && (!('bleedMm' in f) || (f.bleedMm is number && f.bleedMm >= 0 && f.bleedMm <= 15));
     }
@@ -460,14 +475,14 @@ service cloud.firestore {
           'a5-half', 'a4-half', 'a6-half', 'a7-half',
           'a8-half', 'b5-half', 'letter-half', 'custom'
         ])
-        && (!('a5-half' in bf) || isValidFormatGeometryMap(bf['a5-half']))
-        && (!('a4-half' in bf) || isValidFormatGeometryMap(bf['a4-half']))
-        && (!('a6-half' in bf) || isValidFormatGeometryMap(bf['a6-half']))
-        && (!('a7-half' in bf) || isValidFormatGeometryMap(bf['a7-half']))
-        && (!('a8-half' in bf) || isValidFormatGeometryMap(bf['a8-half']))
-        && (!('b5-half' in bf) || isValidFormatGeometryMap(bf['b5-half']))
-        && (!('letter-half' in bf) || isValidFormatGeometryMap(bf['letter-half']))
-        && (!('custom' in bf) || isValidFormatGeometryMap(bf['custom']));
+        && (!('a5-half' in bf) || isValidFormatGeometryMapBounded(bf['a5-half'], 95, 138))
+        && (!('a4-half' in bf) || isValidFormatGeometryMapBounded(bf['a4-half'], 120, 120))
+        && (!('a6-half' in bf) || isValidFormatGeometryMapBounded(bf['a6-half'], 68, 96))
+        && (!('a7-half' in bf) || isValidFormatGeometryMapBounded(bf['a7-half'], 48, 68))
+        && (!('a8-half' in bf) || isValidFormatGeometryMapBounded(bf['a8-half'], 34, 48))
+        && (!('b5-half' in bf) || isValidFormatGeometryMapBounded(bf['b5-half'], 115, 120))
+        && (!('letter-half' in bf) || isValidFormatGeometryMapBounded(bf['letter-half'], 120, 120))
+        && (!('custom' in bf) || isValidFormatGeometryMapBounded(bf['custom'], 120, 120));
     }
 
     function isValidGlobalDefaultsMap(g) {
@@ -510,7 +525,7 @@ service cloud.firestore {
         && (!('resizeStrategy' in g) || (g.resizeStrategy in ['pad-margins', 'reflow']))
         && (!('footerText' in g) || (g.footerText is string && g.footerText.size() <= 120))
         && (!('paperTint' in g) || isValidHexColor(g.paperTint))
-        && (!('defaultFont' in g) || (g.defaultFont is string && g.defaultFont.size() >= 1 && g.defaultFont.size() <= 64))
+        && (!('defaultFont' in g) || isValidFontName(g.defaultFont))
         && (!('defaultLineHeight' in g) || (g.defaultLineHeight is number && g.defaultLineHeight >= 1.0 && g.defaultLineHeight <= 3.0))
         && (!('defaultTextColor' in g) || isValidHexColor(g.defaultTextColor));
     }
@@ -899,29 +914,30 @@ service cloud.firestore {
     match /users/{userId}/preferences/{prefId} {
       allow list: if false;
 
-      allow get: if isVerified()
+      allow get: if isVerifiedGoogle()
         && isValidId(userId)
         && prefId == 'defaults'
         && request.auth.uid == userId;
 
-      allow create: if isVerified()
+      allow create: if isVerifiedGoogle()
         && isValidId(userId)
         && prefId == 'defaults'
         && request.auth.uid == userId
         && isValidUserDefaults(incoming())
         && incoming().updatedAt == request.time;
 
-      allow update: if isVerified()
+      allow update: if isVerifiedGoogle()
         && isValidId(userId)
         && prefId == 'defaults'
         && request.auth.uid == userId
         && isValidUserDefaults(incoming())
+        && incoming().version == existing().version
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'version', 'global', 'byFormat', 'duplex', 'updatedAt'
+          'global', 'byFormat', 'duplex', 'updatedAt'
         ]);
 
-      allow delete: if isVerified()
+      allow delete: if isVerifiedGoogle()
         && isValidId(userId)
         && prefId == 'defaults'
         && request.auth.uid == userId;

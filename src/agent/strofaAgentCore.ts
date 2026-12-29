@@ -337,7 +337,12 @@ export function createStrofaAgentController(host: StrofaAgentHost): StrofaAgentC
                 recommendedFontSizePt: f.recommendedFontSizePt,
                 recommendedBleedMm: f.recommendedBleedMm,
               })),
-              fonts: CHAPBOOK_FONTS.map((f) => ({ id: f.id, category: f.category })),
+              fonts: CHAPBOOK_FONTS.map((f) => ({
+                id: f.id,
+                category: f.category,
+                ...(f.note ? { note: f.note } : {}),
+                isCore: Boolean(f.isCore),
+              })),
               paperTints: PAPER_TINTS,
             },
           };
