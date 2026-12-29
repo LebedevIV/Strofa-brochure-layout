@@ -142,6 +142,21 @@ export function subscribeToAuthState(callback: (user: User | null) => void): () 
   return onAuthStateChanged(auth, callback);
 }
 
+/**
+ * Returns the Firebase ID token for the currently signed-in verified Google user
+ * (never returns a token for anonymous guests or signed-out sessions).
+ */
+export async function getCurrentUserIdToken(forceRefresh = false): Promise<string | null> {
+  if (!app || !auth) return null;
+  const user = auth.currentUser;
+  if (!user || user.isAnonymous || !user.emailVerified) return null;
+  try {
+    return await user.getIdToken(forceRefresh);
+  } catch {
+    return null;
+  }
+}
+
 export enum OperationType {
   CREATE = 'create',
   UPDATE = 'update',

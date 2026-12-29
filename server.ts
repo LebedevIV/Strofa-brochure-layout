@@ -4,12 +4,118 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI } from '@google/genai';
+import {
+  AiAccessCheckUnavailableError,
+  AiAuthError,
+  DailyQuotaTracker,
+  createAiAccessChecker,
+  createGoogleCertProvider,
+  extractBearerToken,
+  loadServerFirebaseConfig,
+  parseDailyLimit,
+  verifyFirebaseIdToken,
+  type QuotaCheckResult,
+} from './src/utils/aiServerGuard.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
 const GEMINI_MODEL = 'gemini-helium';
+const AI_DAILY_USER_LIMIT = parseDailyLimit(process.env.AI_DAILY_USER_LIMIT, 30, 1, 5000);
+const AI_ADMIN_DAILY_LIMIT = parseDailyLimit(process.env.AI_ADMIN_DAILY_LIMIT, 120, 1, 10000);
+
+const serverFirebaseConfig = loadServerFirebaseConfig(process.env, __dirname);
+const getGoogleCerts = createGoogleCertProvider();
+const checkAiAccess = createAiAccessChecker();
+const aiDailyQuota = new DailyQuotaTracker();
+
+interface AuthenticatedAiLocals {
+  uid?: string;
+  isAdmin?: boolean;
+  dailyLimit?: number;
+}
+
+function getAiLocals(res: Response): AuthenticatedAiLocals {
+  return res.locals as AuthenticatedAiLocals;
+}
+
+function applyQuotaHeaders(res: Response, quota: QuotaCheckResult): void {
+  res.setHeader('X-AI-Quota-Limit', String(quota.limit));
+  res.setHeader('X-AI-Quota-Remaining', String(quota.remaining));
+  res.setHeader('X-AI-Quota-Reset', quota.resetAtIso);
+}
+
+async function requireAiAccess(req: Request, res: Response, next: NextFunction): Promise<void> {
+  if (!serverFirebaseConfig) {
+    // Pure local-only self-hosted server without Firebase: keep origin + per-IP limiter active
+    next();
+    return;
+  }
+
+  const token = extractBearerToken(req.headers.authorization);
+  if (!token) {
+    res.status(401).json({
+      code: 'auth-required',
+      error: 'Чтобы использовать Gemini, войдите через Google (кнопка «Войти» в правом верхнем углу).',
+    });
+    return;
+  }
+
+  try {
+    const identity = await verifyFirebaseIdToken(token, {
+      projectId: serverFirebaseConfig.projectId,
+      getCerts: getGoogleCerts,
+    });
+    const decision = await checkAiAccess(identity, serverFirebaseConfig, token);
+    if (!decision.allowed) {
+      res.status(403).json({
+        code: 'access-denied',
+        error:
+          'Доступ к Gemini ограничен администратором. Попросите добавить ваш email в белый список (или используйте локальный разделитель и локальные команды).',
+      });
+      return;
+    }
+    const locals = getAiLocals(res);
+    locals.uid = identity.uid;
+    locals.isAdmin = decision.isAdmin;
+    locals.dailyLimit = decision.isAdmin ? AI_ADMIN_DAILY_LIMIT : AI_DAILY_USER_LIMIT;
+    next();
+  } catch (err) {
+    if (err instanceof AiAuthError) {
+      const code =
+        err.code === 'anonymous' || err.code === 'unverified-email'
+          ? 'access-denied'
+          : 'auth-required';
+      res.status(err.status).json({ code, error: err.message });
+      return;
+    }
+    if (err instanceof AiAccessCheckUnavailableError) {
+      res.status(503).json({ code: 'error', error: err.message });
+      return;
+    }
+    console.error('[api/ai/auth] verification error');
+    res.status(401).json({
+      code: 'auth-required',
+      error: 'Не удалось подтвердить вход Google. Попробуйте войти снова.',
+    });
+  }
+}
+
+function consumeUserDailyQuota(res: Response): QuotaCheckResult | null {
+  const locals = getAiLocals(res);
+  if (!locals.uid || !locals.dailyLimit) return null;
+  const result = aiDailyQuota.consume(locals.uid, locals.dailyLimit);
+  applyQuotaHeaders(res, result);
+  if (!result.allowed) {
+    res.status(429).json({
+      code: 'quota-exceeded',
+      error: `Дневной лимит запросов к Gemini исчерпан (${result.limit}/${result.limit}). Лимит обновится в 00:00 UTC.`,
+      quota: result,
+    });
+  }
+  return result;
+}
 
 const ALLOWED_AI_TOOLS = new Set([
   'get_project_summary',
@@ -166,14 +272,18 @@ async function createApp() {
 
   app.get('/api/ai/status', (_req, res) => {
     const available = getGeminiClient() !== null;
+    const requiresAuth = serverFirebaseConfig !== null;
     res.json({
       available,
       model: available ? GEMINI_MODEL : null,
       mode: available ? 'server-gemini' : 'unconfigured',
+      requiresAuth,
+      dailyLimit: requiresAuth ? AI_DAILY_USER_LIMIT : null,
+      adminDailyLimit: requiresAuth ? AI_ADMIN_DAILY_LIMIT : null,
     });
   });
 
-  app.post('/api/ai/split-manuscript', sameOriginGuard, aiRateLimiter, async (req, res) => {
+  app.post('/api/ai/split-manuscript', sameOriginGuard, aiRateLimiter, requireAiAccess, async (req, res) => {
     const ai = getGeminiClient();
     if (!ai) {
       res.status(503).json({
@@ -201,6 +311,9 @@ async function createApp() {
       typeof body?.instruction === 'string' ? body.instruction.trim().slice(0, 400) : '';
     const formatHint =
       typeof body?.formatHint === 'string' ? body.formatHint.trim().slice(0, 120) : '';
+
+    const quota = consumeUserDailyQuota(res);
+    if (quota && !quota.allowed) return;
 
     const systemInstruction = [
       'Ты — опытный редактор вёрстки поэтических микрокнижек (сборников стихов) на русском языке.',
@@ -277,7 +390,7 @@ async function createApp() {
           ? parsed.summary.trim().slice(0, 240)
           : `Рукопись разбита на ${segments.length} стр.`;
 
-      res.json({ segments, summary, delimiter });
+      res.json({ segments, summary, delimiter, ...(quota ? { quota } : {}) });
     } catch (err) {
       const mapped = mapGeminiError(err);
       console.error('[api/ai/split-manuscript] error:', mapped.status);
@@ -285,7 +398,7 @@ async function createApp() {
     }
   });
 
-  app.post('/api/ai/voice-command', sameOriginGuard, aiRateLimiter, async (req, res) => {
+  app.post('/api/ai/voice-command', sameOriginGuard, aiRateLimiter, requireAiAccess, async (req, res) => {
     const ai = getGeminiClient();
     if (!ai) {
       res.status(503).json({
@@ -301,6 +414,9 @@ async function createApp() {
       res.status(400).json({ error: 'Пустая голосовая команда.' });
       return;
     }
+
+    const quota = consumeUserDailyQuota(res);
+    if (quota && !quota.allowed) return;
 
     const rawCtx = (body?.context && typeof body.context === 'object'
       ? body.context
@@ -399,7 +515,7 @@ async function createApp() {
           : 'Готово.';
 
       if (kind === 'manuscript_break' || kind === 'manuscript_remove_break' || kind === 'manuscript_smart_split') {
-        res.json({ kind, reply });
+        res.json({ kind, reply, ...(quota ? { quota } : {}) });
         return;
       }
 
@@ -409,13 +525,18 @@ async function createApp() {
           res.json({
             kind: 'reply',
             reply: 'Эта команда не входит в список разрешённых действий студии.',
+            ...(quota ? { quota } : {}),
           });
           return;
         }
         let args: Record<string, unknown> = {};
         if (typeof parsed.argsJson === 'string' && parsed.argsJson.trim()) {
           if (parsed.argsJson.length > 4096) {
-            res.json({ kind: 'reply', reply: 'Слишком длинные параметры команды.' });
+            res.json({
+              kind: 'reply',
+              reply: 'Слишком длинные параметры команды.',
+              ...(quota ? { quota } : {}),
+            });
             return;
           }
           try {
@@ -425,15 +546,19 @@ async function createApp() {
               args = sanitized as Record<string, unknown>;
             }
           } catch {
-            res.json({ kind: 'reply', reply: 'Не удалось разобрать параметры команды.' });
+            res.json({
+              kind: 'reply',
+              reply: 'Не удалось разобрать параметры команды.',
+              ...(quota ? { quota } : {}),
+            });
             return;
           }
         }
-        res.json({ kind: 'tool', toolName, args, reply });
+        res.json({ kind: 'tool', toolName, args, reply, ...(quota ? { quota } : {}) });
         return;
       }
 
-      res.json({ kind: 'reply', reply });
+      res.json({ kind: 'reply', reply, ...(quota ? { quota } : {}) });
     } catch (err) {
       const mapped = mapGeminiError(err);
       console.error('[api/ai/voice-command] error:', mapped.status);

@@ -385,10 +385,13 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
       }
       lastTypeTimeRef.current = 0;
       commitText(joined, { coalesce: false, nextCursor: 0 });
-      const msg = `${res.summary} Можно отменить кнопкой «Отменить».`;
+      const quotaSuffix = res.quota
+        ? ` Осталось AI-запросов на сегодня: ${res.quota.remaining}/${res.quota.limit}.`
+        : '';
+      const msg = `${res.summary} Можно отменить кнопкой «Отменить».${quotaSuffix}`;
       setStatusMessage(msg);
       onNotify?.(msg);
-      window.setTimeout(() => setStatusMessage(null), 4200);
+      window.setTimeout(() => setStatusMessage(null), 5000);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Не удалось выполнить AI-разбивку.';
       setErrorMsg(msg);
