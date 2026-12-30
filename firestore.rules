@@ -36,15 +36,13 @@ service cloud.firestore {
     }
 
     function isOpenCreationMode() {
-      let cfgPath = /databases/$(database)/documents/appConfig/access;
-      return exists(cfgPath)
-        && get(cfgPath).data.get('creationMode', 'allowlist') == 'open';
+      return exists(/databases/$(database)/documents/appConfig/access)
+        && get(/databases/$(database)/documents/appConfig/access).data.get('creationMode', 'allowlist') == 'open';
     }
 
     function isAllowedCreatorByKey(emailKey) {
-      let entryPath = /databases/$(database)/documents/allowedCreators/$(emailKey);
-      return exists(entryPath)
-        && get(entryPath).data.get('enabled', false) == true;
+      return exists(/databases/$(database)/documents/allowedCreators/$(emailKey))
+        && get(/databases/$(database)/documents/allowedCreators/$(emailKey)).data.get('enabled', false) == true;
     }
 
     function isAllowedCreator() {
@@ -56,7 +54,7 @@ service cloud.firestore {
     }
 
     function canCreateProjects() {
-      return isVerified() && (isAdmin() || isOpenCreationMode() || isAllowedCreator());
+      return isAdmin() || (isVerified() && (isOpenCreationMode() || isAllowedCreator()));
     }
 
     function isAnonymousUser() {

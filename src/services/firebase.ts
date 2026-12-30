@@ -198,12 +198,14 @@ export interface FirestoreErrorInfo {
     tenantId?: string | null;
     providerIds?: string[];
   };
+  ruleDebug?: string;
 }
 
 export function handleFirestoreError(
   error: unknown,
   operationType: OperationType,
-  path: string | null
+  path: string | null,
+  ruleDebug?: string
 ): never {
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
@@ -217,6 +219,7 @@ export function handleFirestoreError(
     },
     operationType,
     path,
+    ...(ruleDebug ? { ruleDebug } : {}),
   };
   console.error('Firestore Error: ', JSON.stringify(errInfo));
   throw new Error(JSON.stringify(errInfo));
@@ -884,21 +887,7 @@ export async function createCloudProject(
       // Keep non-token diagnostics even if ID token inspection fails
     }
     const ruleDebug = summarizeProjectDocForRuleDebug(projectDoc, tokenMeta);
-    try {
-      handleFirestoreError(error, OperationType.CREATE, projectPath);
-    } catch (wrapped) {
-      if (wrapped instanceof Error && wrapped.message.trim().startsWith('{')) {
-        try {
-          const parsed = JSON.parse(wrapped.message) as Record<string, unknown>;
-          throw new Error(JSON.stringify({ ...parsed, ruleDebug }));
-        } catch (inner) {
-          if (inner instanceof Error && inner.message.includes('"ruleDebug"')) {
-            throw inner;
-          }
-        }
-      }
-      throw wrapped;
-    }
+    handleFirestoreError(error, OperationType.CREATE, projectPath, ruleDebug);
   }
 
   // Register owner membership + pages in batch (parent now exists in Firestore)
