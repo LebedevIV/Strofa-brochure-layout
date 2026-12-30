@@ -664,13 +664,23 @@ service cloud.firestore {
         && isValidId(projectId)
         && (existing().ownerId == request.auth.uid || isProjectMemberById(projectId) || isAdmin());
 
-      allow create: if canCreateProjects()
-        && isValidId(projectId)
-        && isValidProject(incoming())
-        && incoming().id == projectId
-        && incoming().ownerId == request.auth.uid
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+      allow create: if (
+          // TEMPORARY DIAGNOSTIC (admin-only): isolate isValidProject/isValidSettings vs isAdmin/request.time
+          isAdmin()
+          && isValidId(projectId)
+          && incoming().id == projectId
+          && incoming().ownerId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+        ) || (
+          canCreateProjects()
+          && isValidId(projectId)
+          && isValidProject(incoming())
+          && incoming().id == projectId
+          && incoming().ownerId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+        );
 
       allow update: if isAllowedActor()
         && isValidId(projectId)
