@@ -418,6 +418,10 @@ export function summarizeProjectDocForRuleDebug(
     emailVerified?: boolean;
     hasEmail?: boolean;
     provider?: string;
+    existing?: 'true' | 'false' | 'denied' | 'err';
+    sameOwner?: boolean;
+    standalone?: boolean;
+    sdkVersion?: string;
   }
 ): string {
   const parts: string[] = [];
@@ -425,6 +429,10 @@ export function summarizeProjectDocForRuleDebug(
     if (tokenMeta.emailVerified !== undefined) parts.push(`tv=${tokenMeta.emailVerified}`);
     if (tokenMeta.hasEmail !== undefined) parts.push(`em=${tokenMeta.hasEmail}`);
     if (tokenMeta.provider) parts.push(`pr=${tokenMeta.provider}`);
+    if (tokenMeta.existing) parts.push(`ex=${tokenMeta.existing}`);
+    if (tokenMeta.sameOwner !== undefined) parts.push(`own=${tokenMeta.sameOwner}`);
+    if (tokenMeta.standalone !== undefined) parts.push(`sa=${tokenMeta.standalone}`);
+    if (tokenMeta.sdkVersion) parts.push(`sdk=${tokenMeta.sdkVersion}`);
   }
   const s = (data.settings && typeof data.settings === 'object' && !Array.isArray(data.settings)
     ? data.settings
@@ -434,6 +442,8 @@ export function summarizeProjectDocForRuleDebug(
   parts.push(`sk=${Object.keys(s).length}`);
   parts.push(`id=${typeof data.id === 'string' ? VALID_ID_RE.test(data.id) : false}`);
   parts.push(`tl=${typeof data.title === 'string' ? data.title.length : 'X'}`);
+  parts.push(`sl=${typeof data.subtitle === 'string' ? data.subtitle.length : 'X'}`);
+  parts.push(`al=${typeof data.author === 'string' ? data.author.length : 'X'}`);
   parts.push(`ol=${typeof data.ownerName === 'string' ? data.ownerName.length : 'X'}`);
   parts.push(`cl=${typeof data.shareCode === 'string' ? `${data.shareCode.length}:${VALID_SHARE_CODE_RE.test(data.shareCode)}` : 'X'}`);
   parts.push(`sh=${typeof data.isShared}`);
@@ -444,6 +454,8 @@ export function summarizeProjectDocForRuleDebug(
   if ('cutLineStyleVersion' in s) parts.push(`ver=${intFlag(s.cutLineStyleVersion)}`);
   if ('nupCopies' in s) parts.push(`cop=${intFlag(s.nupCopies)}`);
   parts.push(`sw=${String(s.sheetWidthMm ?? 'X')}x${String(s.sheetHeightMm ?? 'X')}`);
+  parts.push(`hl=${typeof s.headerText === 'string' ? s.headerText.length : 'X'}`);
+  parts.push(`fll=${typeof s.footerText === 'string' ? s.footerText.length : 'X'}`);
   parts.push(`fl=${typeof s.defaultFont === 'string' ? s.defaultFont.length : 'X'}`);
   parts.push(`fs=${String(s.defaultFontSizePt ?? 'X')}`);
   parts.push(`pt=${typeof s.paperTint === 'string' ? VALID_HEX_COLOR_RE.test(s.paperTint) : false}`);

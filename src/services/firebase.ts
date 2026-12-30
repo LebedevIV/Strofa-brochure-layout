@@ -1,4 +1,4 @@
-import { initializeApp, type FirebaseApp } from 'firebase/app';
+import { initializeApp, SDK_VERSION, type FirebaseApp } from 'firebase/app';
 import {
   getAuth,
   GoogleAuthProvider,
@@ -39,6 +39,7 @@ import {
   toFirebaseAppOptions,
   type FirebaseFileConfigLike,
 } from '../utils/firebaseConfig';
+import { isRunningStandaloneHtml } from '../utils/standaloneHtml';
 import {
   computeCloudAccessStatus,
   findProjectRuleViolation,
@@ -811,16 +812,45 @@ export async function createCloudProject(
   try {
     await setDoc(doc(db, projectPath), projectDoc);
   } catch (error) {
-    let tokenMeta: { emailVerified?: boolean; hasEmail?: boolean; provider?: string } | undefined;
+    let existing: 'true' | 'false' | 'denied' | 'err' = 'err';
+    let sameOwner: boolean | undefined;
+    try {
+      const snap = await getDocFromServer(doc(db, projectPath));
+      if (snap.exists()) {
+        existing = 'true';
+        sameOwner = String(snap.data().ownerId || '') === uid;
+      } else {
+        existing = 'false';
+      }
+    } catch (probeErr) {
+      const probeMsg = probeErr instanceof Error ? probeErr.message.toLowerCase() : String(probeErr).toLowerCase();
+      existing =
+        probeMsg.includes('permission') || probeMsg.includes('insufficient')
+          ? 'denied'
+          : 'err';
+    }
+    const tokenMeta: {
+      emailVerified?: boolean;
+      hasEmail?: boolean;
+      provider?: string;
+      existing: 'true' | 'false' | 'denied' | 'err';
+      sameOwner?: boolean;
+      standalone: boolean;
+      sdkVersion: string;
+    } = {
+      existing,
+      ...(sameOwner !== undefined ? { sameOwner } : {}),
+      standalone: isRunningStandaloneHtml(),
+      sdkVersion: SDK_VERSION,
+    };
     try {
       const tokenResult = await user.getIdTokenResult();
-      tokenMeta = {
-        emailVerified: Boolean(tokenResult.claims.email_verified),
-        hasEmail: typeof tokenResult.claims.email === 'string' && tokenResult.claims.email.length > 0,
-        provider: String(tokenResult.signInProvider || ''),
-      };
+      tokenMeta.emailVerified = Boolean(tokenResult.claims.email_verified);
+      tokenMeta.hasEmail =
+        typeof tokenResult.claims.email === 'string' && tokenResult.claims.email.length > 0;
+      tokenMeta.provider = String(tokenResult.signInProvider || '');
     } catch {
-      tokenMeta = undefined;
+      // Keep non-token diagnostics even if ID token inspection fails
     }
     const ruleDebug = summarizeProjectDocForRuleDebug(projectDoc, tokenMeta);
     try {

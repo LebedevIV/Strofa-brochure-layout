@@ -256,8 +256,11 @@ test('findProjectRuleViolation catches schema mismatches mirroring firestore.rul
     emailVerified: true,
     hasEmail: true,
     provider: 'google.com',
+    existing: 'false',
+    standalone: true,
+    sdkVersion: '13.5.1',
   });
-  assert.match(summary, /tv=true;em=true;pr=google\.com;k=12;sk=39;/);
+  assert.match(summary, /tv=true;em=true;pr=google\.com;ex=false;sa=true;sdk=13\.5\.1;k=12;sk=39;/);
   assert.match(summary, /sc=10i;ver=2i;cop=2i;/);
   assert.doesNotMatch(summary, /Тестовый сборник|INVITEONLY|uid_abc123/);
 
@@ -271,6 +274,6 @@ test('findProjectRuleViolation catches schema mismatches mirroring firestore.rul
   );
   assert.match(
     formatCloudSaveError(wrappedErr, { isAdmin: true, loaded: true, emailVerified: true }),
-    /doc=tv=true;em=true;pr=google\.com;k=12;sk=39;/
+    /doc=tv=true;em=true;pr=google\.com;ex=false;sa=true;sdk=13\.5\.1;k=12;sk=39;/
   );
 });
