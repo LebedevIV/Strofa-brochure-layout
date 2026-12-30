@@ -44,6 +44,7 @@ import {
   findProjectRuleViolation,
   isValidCreatorEmail,
   normalizeCreatorEmail,
+  summarizeProjectDocForRuleDebug,
   type AllowedCreatorEntry,
   type CloudAccessStatus,
   type CloudCreationMode,
@@ -810,7 +811,33 @@ export async function createCloudProject(
   try {
     await setDoc(doc(db, projectPath), projectDoc);
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, projectPath);
+    let tokenMeta: { emailVerified?: boolean; hasEmail?: boolean; provider?: string } | undefined;
+    try {
+      const tokenResult = await user.getIdTokenResult();
+      tokenMeta = {
+        emailVerified: Boolean(tokenResult.claims.email_verified),
+        hasEmail: typeof tokenResult.claims.email === 'string' && tokenResult.claims.email.length > 0,
+        provider: String(tokenResult.signInProvider || ''),
+      };
+    } catch {
+      tokenMeta = undefined;
+    }
+    const ruleDebug = summarizeProjectDocForRuleDebug(projectDoc, tokenMeta);
+    try {
+      handleFirestoreError(error, OperationType.CREATE, projectPath);
+    } catch (wrapped) {
+      if (wrapped instanceof Error && wrapped.message.trim().startsWith('{')) {
+        try {
+          const parsed = JSON.parse(wrapped.message) as Record<string, unknown>;
+          throw new Error(JSON.stringify({ ...parsed, ruleDebug }));
+        } catch (inner) {
+          if (inner instanceof Error && inner.message.includes('"ruleDebug"')) {
+            throw inner;
+          }
+        }
+      }
+      throw wrapped;
+    }
   }
 
   // Register owner membership + pages in batch (parent now exists in Firestore)

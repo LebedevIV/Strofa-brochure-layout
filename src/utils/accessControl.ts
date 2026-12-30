@@ -408,6 +408,60 @@ export function findProjectRuleViolation(
 }
 
 /**
+ * Produces a compact, strictly PII-free summary of a project document payload
+ * (types, lengths, enums, and integer checks only — never title, author, email, UID, or shareCode)
+ * to diagnose opaque Firestore Enterprise Edition `permission-denied` rejections.
+ */
+export function summarizeProjectDocForRuleDebug(
+  data: Record<string, unknown>,
+  tokenMeta?: {
+    emailVerified?: boolean;
+    hasEmail?: boolean;
+    provider?: string;
+  }
+): string {
+  const parts: string[] = [];
+  if (tokenMeta) {
+    if (tokenMeta.emailVerified !== undefined) parts.push(`tv=${tokenMeta.emailVerified}`);
+    if (tokenMeta.hasEmail !== undefined) parts.push(`em=${tokenMeta.hasEmail}`);
+    if (tokenMeta.provider) parts.push(`pr=${tokenMeta.provider}`);
+  }
+  const s = (data.settings && typeof data.settings === 'object' && !Array.isArray(data.settings)
+    ? data.settings
+    : {}) as Record<string, unknown>;
+
+  parts.push(`k=${Object.keys(data).length}`);
+  parts.push(`sk=${Object.keys(s).length}`);
+  parts.push(`id=${typeof data.id === 'string' ? VALID_ID_RE.test(data.id) : false}`);
+  parts.push(`tl=${typeof data.title === 'string' ? data.title.length : 'X'}`);
+  parts.push(`ol=${typeof data.ownerName === 'string' ? data.ownerName.length : 'X'}`);
+  parts.push(`cl=${typeof data.shareCode === 'string' ? `${data.shareCode.length}:${VALID_SHARE_CODE_RE.test(data.shareCode)}` : 'X'}`);
+  parts.push(`sh=${typeof data.isShared}`);
+  parts.push(`fmt=${String(s.formatId ?? 'X')}`);
+  const intFlag = (v: unknown) =>
+    typeof v === 'number' ? `${v}${Number.isInteger(v) ? 'i' : 'f'}` : 'X';
+  parts.push(`sc=${intFlag(s.sheetCount)}`);
+  if ('cutLineStyleVersion' in s) parts.push(`ver=${intFlag(s.cutLineStyleVersion)}`);
+  if ('nupCopies' in s) parts.push(`cop=${intFlag(s.nupCopies)}`);
+  parts.push(`sw=${String(s.sheetWidthMm ?? 'X')}x${String(s.sheetHeightMm ?? 'X')}`);
+  parts.push(`fl=${typeof s.defaultFont === 'string' ? s.defaultFont.length : 'X'}`);
+  parts.push(`fs=${String(s.defaultFontSizePt ?? 'X')}`);
+  parts.push(`pt=${typeof s.paperTint === 'string' ? VALID_HEX_COLOR_RE.test(s.paperTint) : false}`);
+  parts.push(`tc=${typeof s.defaultTextColor === 'string' ? VALID_HEX_COLOR_RE.test(s.defaultTextColor) : false}`);
+  if ('creepMode' in s) parts.push(`cm=${String(s.creepMode)}`);
+  if ('cutLineStyle' in s) parts.push(`cs=${String(s.cutLineStyle)}`);
+  if ('nupLayoutMode' in s) parts.push(`lm=${String(s.nupLayoutMode)}`);
+  if ('nupAnchor' in s) parts.push(`an=${String(s.nupAnchor)}`);
+  if ('nupCutMode' in s) parts.push(`ct=${String(s.nupCutMode)}`);
+  if ('resizeStrategy' in s) parts.push(`rs=${String(s.resizeStrategy)}`);
+  const badKey = Object.entries(s).find(
+    ([, v]) => v === undefined || (typeof v === 'number' && !Number.isFinite(v))
+  );
+  if (badKey) parts.push(`bad=${badKey[0]}`);
+  return parts.join(';');
+}
+
+/**
  * Formats Firestore errors thrown by handleFirestoreError() into honest, actionable Russian messages
  * without blaming the allowlist when the failure happened on pages/members validation or network.
  */
@@ -434,6 +488,7 @@ export function formatCloudSaveError(
   let parsedError = raw;
   let parsedPath = '';
   let parsedOp = '';
+  let parsedRuleDebug = '';
 
   if (raw.trim().startsWith('{')) {
     try {
@@ -441,10 +496,12 @@ export function formatCloudSaveError(
         error?: unknown;
         path?: unknown;
         operationType?: unknown;
+        ruleDebug?: unknown;
       };
       if (typeof obj.error === 'string') parsedError = obj.error;
       if (typeof obj.path === 'string') parsedPath = obj.path;
       if (typeof obj.operationType === 'string') parsedOp = obj.operationType;
+      if (typeof obj.ruleDebug === 'string') parsedRuleDebug = obj.ruleDebug;
     } catch {
       // Fall back to raw error message
     }
@@ -473,6 +530,7 @@ export function formatCloudSaveError(
     if (options?.creationMode) diagParts.push(`mode=${options.creationMode}`);
     if (options?.emailVerified !== undefined) diagParts.push(`verified=${options.emailVerified}`);
     if (options?.checkError) diagParts.push('checkErr=true');
+    if (parsedRuleDebug) diagParts.push(`doc=${parsedRuleDebug}`);
     const diagSuffix = diagParts.length > 0 ? ` [${diagParts.join(', ')}]` : '';
 
     if (parsedPath.includes('/pages')) {

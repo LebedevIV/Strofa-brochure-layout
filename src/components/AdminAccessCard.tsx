@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Lock, Plus, RefreshCw, ShieldCheck, Trash2, Unlock } from 'lucide-react';
+import { AlertTriangle, Check, Lock, Pencil, Plus, RefreshCw, ShieldCheck, Trash2, Unlock, X } from 'lucide-react';
 import type {
   AllowedCreatorEntry,
   CloudCreationMode,
@@ -37,6 +37,8 @@ export const AdminAccessCard: React.FC<AdminAccessCardProps> = ({
   const [loading, setLoading] = useState(true);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [confirmDeleteEmail, setConfirmDeleteEmail] = useState<string | null>(null);
+  const [editingNoteEmail, setEditingNoteEmail] = useState<string | null>(null);
+  const [editingNoteValue, setEditingNoteValue] = useState('');
   const [emailInput, setEmailInput] = useState('');
   const [noteInput, setNoteInput] = useState('');
   const [localError, setLocalError] = useState<string | null>(null);
@@ -137,6 +139,48 @@ export const AdminAccessCard: React.FC<AdminAccessCardProps> = ({
       );
     } catch {
       const msg = 'Не удалось обновить статус пользователя.';
+      setLocalError(msg);
+      onError?.(msg);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleStartEditNote = (entry: AllowedCreatorEntry) => {
+    setConfirmDeleteEmail(null);
+    setLocalError(null);
+    setEditingNoteEmail(entry.email);
+    setEditingNoteValue(entry.note);
+  };
+
+  const handleCancelEditNote = () => {
+    setEditingNoteEmail(null);
+    setEditingNoteValue('');
+  };
+
+  const handleSaveNote = async (entry: AllowedCreatorEntry) => {
+    if (busyKey) return;
+    const trimmed = editingNoteValue.trim().slice(0, 120);
+    if (trimmed === entry.note) {
+      handleCancelEditNote();
+      return;
+    }
+    setBusyKey(`note:${entry.email}`);
+    setLocalError(null);
+    try {
+      const saved = await onUpsertCreator({
+        email: entry.email,
+        enabled: entry.enabled,
+        note: trimmed,
+      });
+      setCreators((prev) =>
+        prev.map((item) => (item.email === saved.email ? saved : item))
+      );
+      setEditingNoteEmail(null);
+      setEditingNoteValue('');
+      onNotify?.(`Заметка для ${saved.email} сохранена.`);
+    } catch {
+      const msg = 'Не удалось сохранить заметку.';
       setLocalError(msg);
       onError?.(msg);
     } finally {
@@ -334,13 +378,14 @@ export const AdminAccessCard: React.FC<AdminAccessCardProps> = ({
           <div className="divide-y divide-[#ECE9DF] dark:divide-[#202029] rounded-lg border border-[#E6E3DA] dark:border-[#24242D] bg-[#FAF9F6] dark:bg-[#16161C]">
             {creators.map((entry) => {
               const isConfirming = confirmDeleteEmail === entry.email;
+              const isEditingNote = editingNoteEmail === entry.email;
               const typoSuggestion = detectEmailDomainTypo(entry.email);
               return (
                 <div
                   key={entry.email}
                   className="px-3 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
                 >
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1">
                     <div className="text-xs font-mono-tabular font-medium text-[#171717] dark:text-[#EDEDEA] truncate">
                       {entry.email}
                     </div>
@@ -352,10 +397,68 @@ export const AdminAccessCard: React.FC<AdminAccessCardProps> = ({
                         </span>
                       </div>
                     )}
-                    {entry.note && (
-                      <div className="text-[11px] text-[#6B6760] dark:text-[#9494A0] truncate">
-                        {entry.note}
+                    {isEditingNote ? (
+                      <div className="mt-1.5 flex items-center gap-1.5 max-w-md">
+                        <input
+                          type="text"
+                          autoFocus
+                          maxLength={120}
+                          disabled={busyKey !== null}
+                          value={editingNoteValue}
+                          onChange={(e) => setEditingNoteValue(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              void handleSaveNote(entry);
+                            } else if (e.key === 'Escape') {
+                              handleCancelEditNote();
+                            }
+                          }}
+                          placeholder="Редактор сборника"
+                          aria-label={`Заметка для ${entry.email}`}
+                          className="flex-1 min-w-0 px-2.5 py-1 text-[11px] rounded-md border border-[#C85A32] bg-white dark:bg-[#1A1A20] focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          disabled={busyKey !== null}
+                          onClick={() => void handleSaveNote(entry)}
+                          aria-label={`Сохранить заметку для ${entry.email}`}
+                          title="Сохранить заметку"
+                          className="p-1.5 rounded-md bg-[#C85A32] text-white hover:bg-[#B24B26] disabled:opacity-50 transition-colors cursor-pointer shrink-0"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyKey !== null}
+                          onClick={handleCancelEditNote}
+                          aria-label="Отменить редактирование заметки"
+                          title="Отмена"
+                          className="p-1.5 rounded-md border border-[#DDD9CE] dark:border-[#2D2D38] text-[#6B6760] hover:text-[#171717] dark:hover:text-[#F0F0ED] transition-colors cursor-pointer shrink-0"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
                       </div>
+                    ) : entry.note ? (
+                      <button
+                        type="button"
+                        disabled={busyKey !== null}
+                        onClick={() => handleStartEditNote(entry)}
+                        title="Нажмите, чтобы изменить заметку"
+                        className="mt-0.5 max-w-full inline-flex items-center gap-1 text-[11px] text-[#6B6760] dark:text-[#9494A0] hover:text-[#C85A32] dark:hover:text-[#F08860] transition-colors cursor-pointer text-left truncate disabled:opacity-50"
+                      >
+                        <span className="truncate">{entry.note}</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={busyKey !== null}
+                        onClick={() => handleStartEditNote(entry)}
+                        className="mt-0.5 inline-flex items-center gap-1 text-[11px] text-[#8E897E] dark:text-[#787886] hover:text-[#C85A32] dark:hover:text-[#F08860] transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        <Pencil className="w-3 h-3 shrink-0" />
+                        <span>Добавить заметку</span>
+                      </button>
                     )}
                   </div>
 
@@ -372,6 +475,19 @@ export const AdminAccessCard: React.FC<AdminAccessCardProps> = ({
                     >
                       {entry.enabled ? 'Активен' : 'Приостановлен'}
                     </button>
+
+                    {!isEditingNote && !isConfirming && (
+                      <button
+                        type="button"
+                        disabled={busyKey !== null}
+                        onClick={() => handleStartEditNote(entry)}
+                        aria-label={`Редактировать заметку для ${entry.email}`}
+                        title="Редактировать заметку"
+                        className="p-1.5 rounded-md text-[#6B6760] hover:text-[#C85A32] transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                    )}
 
                     {isConfirming ? (
                       <div className="flex items-center gap-1">
@@ -394,9 +510,13 @@ export const AdminAccessCard: React.FC<AdminAccessCardProps> = ({
                     ) : (
                       <button
                         type="button"
-                        onClick={() => setConfirmDeleteEmail(entry.email)}
+                        disabled={busyKey !== null}
+                        onClick={() => {
+                          handleCancelEditNote();
+                          setConfirmDeleteEmail(entry.email);
+                        }}
                         aria-label={`Удалить ${entry.email} из белого списка`}
-                        className="p-1.5 rounded-md text-[#6B6760] hover:text-[#C43E2F] transition-colors cursor-pointer"
+                        className="p-1.5 rounded-md text-[#6B6760] hover:text-[#C43E2F] transition-colors cursor-pointer disabled:opacity-50"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>

@@ -7,6 +7,7 @@ import {
   formatCloudSaveError,
   isValidCreatorEmail,
   normalizeCreatorEmail,
+  summarizeProjectDocForRuleDebug,
 } from './accessControl.ts';
 
 test('normalizeCreatorEmail and isValidCreatorEmail enforce clean lowercased email keys', () => {
@@ -249,5 +250,27 @@ test('findProjectRuleViolation catches schema mismatches mirroring firestore.rul
       'uid_abc123'
     ) || '',
     /paperTint/
+  );
+
+  const summary = summarizeProjectDocForRuleDebug(validPayload, {
+    emailVerified: true,
+    hasEmail: true,
+    provider: 'google.com',
+  });
+  assert.match(summary, /tv=true;em=true;pr=google\.com;k=12;sk=39;/);
+  assert.match(summary, /sc=10i;ver=2i;cop=2i;/);
+  assert.doesNotMatch(summary, /Тестовый сборник|INVITEONLY|uid_abc123/);
+
+  const wrappedErr = new Error(
+    JSON.stringify({
+      error: 'Missing or insufficient permissions.',
+      operationType: 'create',
+      path: 'projects/chapbook_1',
+      ruleDebug: summary,
+    })
+  );
+  assert.match(
+    formatCloudSaveError(wrappedErr, { isAdmin: true, loaded: true, emailVerified: true }),
+    /doc=tv=true;em=true;pr=google\.com;k=12;sk=39;/
   );
 });
