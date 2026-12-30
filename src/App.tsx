@@ -41,6 +41,7 @@ import { ThemeCycleButton } from './components/ThemeCycleButton';
 import type { UserDefaultsController } from './components/DefaultSettingControl';
 import { UserDefaultsModal } from './components/UserDefaultsModal';
 import { ProjectChatDrawer } from './components/ProjectChatDrawer';
+import { ToastNotice } from './components/ToastNotice';
 import { ensureFontsForProject } from './utils/fontLoader';
 import {
   ManuscriptView,
@@ -271,7 +272,12 @@ function resolveInitialSession(): InitialSessionState {
   }
 
   // 1. Standalone HTML copy with embedded project always opens that exact book immediately
-  if (embedded && isValidChapbookProject(embedded)) {
+  //    unless the URL explicitly targets a different saved project ID.
+  if (
+    embedded &&
+    isValidChapbookProject(embedded) &&
+    (!parsedHash.projectId || parsedHash.projectId === embedded.id)
+  ) {
     const localDraft = recentProjects.find((item) => item.id === embedded.id)?.project;
     const chosen =
       localDraft && (localDraft.updatedAtMs || 0) > (embedded.updatedAtMs || 0)
@@ -298,6 +304,39 @@ function resolveInitialSession(): InitialSessionState {
       hasActiveProject: Boolean(latest),
       showStartScreen: false,
       initialTab: 'projects',
+      initialHelpSection: null,
+      recentProjects,
+      autoOpenLastProject: startupPrefs.autoOpenLastProject,
+    };
+  }
+
+  // 2b. Deep link with #tab?project=<id>: open synchronously from localStorage recents if present;
+  //     otherwise stay on Start Screen until IndexedDB hydration / cloud auth resolves it.
+  if (parsedHash.kind === 'tab' && parsedHash.tab && parsedHash.projectId) {
+    const matched = recentProjects.find(
+      (item) => item.id === parsedHash.projectId || item.cloudProjectId === parsedHash.projectId
+    );
+    if (matched) {
+      return {
+        project: { ...matched.project, isCloud: false },
+        isDemo: Boolean(matched.isDemo),
+        hasActiveProject: true,
+        showStartScreen: false,
+        initialTab: parsedHash.tab,
+        initialHelpSection: null,
+        recentProjects,
+        autoOpenLastProject: startupPrefs.autoOpenLastProject,
+      };
+    }
+    const fallbackLatest = recentProjects[0];
+    return {
+      project: fallbackLatest
+        ? { ...fallbackLatest.project, isCloud: false }
+        : createSeedChapbookProject(),
+      isDemo: fallbackLatest ? Boolean(fallbackLatest.isDemo) : true,
+      hasActiveProject: false,
+      showStartScreen: true,
+      initialTab: parsedHash.tab,
       initialHelpSection: null,
       recentProjects,
       autoOpenLastProject: startupPrefs.autoOpenLastProject,
@@ -447,16 +486,39 @@ function StudioApp() {
   const [exportModalTab, setExportModalTab] = useState<ExportModalTab>('pdf');
   const [newProjectModalOpen, setNewProjectModalOpen] = useState<boolean>(false);
   const [bulkImportOpen, setBulkImportOpen] = useState<boolean>(false);
-  const [toastNotice, setToastNotice] = useState<string | null>(null);
+  const [toastNotice, setToastNotice] = useState<{ message: string; isError: boolean } | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
   const [pageConflicts, setPageConflicts] = useState<PageEditConflict[]>([]);
   const openFileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const showToast = useCallback((msg: string) => {
-    setToastNotice(msg);
-    window.setTimeout(() => {
-      setToastNotice((curr) => (curr === msg ? null : curr));
-    }, 4000);
+  const dismissToast = useCallback(() => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    setToastNotice(null);
   }, []);
+
+  const showToast = useCallback(
+    (msg: string, options?: { isError?: boolean; durationMs?: number }) => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
+      const inferredError =
+        options?.isError ??
+        /отказ правил|не удалось|ошибка|недостаточно прав|превышен дневной лимит|нет связи|не прошли проверку|ограничено белым списком/i.test(
+          msg
+        );
+      const durationMs = options?.durationMs ?? (inferredError ? 60_000 : 4_000);
+      setToastNotice({ message: msg, isError: inferredError });
+      toastTimerRef.current = window.setTimeout(() => {
+        toastTimerRef.current = null;
+        setToastNotice((curr) => (curr?.message === msg ? null : curr));
+      }, durationMs);
+    },
+    []
+  );
 
   const openExportModal = useCallback((tab: ExportModalTab = 'pdf') => {
     setExportModalTab(tab);
@@ -782,10 +844,36 @@ function StudioApp() {
   const userMutatedRecentRef = useRef<boolean>(false);
   const autoOpenPrefRef = useRef<boolean>(autoOpenLastProject);
   autoOpenPrefRef.current = autoOpenLastProject;
+  const [idbHydrated, setIdbHydrated] = useState<boolean>(false);
+  const hashProjectSeqRef = useRef<number>(1);
+  const attemptedCloudDeepLinkRef = useRef<Set<string>>(new Set());
+  const signedOutDeepLinkNotifiedRef = useRef<Set<string>>(new Set());
+  const [pendingHashProject, setPendingHashProject] = useState<{
+    projectId: string;
+    tab: WorkspaceTab;
+    seq: number;
+  } | null>(() => {
+    if (typeof window === 'undefined') return null;
+    if (parsePublicViewFromHash(window.location.hash)) return null;
+    const invite = parseInviteFromHashOrSearch(window.location.hash, window.location.search);
+    if (invite.projectId && invite.key) return null;
+    const parsed = parseAppHash(window.location.hash);
+    if (parsed.kind === 'tab' && parsed.tab && parsed.projectId) {
+      return { projectId: parsed.projectId, tab: parsed.tab, seq: 0 };
+    }
+    return null;
+  });
   const activateProjectRef = useRef<
     | ((
         nextProj: ChapbookProject,
-        options: { isDemo: boolean; pageNumber: number; resetStack?: boolean; tab?: WorkspaceTab }
+        options: {
+          isDemo: boolean;
+          pageNumber: number;
+          resetStack?: boolean;
+          tab?: WorkspaceTab;
+          historyMode?: 'push' | 'replace' | 'none';
+          urlProjectId?: string | null;
+        }
       ) => void)
     | null
   >(null);
@@ -794,40 +882,54 @@ function StudioApp() {
   useEffect(() => {
     let cancelled = false;
     void (async () => {
-      const [idbRecent, idbSnapshots] = await Promise.all([
-        loadRecentProjectsFromIdb(),
-        loadSnapshotsFromIdb(),
-      ]);
-      if (cancelled) return;
+      try {
+        const [idbRecent, idbSnapshots] = await Promise.all([
+          loadRecentProjectsFromIdb(),
+          loadSnapshotsFromIdb(),
+        ]);
+        if (cancelled) return;
 
-      if (!userMutatedRecentRef.current && idbRecent.length > 0) {
-        setRecentProjects((prev) =>
-          deduplicateRecentEntries([...prev, ...idbRecent]).slice(0, MAX_RECENT_PROJECTS)
-        );
-        // If auto-open is enabled and localStorage was trimmed/empty, open the latest book from IndexedDB
-        if (
-          autoOpenPrefRef.current &&
-          !hasActiveProjectRef.current &&
-          !window.__STROFA_EMBEDDED_STATE__?.project &&
-          !new URLSearchParams(window.location.search).get('project')
-        ) {
-          const latest = idbRecent[0];
-          activateProjectRef.current?.(latest.project, {
-            isDemo: Boolean(latest.isDemo),
-            pageNumber: Math.min(latest.project.pages.length >= 5 ? 5 : 1, latest.project.pages.length),
-            resetStack: true,
-            tab: 'editor',
+        const hashProjectId = parseAppHash(window.location.hash).projectId;
+
+        if (!userMutatedRecentRef.current && idbRecent.length > 0) {
+          setRecentProjects((prev) => {
+            const merged = deduplicateRecentEntries([...prev, ...idbRecent]).slice(
+              0,
+              MAX_RECENT_PROJECTS
+            );
+            recentProjectsRef.current = merged;
+            return merged;
+          });
+          // If auto-open is enabled and localStorage was trimmed/empty, open the latest book from IndexedDB
+          if (
+            autoOpenPrefRef.current &&
+            !hasActiveProjectRef.current &&
+            !hashProjectId &&
+            !window.__STROFA_EMBEDDED_STATE__?.project &&
+            !new URLSearchParams(window.location.search).get('project')
+          ) {
+            const latest = idbRecent[0];
+            activateProjectRef.current?.(latest.project, {
+              isDemo: Boolean(latest.isDemo),
+              pageNumber: Math.min(latest.project.pages.length >= 5 ? 5 : 1, latest.project.pages.length),
+              resetStack: true,
+              tab: 'editor',
+            });
+          }
+        }
+
+        if (idbSnapshots.length > 0) {
+          setSnapshots((prev) => {
+            const seen = new Set(prev.map((s) => s.id));
+            const merged = [...prev, ...idbSnapshots.filter((s) => !seen.has(s.id))];
+            merged.sort((a, b) => b.createdAtMs - a.createdAtMs);
+            return merged.slice(0, 8);
           });
         }
-      }
-
-      if (idbSnapshots.length > 0) {
-        setSnapshots((prev) => {
-          const seen = new Set(prev.map((s) => s.id));
-          const merged = [...prev, ...idbSnapshots.filter((s) => !seen.has(s.id))];
-          merged.sort((a, b) => b.createdAtMs - a.createdAtMs);
-          return merged.slice(0, 8);
-        });
+      } finally {
+        if (!cancelled) {
+          setIdbHydrated(true);
+        }
       }
     })();
     return () => {
@@ -890,12 +992,20 @@ function StudioApp() {
   const activateProject = useCallback(
     (
       nextProj: ChapbookProject,
-      options: { isDemo: boolean; pageNumber: number; resetStack?: boolean; tab?: WorkspaceTab }
+      options: {
+        isDemo: boolean;
+        pageNumber: number;
+        resetStack?: boolean;
+        tab?: WorkspaceTab;
+        historyMode?: 'push' | 'replace' | 'none';
+        urlProjectId?: string | null;
+      }
     ) => {
       const normalized: ChapbookProject = {
         ...nextProj,
         updatedAtMs: nextProj.updatedAtMs || Date.now(),
       };
+      setPendingHashProject(null);
       setHasActiveProject(true);
       setShowStartScreen(false);
       setCurrentProjectIsDemo(options.isDemo);
@@ -917,8 +1027,18 @@ function StudioApp() {
       setActivePageNumber(options.pageNumber);
       const targetTab = options.tab || 'manuscript';
       setActiveTab(targetTab);
-      if (typeof window !== 'undefined' && !parsePublicViewFromHash(window.location.hash)) {
-        pushUrlHash(formatTabHash(targetTab));
+      const historyMode = options.historyMode || 'push';
+      if (
+        historyMode !== 'none' &&
+        typeof window !== 'undefined' &&
+        !parsePublicViewFromHash(window.location.hash)
+      ) {
+        const nextHash = formatTabHash(targetTab, options.urlProjectId || normalized.id);
+        if (historyMode === 'replace') {
+          setUrlHashSilently(nextHash);
+        } else {
+          pushUrlHash(nextHash);
+        }
       }
     },
     [updateProjectWithHistory]
@@ -939,7 +1059,10 @@ function StudioApp() {
   }, [user, activateProject, showToast]);
 
   const handleOpenRecentProject = useCallback(
-    (entry: RecentProjectEntry) => {
+    (
+      entry: RecentProjectEntry,
+      options?: { tab?: WorkspaceTab; historyMode?: 'push' | 'replace' | 'none' }
+    ) => {
       setPublicViewMeta(null);
       setPublicViewKey('');
       setActiveCloudId(null);
@@ -949,11 +1072,17 @@ function StudioApp() {
         isCloud: false,
         updatedAtMs: entry.project.updatedAtMs || Date.now(),
       };
+      const preferredUrlId =
+        entry.cloudProjectId && (!entry.ownerUid || entry.ownerUid === currentUidRef.current)
+          ? entry.cloudProjectId
+          : entry.id;
       activateProject(reopened, {
         isDemo: Boolean(entry.isDemo),
         pageNumber: Math.min(entry.project.pages.length >= 5 ? 5 : 1, entry.project.pages.length),
         resetStack: true,
-        tab: 'manuscript',
+        tab: options?.tab || 'manuscript',
+        historyMode: options?.historyMode,
+        urlProjectId: preferredUrlId,
       });
       if (
         entry.cloudProjectId &&
@@ -2216,6 +2345,9 @@ function StudioApp() {
         { persist: true, projectSnapshot: saved }
       );
       setActiveCloudId(saved.id);
+      if (typeof window !== 'undefined' && !parsePublicViewFromHash(window.location.hash)) {
+        setUrlHashSilently(formatTabHash(activeTab, saved.id));
+      }
       setSyncStatus('Сохранено в облаке');
       showToast('Проект сохранён в облаке.');
       await refreshCloudList(user.uid, isVerifiedAdmin);
@@ -2401,6 +2533,7 @@ function StudioApp() {
     const result = await joinProjectWithInvite(projectId, inviteKey, user);
     clearInviteSecretFromUrl();
     setInviteParams({ projectId: '', code: '' });
+    setPendingHashProject(null);
     setPublicViewMeta(null);
     setPublicViewKey('');
     setHasActiveProject(true);
@@ -2409,6 +2542,7 @@ function StudioApp() {
     setPageConflicts([]);
     await refreshCloudList(user.uid);
     setActiveTab('manuscript');
+    setUrlHashSilently(formatTabHash('manuscript', projectId));
     return result;
   };
 
@@ -2422,6 +2556,7 @@ function StudioApp() {
       const result = await joinProjectWithInvite(projectId, inviteKey, guestUser, displayName);
       clearInviteSecretFromUrl();
       setInviteParams({ projectId: '', code: '' });
+      setPendingHashProject(null);
       setPublicViewMeta(null);
       setPublicViewKey('');
       setHasActiveProject(true);
@@ -2430,6 +2565,7 @@ function StudioApp() {
       setPageConflicts([]);
       await refreshCloudList(guestUser.uid);
       setActiveTab('manuscript');
+      setUrlHashSilently(formatTabHash('manuscript', projectId));
       return result;
     } catch (err) {
       await signOutUser().catch(() => {});
@@ -2469,11 +2605,12 @@ function StudioApp() {
       resetStack: true,
       tab: activeTab,
     });
-    setUrlHashSilently(`#${activeTab}`);
+    setUrlHashSilently(formatTabHash(activeTab, cloned.id));
     showToast('Локальная копия сохранена — теперь можно свободно редактировать.');
   };
 
   const handleOpenCloudProject = (projectId: string) => {
+    setPendingHashProject(null);
     setPublicViewMeta(null);
     setPublicViewKey('');
     const mirror = recentProjectsRef.current.find(
@@ -2489,6 +2626,9 @@ function StudioApp() {
     setPageConflicts([]);
     setActivePageNumber(1);
     setActiveTab('manuscript');
+    if (typeof window !== 'undefined' && !parsePublicViewFromHash(window.location.hash)) {
+      pushUrlHash(formatTabHash('manuscript', projectId));
+    }
   };
 
   const handleDeleteCloudProject = async (projectId: string) => {
@@ -2822,10 +2962,13 @@ function StudioApp() {
         });
         writeHash(formatHelpSectionHash(options.helpSectionId));
       } else {
-        writeHash(formatTabHash(tab));
+        const urlProjectId = hasActiveProject
+          ? activeCloudId || currentProjectRef.current.id
+          : null;
+        writeHash(formatTabHash(tab, urlProjectId));
       }
     },
-    [hasActiveProject, showToast]
+    [hasActiveProject, activeCloudId, showToast]
   );
 
   // Sync live URL #hash changes (Back/Forward or pasting a deep link into the address bar)
@@ -2833,11 +2976,13 @@ function StudioApp() {
     const syncFromUrl = () => {
       const viewKey = parsePublicViewFromHash(window.location.hash);
       if (viewKey) {
+        setPendingHashProject(null);
         setPublicViewKey(viewKey);
         return;
       }
       const invite = parseInviteFromHashOrSearch(window.location.hash, window.location.search);
       if (invite.projectId && invite.key) {
+        setPendingHashProject(null);
         setInviteParams({ projectId: invite.projectId, code: invite.key });
         setShowStartScreen(false);
         setActiveTab('projects');
@@ -2845,10 +2990,28 @@ function StudioApp() {
       }
       const parsed = parseAppHash(window.location.hash);
       if (parsed.kind === 'start' || parsed.kind === 'none') {
+        setPendingHashProject(null);
         setShowStartScreen(true);
         return;
       }
       if (parsed.kind === 'tab' && parsed.tab) {
+        if (parsed.projectId) {
+          const alreadyOpen =
+            hasActiveProjectRef.current &&
+            (currentProjectRef.current.id === parsed.projectId || activeCloudId === parsed.projectId);
+          if (alreadyOpen) {
+            setPendingHashProject(null);
+            openWorkspaceTab(parsed.tab, { updateHash: false });
+          } else {
+            setPendingHashProject({
+              projectId: parsed.projectId,
+              tab: parsed.tab,
+              seq: hashProjectSeqRef.current++,
+            });
+          }
+          return;
+        }
+        setPendingHashProject(null);
         openWorkspaceTab(parsed.tab, {
           helpSectionId: parsed.helpSectionId ?? null,
           updateHash: false,
@@ -2861,7 +3024,106 @@ function StudioApp() {
       window.removeEventListener('hashchange', syncFromUrl);
       window.removeEventListener('popstate', syncFromUrl);
     };
-  }, [openWorkspaceTab]);
+  }, [openWorkspaceTab, activeCloudId]);
+
+  // Resolve #tab?project=<id> after IndexedDB hydration (local-first) and optional cloud sign-in
+  useEffect(() => {
+    if (!pendingHashProject || !idbHydrated) return;
+    if (publicViewKey || inviteParams.projectId) {
+      setPendingHashProject(null);
+      return;
+    }
+
+    const target = pendingHashProject;
+
+    // Already open in workspace
+    if (
+      hasActiveProjectRef.current &&
+      (currentProjectRef.current.id === target.projectId || activeCloudId === target.projectId)
+    ) {
+      setShowStartScreen(false);
+      setActiveTab(target.tab);
+      setPendingHashProject(null);
+      return;
+    }
+
+    // 1. Local IndexedDB / recentProjects mirror first (works offline)
+    const localMatch = recentProjectsRef.current.find(
+      (r) => r.id === target.projectId || r.cloudProjectId === target.projectId
+    );
+    if (localMatch) {
+      handleOpenRecentProject(localMatch, { tab: target.tab, historyMode: 'replace' });
+      setPendingHashProject(null);
+      return;
+    }
+
+    // 2. Local-only build without cloud backend
+    if (!isCloudConfigured) {
+      showToast('Проект не найден в локальной памяти этого браузера.');
+      setPendingHashProject(null);
+      return;
+    }
+
+    // 3. Wait for Firebase Auth before querying cloud
+    if (!authReady) return;
+
+    if (!user) {
+      if (!signedOutDeepLinkNotifiedRef.current.has(target.projectId)) {
+        signedOutDeepLinkNotifiedRef.current.add(target.projectId);
+        showToast('Проект не найден локально. Войдите в аккаунт, чтобы открыть его из облака.');
+      }
+      return;
+    }
+
+    const attemptKey = `${target.projectId}:${user.uid}`;
+    if (attemptedCloudDeepLinkRef.current.has(attemptKey)) return;
+    attemptedCloudDeepLinkRef.current.add(attemptKey);
+
+    let cancelled = false;
+    setSyncStatus('Загрузка проекта по ссылке…');
+    void fetchCloudProjectSnapshot(target.projectId).then((res) => {
+      if (cancelled) return;
+      if (res.status === 'ok') {
+        setPublicViewMeta(null);
+        setPublicViewKey('');
+        setPageConflicts([]);
+        setActiveCloudId(res.project.id);
+        activateProject(res.project, {
+          isDemo: false,
+          pageNumber: 1,
+          resetStack: true,
+          tab: target.tab,
+          historyMode: 'replace',
+          urlProjectId: res.project.id,
+        });
+        showToast(`Открыт облачный проект «${res.project.title || 'Без названия'}».`);
+        return;
+      }
+      const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+      showToast(
+        isOffline
+          ? 'Не удалось загрузить проект — нет подключения к облаку.'
+          : 'Проект недоступен или был удалён. Проверьте ссылку и аккаунт.'
+      );
+      setSyncStatus('Локальное автосохранение');
+      setPendingHashProject(null);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    pendingHashProject,
+    idbHydrated,
+    publicViewKey,
+    inviteParams.projectId,
+    activeCloudId,
+    authReady,
+    user,
+    handleOpenRecentProject,
+    activateProject,
+    showToast,
+  ]);
 
   // Show one-time hint if user opened a deep link to a project-only tab with no open project
   const initialHashHintShownRef = useRef(false);
@@ -2874,6 +3136,7 @@ function StudioApp() {
       showStartScreen &&
       parsed.kind === 'tab' &&
       parsed.tab &&
+      !parsed.projectId &&
       parsed.tab !== 'help' &&
       parsed.tab !== 'projects'
     ) {
@@ -3059,9 +3322,12 @@ function StudioApp() {
           }}
         />
         {toastNotice && (
-          <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 px-4 py-2 rounded-lg bg-[#171717] dark:bg-[#23232C] text-white text-xs shadow-lg border border-white/10">
-            {toastNotice}
-          </div>
+          <ToastNotice
+            message={toastNotice.message}
+            isError={toastNotice.isError}
+            onClose={dismissToast}
+            positionClassName="bottom-5"
+          />
         )}
         <PdfExportModal
           project={project}
@@ -3482,9 +3748,12 @@ function StudioApp() {
       {/* Main Workspace Area */}
       <main className="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden relative">
         {toastNotice && (
-          <div className="fixed bottom-16 md:bottom-5 left-1/2 -translate-x-1/2 z-40 px-4 py-2 rounded-lg bg-[#171717] dark:bg-[#23232C] text-white text-xs shadow-lg border border-white/10">
-            {toastNotice}
-          </div>
+          <ToastNotice
+            message={toastNotice.message}
+            isError={toastNotice.isError}
+            onClose={dismissToast}
+            positionClassName="bottom-16 md:bottom-5"
+          />
         )}
 
         {activeTab === 'editor' && (

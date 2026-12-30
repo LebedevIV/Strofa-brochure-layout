@@ -43,14 +43,28 @@ const WORKSPACE_TABS: readonly WorkspaceTab[] = [
 const HELP_SECTION_SET = new Set<string>(HELP_SECTION_IDS);
 const WORKSPACE_TAB_SET = new Set<string>(WORKSPACE_TABS);
 
+const SAFE_PROJECT_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+
+export function isSafeProjectId(raw: string | undefined | null): raw is string {
+  return typeof raw === 'string' && SAFE_PROJECT_ID_RE.test(raw);
+}
+
+export function isProjectScopedTab(tab: WorkspaceTab): boolean {
+  return tab === 'manuscript' || tab === 'editor' || tab === 'imposition' || tab === 'preview3d';
+}
+
 export interface ParsedAppHash {
   kind: 'none' | 'start' | 'tab';
   tab?: WorkspaceTab;
   helpSectionId?: HelpSectionId;
+  projectId?: string;
   canonicalHash?: string;
 }
 
-export function formatTabHash(tab: WorkspaceTab): string {
+export function formatTabHash(tab: WorkspaceTab, projectId?: string | null): string {
+  if (isProjectScopedTab(tab) && isSafeProjectId(projectId)) {
+    return `#${tab}?project=${encodeURIComponent(projectId)}`;
+  }
   return `#${tab}`;
 }
 
@@ -63,23 +77,42 @@ export function getHelpSectionDomId(sectionId: HelpSectionId): string {
 }
 
 /**
- * Parses URL hashes for top-level studio tabs and deep Help sub-sections.
+ * Parses URL hashes for top-level studio tabs, optional project IDs
+ * (`#manuscript?project=<id>`), and deep Help sub-sections.
  * Accepts canonical forms (`#help`, `#help-walkthrough`, `#editor`, `#start`)
  * as well as legacy DOM IDs (`#help-section-walkthrough`).
+ * Strictly ignores unknown parameters (e.g. user/email/uid) and preserves
+ * project ID case sensitivity.
  */
 export function parseAppHash(rawHash: string | undefined | null): ParsedAppHash {
   if (!rawHash) return { kind: 'none' };
   const stripped = rawHash.trim().replace(/^#+\/?/, '');
   if (!stripped) return { kind: 'none' };
 
-  let decoded = stripped;
+  const qIndex = stripped.indexOf('?');
+  const rawRoute = qIndex >= 0 ? stripped.slice(0, qIndex) : stripped;
+  const rawQuery = qIndex >= 0 ? stripped.slice(qIndex + 1) : '';
+
+  let decodedRoute = rawRoute;
   try {
-    decoded = decodeURIComponent(stripped);
+    decodedRoute = decodeURIComponent(rawRoute);
   } catch {
-    decoded = stripped;
+    decodedRoute = rawRoute;
   }
-  const normalized = decoded.trim().toLowerCase();
+  const normalized = decodedRoute.trim().toLowerCase();
   if (!normalized) return { kind: 'none' };
+
+  let validatedProjectId: string | undefined;
+  if (rawQuery) {
+    try {
+      const candidate = new URLSearchParams(rawQuery).get('project')?.trim();
+      if (isSafeProjectId(candidate)) {
+        validatedProjectId = candidate;
+      }
+    } catch {
+      validatedProjectId = undefined;
+    }
+  }
 
   if (normalized === 'start' || normalized === 'home') {
     return { kind: 'start', canonicalHash: '#start' };
@@ -87,6 +120,14 @@ export function parseAppHash(rawHash: string | undefined | null): ParsedAppHash 
 
   if (WORKSPACE_TAB_SET.has(normalized)) {
     const tab = normalized as WorkspaceTab;
+    if (isProjectScopedTab(tab) && validatedProjectId) {
+      return {
+        kind: 'tab',
+        tab,
+        projectId: validatedProjectId,
+        canonicalHash: formatTabHash(tab, validatedProjectId),
+      };
+    }
     return { kind: 'tab', tab, canonicalHash: formatTabHash(tab) };
   }
 

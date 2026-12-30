@@ -829,17 +829,40 @@ export async function createCloudProject(
           ? 'denied'
           : 'err';
     }
+    let adminDoc: 'true' | 'false' | 'denied' | 'err' = 'err';
+    try {
+      const admSnap = await getDocFromServer(doc(db, 'admins', uid));
+      adminDoc = admSnap.exists() ? 'true' : 'false';
+    } catch (admErr) {
+      const admMsg = admErr instanceof Error ? admErr.message.toLowerCase() : String(admErr).toLowerCase();
+      adminDoc =
+        admMsg.includes('permission') || admMsg.includes('insufficient')
+          ? 'denied'
+          : 'err';
+    }
+    const errCode =
+      error && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
+        ? error.code
+        : undefined;
     const tokenMeta: {
       emailVerified?: boolean;
       hasEmail?: boolean;
       provider?: string;
       existing: 'true' | 'false' | 'denied' | 'err';
       sameOwner?: boolean;
+      adminDoc: 'true' | 'false' | 'denied' | 'err';
+      sameCurUid: boolean;
+      tokenMatchesUid?: boolean;
+      expInSec?: number;
+      errCode?: string;
       standalone: boolean;
       sdkVersion: string;
     } = {
       existing,
       ...(sameOwner !== undefined ? { sameOwner } : {}),
+      adminDoc,
+      sameCurUid: auth?.currentUser?.uid === uid,
+      ...(errCode ? { errCode } : {}),
       standalone: isRunningStandaloneHtml(),
       sdkVersion: SDK_VERSION,
     };
@@ -849,6 +872,14 @@ export async function createCloudProject(
       tokenMeta.hasEmail =
         typeof tokenResult.claims.email === 'string' && tokenResult.claims.email.length > 0;
       tokenMeta.provider = String(tokenResult.signInProvider || '');
+      const claimSub = tokenResult.claims.sub || tokenResult.claims.user_id;
+      if (typeof claimSub === 'string') {
+        tokenMeta.tokenMatchesUid = claimSub === uid;
+      }
+      const expMs = Date.parse(tokenResult.expirationTime);
+      if (Number.isFinite(expMs)) {
+        tokenMeta.expInSec = Math.round((expMs - Date.now()) / 1000);
+      }
     } catch {
       // Keep non-token diagnostics even if ID token inspection fails
     }

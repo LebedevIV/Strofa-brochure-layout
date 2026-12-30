@@ -420,6 +420,11 @@ export function summarizeProjectDocForRuleDebug(
     provider?: string;
     existing?: 'true' | 'false' | 'denied' | 'err';
     sameOwner?: boolean;
+    adminDoc?: 'true' | 'false' | 'denied' | 'err';
+    sameCurUid?: boolean;
+    tokenMatchesUid?: boolean;
+    expInSec?: number;
+    errCode?: string;
     standalone?: boolean;
     sdkVersion?: string;
   }
@@ -431,6 +436,11 @@ export function summarizeProjectDocForRuleDebug(
     if (tokenMeta.provider) parts.push(`pr=${tokenMeta.provider}`);
     if (tokenMeta.existing) parts.push(`ex=${tokenMeta.existing}`);
     if (tokenMeta.sameOwner !== undefined) parts.push(`own=${tokenMeta.sameOwner}`);
+    if (tokenMeta.adminDoc) parts.push(`adm=${tokenMeta.adminDoc}`);
+    if (tokenMeta.sameCurUid !== undefined) parts.push(`cur=${tokenMeta.sameCurUid}`);
+    if (tokenMeta.tokenMatchesUid !== undefined) parts.push(`tuid=${tokenMeta.tokenMatchesUid}`);
+    if (tokenMeta.expInSec !== undefined) parts.push(`exp=${tokenMeta.expInSec}`);
+    if (tokenMeta.errCode) parts.push(`code=${tokenMeta.errCode}`);
     if (tokenMeta.standalone !== undefined) parts.push(`sa=${tokenMeta.standalone}`);
     if (tokenMeta.sdkVersion) parts.push(`sdk=${tokenMeta.sdkVersion}`);
   }
@@ -450,14 +460,28 @@ export function summarizeProjectDocForRuleDebug(
   parts.push(`fmt=${String(s.formatId ?? 'X')}`);
   const intFlag = (v: unknown) =>
     typeof v === 'number' ? `${v}${Number.isInteger(v) ? 'i' : 'f'}` : 'X';
+  const numVal = (v: unknown) => (typeof v === 'number' ? String(v) : typeof v);
   parts.push(`sc=${intFlag(s.sheetCount)}`);
   if ('cutLineStyleVersion' in s) parts.push(`ver=${intFlag(s.cutLineStyleVersion)}`);
   if ('nupCopies' in s) parts.push(`cop=${intFlag(s.nupCopies)}`);
-  parts.push(`sw=${String(s.sheetWidthMm ?? 'X')}x${String(s.sheetHeightMm ?? 'X')}`);
+  parts.push(`sw=${numVal(s.sheetWidthMm)}x${numVal(s.sheetHeightMm)}`);
+  parts.push(
+    `m=${numVal(s.marginTopMm)}/${numVal(s.marginBottomMm)}/${numVal(s.marginInnerMm)}/${numVal(s.marginOuterMm)}`
+  );
+  parts.push(`cr=${numVal(s.creepPerSheetMm)}`);
+  parts.push(`bl=${numVal(s.bleedMm)}`);
+  if ('cutLineWidthPt' in s) parts.push(`cw=${numVal(s.cutLineWidthPt)}`);
+  if ('cutLineGapPt' in s) parts.push(`cg=${numVal(s.cutLineGapPt)}`);
+  if ('printerMarginMm' in s) parts.push(`pm=${numVal(s.printerMarginMm)}`);
+  if ('nupGapMm' in s) parts.push(`ng=${numVal(s.nupGapMm)}`);
+  if ('nupAnchorOffsetXMm' in s || 'nupAnchorOffsetYMm' in s) {
+    parts.push(`ao=${numVal(s.nupAnchorOffsetXMm)}/${numVal(s.nupAnchorOffsetYMm)}`);
+  }
   parts.push(`hl=${typeof s.headerText === 'string' ? s.headerText.length : 'X'}`);
   parts.push(`fll=${typeof s.footerText === 'string' ? s.footerText.length : 'X'}`);
   parts.push(`fl=${typeof s.defaultFont === 'string' ? s.defaultFont.length : 'X'}`);
-  parts.push(`fs=${String(s.defaultFontSizePt ?? 'X')}`);
+  parts.push(`fs=${numVal(s.defaultFontSizePt)}`);
+  parts.push(`lh=${numVal(s.defaultLineHeight)}`);
   parts.push(`pt=${typeof s.paperTint === 'string' ? VALID_HEX_COLOR_RE.test(s.paperTint) : false}`);
   parts.push(`tc=${typeof s.defaultTextColor === 'string' ? VALID_HEX_COLOR_RE.test(s.defaultTextColor) : false}`);
   if ('creepMode' in s) parts.push(`cm=${String(s.creepMode)}`);
@@ -466,6 +490,19 @@ export function summarizeProjectDocForRuleDebug(
   if ('nupAnchor' in s) parts.push(`an=${String(s.nupAnchor)}`);
   if ('nupCutMode' in s) parts.push(`ct=${String(s.nupCutMode)}`);
   if ('resizeStrategy' in s) parts.push(`rs=${String(s.resizeStrategy)}`);
+  const boolFlags = [
+    s.showCropMarks,
+    s.showFoldLine,
+    s.showPageNumbers,
+    s.cutLinesExtendToMargin,
+    s.nupUsePrinterMarginsAsPageMargins,
+    s.nupStripMode,
+    s.nupSharedCutInnerLine,
+    s.nupSharedCutOuterBleed,
+  ]
+    .map((v) => (v === undefined ? '-' : typeof v === 'boolean' ? (v ? '1' : '0') : '?'))
+    .join('');
+  parts.push(`b=${boolFlags}`);
   const badKey = Object.entries(s).find(
     ([, v]) => v === undefined || (typeof v === 'number' && !Number.isFinite(v))
   );

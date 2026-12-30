@@ -195,6 +195,7 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
   const [errorText, setErrorText] = useState<string | null>(null);
   const [copiedUid, setCopiedUid] = useState(false);
   const [copiedEmail, setCopiedEmail] = useState(false);
+  const [copiedError, setCopiedError] = useState(false);
   const [checkingAccess, setCheckingAccess] = useState(false);
   const [cloudFilter, setCloudFilter] = useState<'all' | 'mine' | 'other'>('all');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -615,8 +616,41 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
           </div>
         )}
         {errorText && (
-          <div className="px-4 py-2.5 rounded-lg bg-[#C43E2F]/12 text-xs text-[#A33024] dark:text-[#F28477]">
-            {errorText}
+          <div
+            role="alert"
+            className="px-4 py-2.5 rounded-lg bg-[#C43E2F]/12 text-xs text-[#A33024] dark:text-[#F28477] flex flex-col sm:flex-row sm:items-start justify-between gap-2"
+          >
+            <span className="flex-1 min-w-0 break-words select-text leading-relaxed">
+              {errorText}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                void (async () => {
+                  try {
+                    await navigator.clipboard.writeText(errorText);
+                    setCopiedError(true);
+                    window.setTimeout(() => setCopiedError(false), 2000);
+                  } catch {
+                    // Text remains selectable for manual copy
+                  }
+                })();
+              }}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[#C43E2F]/35 hover:bg-[#C43E2F]/15 text-[11px] font-medium shrink-0 self-end sm:self-start cursor-pointer transition-colors"
+              aria-label="Скопировать текст ошибки"
+            >
+              {copiedError ? (
+                <>
+                  <Check className="w-3.5 h-3.5" />
+                  <span>Скопировано</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>Копировать</span>
+                </>
+              )}
+            </button>
           </div>
         )}
 

@@ -6,6 +6,7 @@ import {
   formatTabHash,
   getHelpSectionDomId,
   HELP_SECTION_IDS,
+  isSafeProjectId,
   parseAppHash,
   pushUrlHash,
 } from './deepLinks';
@@ -68,6 +69,64 @@ test('parseAppHash resolves canonical and legacy #help-section-* internal Help a
     helpSectionId: 'shortcuts',
     canonicalHash: '#help-shortcuts',
   });
+});
+
+test('formatTabHash and parseAppHash support safe case-sensitive #tab?project=<id> routing', () => {
+  assert.equal(isSafeProjectId('chapbook_AbC_123-xyz'), true);
+  assert.equal(isSafeProjectId(''), false);
+  assert.equal(isSafeProjectId('bad id'), false);
+  assert.equal(isSafeProjectId('../secret'), false);
+  assert.equal(isSafeProjectId('<script>alert(1)</script>'), false);
+  assert.equal(isSafeProjectId('a'.repeat(129)), false);
+
+  assert.equal(formatTabHash('manuscript', 'chapbook_AbC_123'), '#manuscript?project=chapbook_AbC_123');
+  assert.equal(formatTabHash('editor', 'chapbook_AbC_123'), '#editor?project=chapbook_AbC_123');
+  assert.equal(formatTabHash('imposition', 'chapbook_AbC_123'), '#imposition?project=chapbook_AbC_123');
+  assert.equal(formatTabHash('preview3d', 'chapbook_AbC_123'), '#preview3d?project=chapbook_AbC_123');
+
+  // Non-project tabs and invalid IDs omit ?project=
+  assert.equal(formatTabHash('help', 'chapbook_AbC_123'), '#help');
+  assert.equal(formatTabHash('projects', 'chapbook_AbC_123'), '#projects');
+  assert.equal(formatTabHash('editor', '../oops'), '#editor');
+  assert.equal(formatTabHash('editor', null), '#editor');
+
+  // Case preservation + ignoring extra PII/unknown query params
+  assert.deepEqual(
+    parseAppHash('#EDITOR?project=chapbook_AbC_123&user=alice@example.com&uid=12345'),
+    {
+      kind: 'tab',
+      tab: 'editor',
+      projectId: 'chapbook_AbC_123',
+      canonicalHash: '#editor?project=chapbook_AbC_123',
+    }
+  );
+
+  // Invalid project IDs are dropped cleanly without breaking tab navigation
+  assert.deepEqual(parseAppHash('#manuscript?project=%3Cscript%3Ealert(1)%3C%2Fscript%3E'), {
+    kind: 'tab',
+    tab: 'manuscript',
+    canonicalHash: '#manuscript',
+  });
+
+  // Non-project tabs ignore ?project=
+  assert.deepEqual(parseAppHash('#help?project=chapbook_AbC_123'), {
+    kind: 'tab',
+    tab: 'help',
+    canonicalHash: '#help',
+  });
+  assert.deepEqual(parseAppHash('#projects?project=chapbook_AbC_123'), {
+    kind: 'tab',
+    tab: 'projects',
+    canonicalHash: '#projects',
+  });
+  assert.deepEqual(parseAppHash('#start?project=chapbook_AbC_123'), {
+    kind: 'start',
+    canonicalHash: '#start',
+  });
+
+  // Invite & public view hashes stay handled separately
+  assert.deepEqual(parseAppHash('#join?project=chapbook_AbC_123&key=secretkey'), { kind: 'none' });
+  assert.deepEqual(parseAppHash('#view?key=secretviewkey'), { kind: 'none' });
 });
 
 test('buildDeepLinkUrl constructs shareable URLs for http(s) and local file:// copies', () => {
