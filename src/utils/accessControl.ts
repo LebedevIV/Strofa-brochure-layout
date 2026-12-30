@@ -413,7 +413,15 @@ export function findProjectRuleViolation(
  */
 export function formatCloudSaveError(
   err: unknown,
-  options?: { isAllowlisted?: boolean; isAdmin?: boolean }
+  options?: {
+    isAllowlisted?: boolean;
+    isAdmin?: boolean;
+    loaded?: boolean;
+    creationMode?: CloudCreationMode;
+    emailVerified?: boolean;
+    checkError?: boolean;
+    databaseId?: string;
+  }
 ): string {
   const raw = err instanceof Error ? err.message : String(err || '');
   if (!raw) return 'Не удалось сохранить проект в облако.';
@@ -451,16 +459,32 @@ export function formatCloudSaveError(
   }
 
   if (lower.includes('missing or insufficient permissions') || lower.includes('permission-denied')) {
+    const diagParts: string[] = [];
+    if (options?.databaseId) {
+      const shortDb =
+        options.databaseId.length > 14
+          ? `…${options.databaseId.slice(-8)}`
+          : options.databaseId;
+      diagParts.push(`db=${shortDb}`);
+    }
+    if (options?.loaded !== undefined) diagParts.push(`loaded=${options.loaded}`);
+    if (options?.isAdmin !== undefined) diagParts.push(`admin=${options.isAdmin}`);
+    if (options?.isAllowlisted !== undefined) diagParts.push(`list=${options.isAllowlisted}`);
+    if (options?.creationMode) diagParts.push(`mode=${options.creationMode}`);
+    if (options?.emailVerified !== undefined) diagParts.push(`verified=${options.emailVerified}`);
+    if (options?.checkError) diagParts.push('checkErr=true');
+    const diagSuffix = diagParts.length > 0 ? ` [${diagParts.join(', ')}]` : '';
+
     if (parsedPath.includes('/pages')) {
-      return `Недостаточно прав или ошибка проверки данных страницы (${parsedPath}). Проверьте размер текста/иллюстраций и повторите.`;
+      return `Недостаточно прав или ошибка проверки данных страницы (${parsedPath}). Проверьте размер текста/иллюстраций и повторите.${diagSuffix}`;
     }
     if (parsedPath.includes('/members')) {
-      return `Недостаточно прав при записи участника проекта (${parsedPath}). Попробуйте обновить страницу и повторить.`;
+      return `Недостаточно прав при записи участника проекта (${parsedPath}). Попробуйте обновить страницу и повторить.${diagSuffix}`;
     }
     if (options?.isAdmin || options?.isAllowlisted) {
-      return `Отказ правил безопасности Firestore при сохранении (${parsedOp || 'write'} ${parsedPath || 'projects'}). Убедитесь, что в базе активны свежие правила и email в белом списке указан с enabled: true.`;
+      return `Отказ правил безопасности Firestore при сохранении (${parsedOp || 'write'} ${parsedPath || 'projects'}). Убедитесь, что в базе активны свежие правила и email в белом списке указан с enabled: true.${diagSuffix}`;
     }
-    return 'Недостаточно прав: создание новых проектов ограничено белым списком владельца базы.';
+    return `Недостаточно прав: создание новых проектов ограничено белым списком владельца базы.${diagSuffix}`;
   }
 
   return parsedError.length > 220 ? `${parsedError.slice(0, 220)}…` : parsedError;

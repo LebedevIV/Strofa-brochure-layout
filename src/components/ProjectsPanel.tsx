@@ -61,6 +61,7 @@ interface ProjectsPanelProps {
   user: User | null;
   authReady: boolean;
   isCloudConfigured?: boolean;
+  activeDatabaseId?: string;
   cloudAccess?: CloudAccessStatus;
   currentProject: ChapbookProject;
   cloudProjects: CloudProjectSummary[];
@@ -126,6 +127,7 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
   user,
   authReady,
   isCloudConfigured = true,
+  activeDatabaseId,
   cloudAccess,
   currentProject,
   cloudProjects,
@@ -228,7 +230,17 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
         setFeedback('Права пока не изменились. Убедитесь, что указанный ниже email добавлен администратором с enabled: true.');
       }
     } catch (err) {
-      setErrorText(formatCloudSaveError(err, { isAllowlisted: cloudAccess?.isAllowlisted, isAdmin: cloudAccess?.isAdmin }));
+      setErrorText(
+        formatCloudSaveError(err, {
+          isAllowlisted: cloudAccess?.isAllowlisted,
+          isAdmin: cloudAccess?.isAdmin,
+          loaded: cloudAccess?.loaded,
+          creationMode: cloudAccess?.creationMode,
+          emailVerified: user?.emailVerified,
+          checkError: cloudAccess?.checkError,
+          databaseId: activeDatabaseId,
+        })
+      );
     } finally {
       setCheckingAccess(false);
     }
@@ -875,20 +887,30 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
                     !isCloudConfigured ||
                     !user ||
                     user.isAnonymous ||
+                    Boolean(cloudAccess && !cloudAccess.loaded) ||
                     isCreationRestricted ||
                     busyAction === 'save'
                   }
                   onClick={async () => {
                     setBusyAction('save');
                     setErrorText(null);
+                    let latestStatus = cloudAccess;
                     try {
+                      if (onRefreshCloudAccess && (!latestStatus?.loaded || !latestStatus.canCreateProjects)) {
+                        latestStatus = await onRefreshCloudAccess();
+                      }
                       await onSaveCurrentToCloud();
                       setFeedback('Проект сохранён в облако. Включена автосинхронизация.');
                     } catch (err) {
                       setErrorText(
                         formatCloudSaveError(err, {
-                          isAllowlisted: cloudAccess?.isAllowlisted,
-                          isAdmin: cloudAccess?.isAdmin,
+                          isAllowlisted: latestStatus?.isAllowlisted,
+                          isAdmin: latestStatus?.isAdmin,
+                          loaded: latestStatus?.loaded,
+                          creationMode: latestStatus?.creationMode,
+                          emailVerified: user?.emailVerified,
+                          checkError: latestStatus?.checkError,
+                          databaseId: activeDatabaseId,
                         })
                       );
                     } finally {
@@ -903,11 +925,13 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
                       ? 'Облако не настроено (локальный режим)'
                       : !user || user.isAnonymous
                         ? 'Для сохранения в облако нужен аккаунт Google'
-                        : isCreationRestricted
-                          ? 'Создание новых проектов ограничено'
-                          : busyAction === 'save'
-                            ? 'Сохранение…'
-                            : 'Сохранить в облако'}
+                        : cloudAccess && !cloudAccess.loaded
+                          ? 'Проверка доступа…'
+                          : isCreationRestricted
+                            ? 'Создание новых проектов ограничено'
+                            : busyAction === 'save'
+                              ? 'Сохранение…'
+                              : 'Сохранить в облако'}
                   </span>
                 </button>
               </div>

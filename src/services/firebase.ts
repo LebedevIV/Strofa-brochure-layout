@@ -124,6 +124,8 @@ export const isCloudConfigured = resolvedFirebaseConfig !== null;
 export const firebaseConfigSource: 'env' | 'file' | 'none' = resolvedFirebaseConfig
   ? resolvedFirebaseConfig.source
   : 'none';
+export const activeFirestoreDatabaseId: string =
+  resolvedFirebaseConfig?.firestoreDatabaseId || '(default)';
 
 const app: FirebaseApp | null = resolvedFirebaseConfig
   ? initializeApp(toFirebaseAppOptions(resolvedFirebaseConfig))
@@ -363,7 +365,9 @@ export async function fetchCloudAccessStatus(
     allowRes.value.data().enabled === true;
 
   const checkError =
-    configRes.status === 'rejected' || (Boolean(emailKey) && allowRes.status === 'rejected');
+    adminRes.status === 'rejected' ||
+    configRes.status === 'rejected' ||
+    (Boolean(emailKey) && allowRes.status === 'rejected');
 
   return computeCloudAccessStatus({
     isCloudConfigured: true,

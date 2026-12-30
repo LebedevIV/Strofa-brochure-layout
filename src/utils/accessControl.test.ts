@@ -148,8 +148,16 @@ test('formatCloudSaveError distinguishes whitelist, page validation, allowlisted
     /enabled: true/
   );
   assert.match(
-    formatCloudSaveError(allowlistedPerm, { isAllowlisted: false }),
-    /белым списком/
+    formatCloudSaveError(allowlistedPerm, {
+      isAllowlisted: false,
+      isAdmin: false,
+      loaded: true,
+      creationMode: 'allowlist',
+      emailVerified: true,
+      checkError: true,
+      databaseId: 'ai-studio-8a59389e-6cc4-4207-acd0-aa0a297a0ee3',
+    }),
+    /белым списком.*\[db=…297a0ee3, loaded=true, admin=false, list=false, mode=allowlist, verified=true, checkErr=true\]/
   );
 
   assert.match(

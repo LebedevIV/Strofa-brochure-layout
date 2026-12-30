@@ -78,6 +78,7 @@ import {
   deleteProjectInvite,
   deletePublicSharedView,
   deleteUserDefaultsFromCloud,
+  activeFirestoreDatabaseId,
   fetchCloudAccessStatus,
   fetchCloudProjectSnapshot,
   fetchPublicSharedView,
@@ -2254,6 +2255,11 @@ function StudioApp() {
           formatCloudSaveError(err, {
             isAllowlisted: currentStatus.isAllowlisted,
             isAdmin: currentStatus.isAdmin,
+            loaded: currentStatus.loaded,
+            creationMode: currentStatus.creationMode,
+            emailVerified: user?.emailVerified,
+            checkError: currentStatus.checkError,
+            databaseId: activeFirestoreDatabaseId,
           })
         );
       }
@@ -3612,6 +3618,7 @@ function StudioApp() {
             user={user}
             authReady={authReady}
             isCloudConfigured={isCloudConfigured}
+            activeDatabaseId={activeFirestoreDatabaseId}
             cloudAccess={cloudAccess}
             currentProject={project}
             cloudProjects={cloudProjects}
