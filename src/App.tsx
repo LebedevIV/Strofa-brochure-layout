@@ -14,6 +14,7 @@ import {
   FileText,
   FolderKanban,
   FolderOpen,
+  HardDrive,
   HelpCircle,
   Layers,
   Link2,
@@ -709,6 +710,9 @@ function StudioApp() {
   const isPublicViewReadOnlyRef = useRef<boolean>(false);
   isPublicViewReadOnlyRef.current = Boolean(publicViewMeta);
   const [syncStatus, setSyncStatus] = useState<string>('Локальное автосохранение');
+  const [localSaveState, setLocalSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [lastLocalSavedAtMs, setLastLocalSavedAtMs] = useState<number | null>(null);
+  const lastAutoAccessCheckRef = useRef<number>(0);
 
   // Parse URL invite from preferred #join?project=...&key=... fragment (or legacy ?project=...&code=...)
   const [inviteParams, setInviteParams] = useState<{ projectId: string; code: string }>(() => {
@@ -945,18 +949,30 @@ function StudioApp() {
     const latestProj = currentProjectRef.current;
     userMutatedRecentRef.current = true;
     void requestPersistentStorage();
-    void persistActiveDraftToIdb(latestProj);
+    setLocalSaveState('saving');
     const next = computeUpsertedRecentProjects(recentProjectsRef.current, latestProj, {
       isDemo: currentProjectIsDemoRef.current,
       updatedAtMs: latestProj.updatedAtMs || Date.now(),
     });
     recentProjectsRef.current = next;
     setRecentProjects(next);
-    void persistRecentProjectsToIdb(next);
+    void Promise.all([persistActiveDraftToIdb(latestProj), persistRecentProjectsToIdb(next)])
+      .then(([draftOk]) => {
+        if (draftOk) {
+          setLocalSaveState('saved');
+          setLastLocalSavedAtMs(Date.now());
+        } else {
+          setLocalSaveState('error');
+        }
+      })
+      .catch(() => {
+        setLocalSaveState('error');
+      });
   }, []);
 
   useEffect(() => {
-    if (!hasActiveProject) return;
+    if (!hasActiveProject || isPublicViewReadOnlyRef.current) return;
+    setLocalSaveState('saving');
     const timer = window.setTimeout(() => {
       localDraftTimerRef.current = null;
       persistCurrentLocalDraftNow();
@@ -1023,7 +1039,16 @@ function StudioApp() {
       recentProjectsRef.current = next;
       setRecentProjects(next);
       void persistRecentProjectsToIdb(next);
-      void persistActiveDraftToIdb(normalized);
+      void persistActiveDraftToIdb(normalized)
+        .then((ok) => {
+          if (ok && !isPublicViewReadOnlyRef.current) {
+            setLocalSaveState('saved');
+            setLastLocalSavedAtMs(Date.now());
+          }
+        })
+        .catch(() => {
+          if (!isPublicViewReadOnlyRef.current) setLocalSaveState('error');
+        });
       setActivePageNumber(options.pageNumber);
       const targetTab = options.tab || 'manuscript';
       setActiveTab(targetTab);
@@ -1141,14 +1166,13 @@ function StudioApp() {
       setAuthReady(true);
       if (nextUser) {
         setSyncStatus('Готов к синхронизации');
-        void refreshCloudList(nextUser.uid, false);
         setCloudAccess(INITIAL_CLOUD_ACCESS_STATUS);
+        // Resolve access role once before listing cloud projects to avoid double reads for admins
         void fetchCloudAccessStatus(nextUser, { preferServer: true }).then((status) => {
           if (!active) return;
           setCloudAccess(status);
-          if (status.isAdmin) {
-            void refreshCloudList(nextUser.uid, true);
-          }
+          lastAutoAccessCheckRef.current = Date.now();
+          void refreshCloudList(nextUser.uid, status.isAdmin);
         });
       } else {
         setChatOpen(false);
@@ -1179,7 +1203,7 @@ function StudioApp() {
     };
   }, [refreshCloudList]);
 
-  // Automatically re-check server permissions when opening Projects tab while restricted
+  // Automatically re-check server permissions when opening Projects tab while restricted (throttled >= 30s)
   useEffect(() => {
     if (
       activeTab === 'projects' &&
@@ -1190,6 +1214,9 @@ function StudioApp() {
       cloudAccess.loaded &&
       !cloudAccess.canCreateProjects
     ) {
+      const now = Date.now();
+      if (now - lastAutoAccessCheckRef.current < 30_000) return;
+      lastAutoAccessCheckRef.current = now;
       void handleRefreshCloudAccess();
     }
   }, [activeTab, user, cloudAccess.loaded, cloudAccess.canCreateProjects, handleRefreshCloudAccess]);
@@ -1593,9 +1620,9 @@ function StudioApp() {
     );
   }, [authReady, user, activeCloudId, project, setRecentMirrorMeta]);
 
-  // Update active page presence in Firestore when collaborating (throttled)
+  // Update active page presence in Firestore when collaborating (throttled; skipped for solo authors to save writes)
   useEffect(() => {
-    if (!user || !activeCloudId) return;
+    if (!user || !activeCloudId || collaborators.length <= 1) return;
     const timer = window.setTimeout(() => {
       void updateCollaboratorActivePage(
         activeCloudId,
@@ -1605,7 +1632,7 @@ function StudioApp() {
       );
     }, 900);
     return () => window.clearTimeout(timer);
-  }, [user, activeCloudId, activePageNumber]);
+  }, [user, activeCloudId, activePageNumber, collaborators.length]);
 
   const runCloudPageResize = useCallback(
     (
@@ -3521,6 +3548,44 @@ function StudioApp() {
               <span className="hidden sm:inline font-mono-tabular whitespace-nowrap">
                 {project.settings.sheetCount} лист. ({project.pages.length} стр.)
               </span>
+              {!publicViewMeta && localSaveState !== 'idle' && (
+                <>
+                  <span aria-hidden="true" className="hidden md:inline">·</span>
+                  <span
+                    className={`hidden md:inline-flex items-center gap-1 whitespace-nowrap ${
+                      localSaveState === 'error'
+                        ? 'text-red-600 dark:text-red-400'
+                        : 'text-[#6B6760] dark:text-[#9A9AA6]'
+                    }`}
+                    title={
+                      localSaveState === 'saving'
+                        ? 'Сохранение локальной копии в браузере (IndexedDB)…'
+                        : localSaveState === 'error'
+                          ? 'Не удалось записать локальную копию в IndexedDB (проверьте свободное место или режим инкогнито)'
+                          : lastLocalSavedAtMs
+                            ? `Локальная копия сохранена в браузере (IndexedDB) в ${new Date(lastLocalSavedAtMs).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`
+                            : 'Локальная копия сохранена в браузере (IndexedDB)'
+                    }
+                  >
+                    {localSaveState === 'saving' ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    ) : localSaveState === 'error' ? (
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                    ) : (
+                      <HardDrive className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    <span>
+                      {localSaveState === 'saving'
+                        ? 'Локально…'
+                        : localSaveState === 'error'
+                          ? 'Ошибка локально'
+                          : lastLocalSavedAtMs
+                            ? `Локально · ${new Date(lastLocalSavedAtMs).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}`
+                            : 'Локально'}
+                    </span>
+                  </span>
+                </>
+              )}
               {project.isCloud && (
                 <>
                   <span aria-hidden="true" className="hidden md:inline">·</span>

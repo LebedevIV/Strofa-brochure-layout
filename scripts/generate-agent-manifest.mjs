@@ -21,6 +21,7 @@ const copyPairs = [
   ['AGENTS.md', 'agent/AGENTS.md'],
   ['.agents/skills/strofa-typesetting/SKILL.md', 'agent/strofa-typesetting-SKILL.md'],
   ['.agents/skills/strofa-print-prep/SKILL.md', 'agent/strofa-print-prep-SKILL.md'],
+  ['.agents/skills/strofa-firebase-ops/SKILL.md', 'agent/strofa-firebase-ops-SKILL.md'],
 ];
 
 for (const [srcRel, dstRel] of copyPairs) {

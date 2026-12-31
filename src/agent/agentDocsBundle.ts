@@ -1,6 +1,7 @@
 import agentsMdContent from '../../AGENTS.md?raw';
 import typesettingSkillContent from '../../.agents/skills/strofa-typesetting/SKILL.md?raw';
 import printPrepSkillContent from '../../.agents/skills/strofa-print-prep/SKILL.md?raw';
+import firebaseOpsSkillContent from '../../.agents/skills/strofa-firebase-ops/SKILL.md?raw';
 import { buildAgentManifest } from './toolDefinitions';
 
 export interface AgentDownloadableDoc {
@@ -24,6 +25,7 @@ Strofa is designed to be human-first in the UI and natively controllable by AI a
 - [AGENTS.md](/agent/AGENTS.md): Project architecture invariants, format definitions, test commands, and security boundaries (AAIF standard).
 - [Skill: strofa-typesetting](/agent/strofa-typesetting-SKILL.md): Portable AAIF/agentskills.io skill for creating, formatting, importing, editing the Manuscript tab, setting/resetting per-page margins, checking sync/role status, and validating poetry chapbooks.
 - [Skill: strofa-print-prep](/agent/strofa-print-prep-SKILL.md): Portable AAIF/agentskills.io skill for saddle-stitch imposition, live mm margins/creep, dense dotted cut lines & spacing, printer margin test sheet, edge-as-cut safety checks, A4 duplex calibration (\`dx/dy\`, \`▸/⊕\`), Smart PDF, Word \`.docx\`, and offline HTML export.
+- [Skill: strofa-firebase-ops](/agent/strofa-firebase-ops-SKILL.md): Fork/ops skill for Firebase Auth & Google Cloud API key setup, RBAC allowlists, Firestore Rules 1,000-expression limit tuning, quota optimization, and PII-free debugging.
 
 ## Supported Browser Connectors
 1. **WebMCP (W3C Draft)**: Registers all tools via \`document.modelContext.registerTool(..., { signal })\` (with fallback to early \`navigator.modelContext.registerTool\`).
@@ -73,6 +75,14 @@ export const AGENT_DOWNLOADABLE_DOCS: readonly AgentDownloadableDoc[] = [
     mimeType: 'text/markdown;charset=utf-8',
     description: 'Сценарий спуска полос, пробного листа 1, меток ▸/⊕, калибровки X/Y и экспорта.',
     getContent: () => printPrepSkillContent,
+  },
+  {
+    id: 'skill-firebase',
+    label: 'Skill: Firebase и права (SKILL.md)',
+    filename: 'strofa-firebase-ops-SKILL.md',
+    mimeType: 'text/markdown;charset=utf-8',
+    description: 'Настройка форков, правил доступа, лимита 1 000 выражений Firestore, квот и диагностики.',
+    getContent: () => firebaseOpsSkillContent,
   },
   {
     id: 'llms',

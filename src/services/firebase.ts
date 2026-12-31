@@ -674,6 +674,34 @@ export async function listUserCloudProjects(
   const summaries = new Map<string, CloudProjectSummary>();
   const projectsPath = 'projects';
 
+  // Fast path for verified admins: a single bounded scan covers owned, shared, and workspace projects
+  // (avoids redundant ownedQuery + memberships N+1 reads on every refresh).
+  if (options?.isAdmin) {
+    try {
+      const allSnap = await getDocs(query(collection(db, projectsPath), limit(80)));
+      allSnap.forEach((docSnap) => {
+        const d = docSnap.data();
+        const ownerId = String(d.ownerId || '');
+        summaries.set(docSnap.id, {
+          id: docSnap.id,
+          title: String(d.title || 'Без названия'),
+          author: String(d.author || ''),
+          sheetCount: Number(d.settings?.sheetCount || 10),
+          formatId: d.settings?.formatId || 'a5-half',
+          role: 'owner',
+          isShared: Boolean(d.isShared),
+          ownerId,
+          ownerName: String(d.ownerName || ''),
+          ...(ownerId !== uid ? { isAdminView: true } : {}),
+          updatedAtMs: toMillis(d.updatedAt),
+        });
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, projectsPath);
+    }
+    return Array.from(summaries.values()).sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+  }
+
   // 1. Owned projects
   try {
     const ownedQuery = query(
@@ -717,11 +745,7 @@ export async function listUserCloudProjects(
         if (projSnap.exists() && memberSnap.exists()) {
           const d = projSnap.data();
           const md = memberSnap.data();
-          const role: CollaboratorRole = options?.isAdmin
-            ? 'owner'
-            : isValidCollaboratorRole(md.role)
-              ? md.role
-              : 'viewer';
+          const role: CollaboratorRole = isValidCollaboratorRole(md.role) ? md.role : 'viewer';
           summaries.set(pid, {
             id: pid,
             title: String(d.title || refData.title || 'Совместный проект'),
@@ -732,7 +756,6 @@ export async function listUserCloudProjects(
             isShared: Boolean(d.isShared),
             ownerId: String(d.ownerId || ''),
             ownerName: String(d.ownerName || ''),
-            ...(options?.isAdmin && d.ownerId !== uid ? { isAdminView: true } : {}),
             updatedAtMs: toMillis(d.updatedAt),
           });
         }
@@ -742,33 +765,6 @@ export async function listUserCloudProjects(
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, membershipsPath);
-  }
-
-  // 3. Verified admin full access: also list all other cloud projects across the workspace
-  if (options?.isAdmin) {
-    try {
-      const allSnap = await getDocs(query(collection(db, projectsPath), limit(60)));
-      allSnap.forEach((docSnap) => {
-        if (summaries.has(docSnap.id)) return;
-        const d = docSnap.data();
-        const ownerId = String(d.ownerId || '');
-        summaries.set(docSnap.id, {
-          id: docSnap.id,
-          title: String(d.title || 'Без названия'),
-          author: String(d.author || ''),
-          sheetCount: Number(d.settings?.sheetCount || 10),
-          formatId: d.settings?.formatId || 'a5-half',
-          role: 'owner',
-          isShared: Boolean(d.isShared),
-          ownerId,
-          ownerName: String(d.ownerName || ''),
-          isAdminView: ownerId !== uid,
-          updatedAtMs: toMillis(d.updatedAt),
-        });
-      });
-    } catch (error) {
-      console.warn('Could not list all workspace projects for admin:', error);
-    }
   }
 
   return Array.from(summaries.values()).sort((a, b) => b.updatedAtMs - a.updatedAtMs);

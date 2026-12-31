@@ -56,7 +56,7 @@ The live page exposes 19 validated tools from a single source of truth (`src/age
 - **WebMCP (W3C Draft)**: `document.modelContext.registerTool(..., { signal })` with fallback to early `navigator.modelContext.registerTool` (never calls deprecated `provideContext()`).
 - **Direct JS API**: `window.strofa` (`listTools()`, `getSchema()`, `getState()` incl. read-only `sync` summary with `role` & `isReadOnlyPublicView`, `call(name, args)`, `subscribe(cb)`), frozen via `Object.freeze`.
 - **`postMessage` bridge**: same-origin only (`protocol: 'strofa.agent.v1'`), rejecting cross-origin callers (and restricting opaque `file://` replies strictly to self-window).
-- **Discovery files** (mirrored in both `public/` and `docs/`): `agent-tools.json`, `llms.txt`, `agent/AGENTS.md`, `agent/strofa-typesetting-SKILL.md`, `agent/strofa-print-prep-SKILL.md`.
+- **Discovery files** (mirrored in both `public/` and `docs/`): `agent-tools.json`, `llms.txt`, `agent/AGENTS.md`, `agent/strofa-typesetting-SKILL.md`, `agent/strofa-print-prep-SKILL.md`, `agent/strofa-firebase-ops-SKILL.md`.
 
 ## Key Project Map
 - `src/App.tsx` — App shell, Start Screen routing, `#join`/`#view` hash routing, IndexedDB hydration, mirror reconciliation, history stack, cloud sync, agent host binding.
@@ -64,7 +64,7 @@ The live page exposes 19 validated tools from a single source of truth (`src/age
 - `src/agent/` — `toolDefinitions.ts` (schemas + validators, v1.4.0), `strofaAgentCore.ts` (controller + `sync` role/read-only summary + `READ_ONLY`/`FORBIDDEN_ROLE` gating + `printerEdgeSafety`), `adapters.ts` (WebMCP / `window.strofa` / `postMessage`), `agentDocsBundle.ts` (`?raw` Help downloads), `agentApi.test.ts`.
 - `src/services/firebase.ts` — Google Auth, opt-in Anonymous guest auth, multi-tab `persistentLocalCache` Firestore, verified-Google `/users/{uid}/preferences/defaults`, creator allowlist/admin helpers (`/admins`, `/appConfig/access`, `/allowedCreators`), `/invites`, `/members`, `/sharedViews` snapshots, authoritative `fetchCloudProjectSnapshot`, `onProjectDeleted`, CRUD, real-time sync.
 - `src/utils/` — Pure logic (`imposition`, `collabRoles`, `accessControl`, `userDefaults`, `fontLoader`, `firebaseConfig`, `deepLinks`, `cutLinePresets`, `localDb`, `recentProjects`, `mirrorSync`, `manuscript`, `themePreference`, `historyStack`, `collabMerge`, `preflight`, `bulkImport`, `docxExporter`, `pdfExporter`, `pdfProjectArchive`, `directPrint`, `vectorPdfRenderer`, `pageRenderer`, `helpExporter`, `standaloneHtml`) + `*.test.ts`.
-- `.agents/skills/` — Canonical cross-tool skills (`strofa-typesetting/SKILL.md`, `strofa-print-prep/SKILL.md`, v1.4.0; auto-discovered by Codex CLI, Cursor, and Gemini CLI).
+- `.agents/skills/` — Canonical cross-tool skills (`strofa-typesetting/SKILL.md`, `strofa-print-prep/SKILL.md`, `strofa-firebase-ops/SKILL.md`; auto-discovered by Codex CLI, Cursor, and Gemini CLI).
 - `scripts/` — `generate-agent-manifest.mjs` & `build-standalone.mjs`.
 - `docs/` — Public GitHub Pages output (`index.html`, `.nojekyll`, `agent-tools.json`, `llms.txt`, `agent/*`).
 - `firestore.rules`, `firebase-blueprint.json`, `firebase-applet-config.example.json`, `SELF_HOST_FIREBASE.md`, `security_spec.md`, `CLOUDFLARE_DEPLOY.md`.

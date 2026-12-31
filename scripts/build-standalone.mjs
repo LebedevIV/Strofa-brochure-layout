@@ -134,6 +134,7 @@ async function buildStandaloneHtml() {
           <li><a href="./agent/AGENTS.md">AGENTS.md — архитектура и инварианты проекта</a></li>
           <li><a href="./agent/strofa-typesetting-SKILL.md">Skill: strofa-typesetting — вёрстка и рукопись</a></li>
           <li><a href="./agent/strofa-print-prep-SKILL.md">Skill: strofa-print-prep — спуск полос, печать A4 и экспорт</a></li>
+          <li><a href="./agent/strofa-firebase-ops-SKILL.md">Skill: strofa-firebase-ops — Firebase, права, лимиты и квоты</a></li>
         </ul>
       </main>
     </noscript>
@@ -161,6 +162,7 @@ async function buildStandaloneHtml() {
     ['agent/AGENTS.md', 'agent/AGENTS.md'],
     ['agent/strofa-typesetting-SKILL.md', 'agent/strofa-typesetting-SKILL.md'],
     ['agent/strofa-print-prep-SKILL.md', 'agent/strofa-print-prep-SKILL.md'],
+    ['agent/strofa-firebase-ops-SKILL.md', 'agent/strofa-firebase-ops-SKILL.md'],
   ];
   for (const [pubRel, docRel] of docsCopyPairs) {
     const src = path.resolve(publicDir, pubRel);
