@@ -665,9 +665,10 @@ service cloud.firestore {
         && (existing().ownerId == request.auth.uid || isProjectMemberById(projectId) || isAdmin());
 
       allow create: if (
-          // TEMPORARY DIAGNOSTIC (admin-only): isolate isValidProject/isValidSettings vs isAdmin/request.time
+          // TEMPORARY DIAGNOSTIC (admin-only): isolate isValidSettings vs top-level isValidProject checks
           isAdmin()
           && isValidId(projectId)
+          && isValidSettings(incoming().settings)
           && incoming().id == projectId
           && incoming().ownerId == request.auth.uid
           && incoming().createdAt == request.time
