@@ -283,6 +283,30 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    // TEMPORARY DIAGNOSTIC: exact copy of isValidProject without isValidSettings
+    function isValidProjectTopOnly(data) {
+      return data.keys().hasAll([
+          'id', 'title', 'subtitle', 'author', 'ownerId', 'ownerName',
+          'shareCode', 'isShared', 'settings', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'title', 'subtitle', 'author', 'ownerId', 'ownerName',
+          'shareCode', 'isShared', 'settings', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.subtitle is string && data.subtitle.size() <= 180
+        && data.author is string && data.author.size() <= 100
+        && isValidId(data.ownerId)
+        && data.ownerName is string && data.ownerName.size() <= 80
+        && isValidShareCode(data.shareCode)
+        && data.isShared is bool
+        && isValidId(data.updatedBy)
+        && data.updatedBy == request.auth.uid
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidPageStyle(st) {
       return st is map
         && st.keys().hasOnly([
@@ -665,10 +689,10 @@ service cloud.firestore {
         && (existing().ownerId == request.auth.uid || isProjectMemberById(projectId) || isAdmin());
 
       allow create: if (
-          // TEMPORARY DIAGNOSTIC (admin-only): isolate full isValidProject vs canCreateProjects()
+          // TEMPORARY DIAGNOSTIC (admin-only): isolate top-level isValidProject without isValidSettings
           isAdmin()
           && isValidId(projectId)
-          && isValidProject(incoming())
+          && isValidProjectTopOnly(incoming())
           && incoming().id == projectId
           && incoming().ownerId == request.auth.uid
           && incoming().createdAt == request.time
