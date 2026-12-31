@@ -35,8 +35,10 @@ import {
   type Firestore,
 } from 'firebase/firestore';
 import {
+  loadCustomFirebaseConfig,
   resolveFirebaseConfig,
   toFirebaseAppOptions,
+  type FirebaseConfigSource,
   type FirebaseFileConfigLike,
 } from '../utils/firebaseConfig';
 import { isRunningStandaloneHtml } from '../utils/standaloneHtml';
@@ -108,24 +110,40 @@ const bundledConfigModules = import.meta.glob<FirebaseFileConfigLike>(
 );
 const bundledConfigFallback = Object.values(bundledConfigModules)[0] ?? null;
 
-export const resolvedFirebaseConfig = resolveFirebaseConfig(
-  {
-    VITE_FIREBASE_API_KEY: import.meta.env.VITE_FIREBASE_API_KEY,
-    VITE_FIREBASE_AUTH_DOMAIN: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
-    VITE_FIREBASE_PROJECT_ID: import.meta.env.VITE_FIREBASE_PROJECT_ID,
-    VITE_FIREBASE_STORAGE_BUCKET: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
-    VITE_FIREBASE_MESSAGING_SENDER_ID: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
-    VITE_FIREBASE_APP_ID: import.meta.env.VITE_FIREBASE_APP_ID,
-    VITE_FIREBASE_MEASUREMENT_ID: import.meta.env.VITE_FIREBASE_MEASUREMENT_ID,
-    VITE_FIREBASE_FIRESTORE_DATABASE_ID: import.meta.env.VITE_FIREBASE_FIRESTORE_DATABASE_ID,
-  },
+const envFirebaseConfig = {
+  VITE_FIREBASE_API_KEY: import.meta.env.VITE_FIREBASE_API_KEY,
+  VITE_FIREBASE_AUTH_DOMAIN: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
+  VITE_FIREBASE_PROJECT_ID: import.meta.env.VITE_FIREBASE_PROJECT_ID,
+  VITE_FIREBASE_STORAGE_BUCKET: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
+  VITE_FIREBASE_MESSAGING_SENDER_ID: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
+  VITE_FIREBASE_APP_ID: import.meta.env.VITE_FIREBASE_APP_ID,
+  VITE_FIREBASE_MEASUREMENT_ID: import.meta.env.VITE_FIREBASE_MEASUREMENT_ID,
+  VITE_FIREBASE_FIRESTORE_DATABASE_ID: import.meta.env.VITE_FIREBASE_FIRESTORE_DATABASE_ID,
+};
+
+export const defaultFirebaseConfig = resolveFirebaseConfig(
+  envFirebaseConfig,
   bundledConfigFallback
 );
 
+const customFirebaseConfig =
+  typeof window !== 'undefined' && window.location?.protocol !== 'file:'
+    ? loadCustomFirebaseConfig()
+    : null;
+
+export const resolvedFirebaseConfig = resolveFirebaseConfig(
+  envFirebaseConfig,
+  bundledConfigFallback,
+  customFirebaseConfig
+);
+
 export const isCloudConfigured = resolvedFirebaseConfig !== null;
-export const firebaseConfigSource: 'env' | 'file' | 'none' = resolvedFirebaseConfig
+export const hasDefaultFirebaseConfig = defaultFirebaseConfig !== null;
+export const isCustomFirebaseConfig = resolvedFirebaseConfig?.source === 'custom';
+export const firebaseConfigSource: FirebaseConfigSource | 'none' = resolvedFirebaseConfig
   ? resolvedFirebaseConfig.source
   : 'none';
+export const activeFirebaseProjectId: string = resolvedFirebaseConfig?.projectId || '';
 export const activeFirestoreDatabaseId: string =
   resolvedFirebaseConfig?.firestoreDatabaseId || '(default)';
 

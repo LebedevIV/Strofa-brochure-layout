@@ -44,6 +44,7 @@ import { UserDefaultsModal } from './components/UserDefaultsModal';
 import { ProjectChatDrawer } from './components/ProjectChatDrawer';
 import { ToastNotice } from './components/ToastNotice';
 import { HelpDrawerProvider } from './components/HelpDrawer';
+import { ByoFirebaseModal } from './components/ByoFirebaseModal';
 import { ensureFontsForProject } from './utils/fontLoader';
 import {
   ManuscriptView,
@@ -81,13 +82,16 @@ import {
   deleteProjectInvite,
   deletePublicSharedView,
   deleteUserDefaultsFromCloud,
+  activeFirebaseProjectId,
   activeFirestoreDatabaseId,
   fetchCloudAccessStatus,
   fetchCloudProjectSnapshot,
   fetchPublicSharedView,
   fetchUserDefaults,
+  hasDefaultFirebaseConfig,
   inspectProjectInvite,
   isCloudConfigured,
+  isCustomFirebaseConfig,
   joinProjectWithInvite,
   listAllowedCreators,
   listProjectInvites,
@@ -488,6 +492,7 @@ function StudioApp() {
   const [exportModalTab, setExportModalTab] = useState<ExportModalTab>('pdf');
   const [newProjectModalOpen, setNewProjectModalOpen] = useState<boolean>(false);
   const [bulkImportOpen, setBulkImportOpen] = useState<boolean>(false);
+  const [byoFirebaseModalOpen, setByoFirebaseModalOpen] = useState<boolean>(false);
   const [toastNotice, setToastNotice] = useState<{
     message: string;
     isError: boolean;
@@ -3396,6 +3401,8 @@ function StudioApp() {
           }}
           onOpenUserDefaults={() => setUserDefaultsModalOpen(true)}
           userDefaultsCount={defaultsCtrl.overrideCount}
+          isCustomFirebaseConfig={isCustomFirebaseConfig}
+          onOpenCustomFirebase={() => setByoFirebaseModalOpen(true)}
           onOpenHelp={() => {
             setShowStartScreen(false);
             setActiveTab('help');
@@ -3517,6 +3524,8 @@ function StudioApp() {
             onOpenCloudProjects={() => openWorkspaceTab('projects')}
             onOpenUserDefaults={() => setUserDefaultsModalOpen(true)}
             userDefaultsCount={defaultsCtrl.overrideCount}
+            isCustomFirebaseConfig={isCustomFirebaseConfig}
+            onOpenCustomFirebase={() => setByoFirebaseModalOpen(true)}
           />
 
           {isCloudConfigured &&
@@ -4007,7 +4016,9 @@ function StudioApp() {
             user={user}
             authReady={authReady}
             isCloudConfigured={isCloudConfigured}
+            isCustomFirebaseConfig={isCustomFirebaseConfig}
             activeDatabaseId={activeFirestoreDatabaseId}
+            onOpenCustomFirebase={() => setByoFirebaseModalOpen(true)}
             cloudAccess={cloudAccess}
             currentProject={project}
             cloudProjects={cloudProjects}
@@ -4215,6 +4226,16 @@ function StudioApp() {
       />
     </div>
       )}
+      <ByoFirebaseModal
+        isOpen={byoFirebaseModalOpen}
+        onClose={() => setByoFirebaseModalOpen(false)}
+        isCustomActive={isCustomFirebaseConfig}
+        hasDefaultConfig={hasDefaultFirebaseConfig}
+        activeProjectId={activeFirebaseProjectId}
+        activeDatabaseId={activeFirestoreDatabaseId}
+        onBeforeReloadSignOut={isCloudConfigured && user ? handleSignOut : undefined}
+        onNotify={(msg) => showToast(msg)}
+      />
     </HelpDrawerProvider>
   );
 }

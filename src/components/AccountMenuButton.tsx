@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, Cloud, Copy, LogIn, LogOut, ShieldCheck, SlidersHorizontal, UserRound } from 'lucide-react';
+import { Check, Cloud, Copy, Database, LogIn, LogOut, ShieldCheck, SlidersHorizontal, UserRound } from 'lucide-react';
 import type { User } from 'firebase/auth';
 
 export interface AccountMenuButtonProps {
@@ -19,6 +19,8 @@ export interface AccountMenuButtonProps {
   onOpenAdminAccess?: () => void;
   onOpenUserDefaults?: () => void;
   userDefaultsCount?: number;
+  isCustomFirebaseConfig?: boolean;
+  onOpenCustomFirebase?: () => void;
 }
 
 function getUserInitials(user: User): string {
@@ -63,6 +65,8 @@ export const AccountMenuButton: React.FC<AccountMenuButtonProps> = ({
   onOpenAdminAccess,
   onOpenUserDefaults,
   userDefaultsCount = 0,
+  isCustomFirebaseConfig = false,
+  onOpenCustomFirebase,
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
@@ -295,6 +299,28 @@ export const AccountMenuButton: React.FC<AccountMenuButtonProps> = ({
               >
                 <ShieldCheck className="w-3.5 h-3.5 text-[#C85A32] shrink-0" />
                 <span>Управление доступом</span>
+              </button>
+            )}
+
+            {onOpenCustomFirebase && !user.isAnonymous && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onOpenCustomFirebase();
+                }}
+                className="w-full px-3 py-2 text-left flex items-center justify-between gap-2 text-[#2E2C28] dark:text-[#E4E4EA] hover:bg-[#EFECE4] dark:hover:bg-[#1F1F27] transition-colors cursor-pointer"
+              >
+                <span className="flex items-center gap-2 min-w-0">
+                  <Database className="w-3.5 h-3.5 text-[#2E7D6B] shrink-0" />
+                  <span className="truncate">Своя база Firebase</span>
+                </span>
+                {isCustomFirebaseConfig && (
+                  <span className="text-[10px] font-semibold text-[#2E7D6B] dark:text-[#6AD0B8] shrink-0">
+                    активна
+                  </span>
+                )}
               </button>
             )}
 

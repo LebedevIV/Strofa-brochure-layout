@@ -7,6 +7,7 @@ import {
   Cloud,
   Code2,
   Copy,
+  Database,
   Download,
   FileText,
   FolderOpen,
@@ -65,6 +66,7 @@ interface ProjectsPanelProps {
   user: User | null;
   authReady: boolean;
   isCloudConfigured?: boolean;
+  isCustomFirebaseConfig?: boolean;
   activeDatabaseId?: string;
   cloudAccess?: CloudAccessStatus;
   currentProject: ChapbookProject;
@@ -125,12 +127,14 @@ interface ProjectsPanelProps {
   adminAccessFocusSeq?: number;
   onRefreshCloudAccess?: () => Promise<CloudAccessStatus>;
   onOpenProjectChat?: () => void;
+  onOpenCustomFirebase?: () => void;
 }
 
 export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
   user,
   authReady,
   isCloudConfigured = true,
+  isCustomFirebaseConfig = false,
   activeDatabaseId,
   cloudAccess,
   currentProject,
@@ -184,6 +188,7 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
   adminAccessFocusSeq = 0,
   onRefreshCloudAccess,
   onOpenProjectChat,
+  onOpenCustomFirebase,
 }) => {
   const [newTitle, setNewTitle] = useState('');
   const [newAuthor, setNewAuthor] = useState('');
@@ -472,7 +477,23 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
             </p>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 flex-wrap justify-end shrink-0">
+            {onOpenCustomFirebase &&
+              typeof window !== 'undefined' &&
+              window.location?.protocol !== 'file:' && (
+                <button
+                  type="button"
+                  onClick={onOpenCustomFirebase}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
+                    isCustomFirebaseConfig
+                      ? 'border-[#2E7D6B]/55 bg-[#2E7D6B]/10 text-[#1F6555] dark:text-[#7CD3BE]'
+                      : 'border-[#DDD9CE] dark:border-[#2B2B34] text-[#4A4741] dark:text-[#C5C5CE] hover:border-[#C85A32]'
+                  }`}
+                >
+                  <Database className="w-3.5 h-3.5 shrink-0" />
+                  <span>{isCustomFirebaseConfig ? 'Своя БД' : 'Своя база Firebase'}</span>
+                </button>
+              )}
             {!isCloudConfigured ? (
               <span className="text-xs px-2.5 py-1 rounded-md border border-[#DDD9CE] dark:border-[#2B2B34] text-[#5C5952] dark:text-[#9E9EA8]">
                 Локальный режим
@@ -522,13 +543,26 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
         </div>
 
         {!isCloudConfigured && (
-          <div className="px-4 py-3 rounded-xl border border-[#DDD9CE] dark:border-[#2B2B34] bg-white dark:bg-[#131317] text-xs text-[#5C5952] dark:text-[#A4A4AE] leading-relaxed">
-            <span className="font-semibold text-[#171717] dark:text-[#EDEDEA]">
-              Облако не подключено — студия работает полностью локально.
-            </span>{' '}
-            Все книги, снимки и история сохраняются в браузере (IndexedDB), а экспорт HTML, PDF и DOCX доступен офлайн.
-            Если вы запустили свой форк и хотите подключить собственную базу Firebase, следуйте инструкции{' '}
-            <span className="font-mono-tabular">SELF_HOST_FIREBASE.md</span>.
+          <div className="px-4 py-3 rounded-xl border border-[#DDD9CE] dark:border-[#2B2B34] bg-white dark:bg-[#131317] text-xs text-[#5C5952] dark:text-[#A4A4AE] leading-relaxed flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <span className="font-semibold text-[#171717] dark:text-[#EDEDEA]">
+                Облако не подключено — студия работает полностью локально.
+              </span>{' '}
+              Все книги, снимки и история сохраняются в браузере (IndexedDB), а экспорт HTML, PDF и DOCX доступен офлайн.
+              Можно подключить собственную базу Firebase прямо в браузере или через форк (<span className="font-mono-tabular">SELF_HOST_FIREBASE.md</span>).
+            </div>
+            {onOpenCustomFirebase &&
+              typeof window !== 'undefined' &&
+              window.location?.protocol !== 'file:' && (
+                <button
+                  type="button"
+                  onClick={onOpenCustomFirebase}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-[#C85A32]/50 text-[#C85A32] dark:text-[#F08860] hover:bg-[#C85A32]/10 transition-colors cursor-pointer whitespace-nowrap shrink-0 self-start sm:self-center"
+                >
+                  <Database className="w-3.5 h-3.5" />
+                  <span>Подключить свою базу</span>
+                </button>
+              )}
           </div>
         )}
 
@@ -590,6 +624,18 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
                 {copiedUid ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
                 <span>{copiedUid ? 'Скопировано' : 'Скопировать UID'}</span>
               </button>
+              {onOpenCustomFirebase &&
+                typeof window !== 'undefined' &&
+                window.location?.protocol !== 'file:' && (
+                  <button
+                    type="button"
+                    onClick={onOpenCustomFirebase}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium rounded-md border border-[#2E7D6B]/50 text-[#1F6555] dark:text-[#7CD3BE] hover:bg-[#2E7D6B]/10 transition-colors cursor-pointer"
+                  >
+                    <Database className="w-3 h-3" />
+                    <span>Подключить свою базу Firebase</span>
+                  </button>
+                )}
             </div>
           </section>
         )}

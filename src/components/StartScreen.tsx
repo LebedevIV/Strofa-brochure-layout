@@ -30,6 +30,8 @@ interface StartScreenProps {
   onOpenAdminAccess?: () => void;
   onOpenUserDefaults?: () => void;
   userDefaultsCount?: number;
+  isCustomFirebaseConfig?: boolean;
+  onOpenCustomFirebase?: () => void;
   onSignIn?: () => void | Promise<void>;
   onSignOut?: () => void | Promise<void>;
   onCycleTheme: () => void;
@@ -97,6 +99,8 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   onOpenAdminAccess,
   onOpenUserDefaults,
   userDefaultsCount = 0,
+  isCustomFirebaseConfig = false,
+  onOpenCustomFirebase,
   onSignIn,
   onSignOut,
   onCycleTheme,
@@ -145,6 +149,8 @@ export const StartScreen: React.FC<StartScreenProps> = ({
               onOpenAdminAccess={onOpenAdminAccess}
               onOpenUserDefaults={onOpenUserDefaults}
               userDefaultsCount={userDefaultsCount}
+              isCustomFirebaseConfig={isCustomFirebaseConfig}
+              onOpenCustomFirebase={onOpenCustomFirebase}
               onSignIn={onSignIn}
               onSignOut={onSignOut}
               onOpenCloudProjects={onOpenCloudProjects}
