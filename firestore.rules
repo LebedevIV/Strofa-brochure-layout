@@ -81,19 +81,19 @@ service cloud.firestore {
     }
 
     function isValidId(id) {
-      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      return id is string && id.matches('^[a-zA-Z0-9_\\-]{1,128}$');
     }
 
     function isValidShareCode(code) {
-      return code is string && code.size() >= 6 && code.size() <= 16 && code.matches('^[A-Z0-9]+$');
+      return code is string && code.matches('^[A-Z0-9]{6,16}$');
     }
 
     function isValidInviteKey(key) {
-      return key is string && key.size() >= 10 && key.size() <= 40 && key.matches('^[A-Z0-9]+$');
+      return key is string && key.matches('^[A-Z0-9]{10,40}$');
     }
 
     function isValidHexColor(color) {
-      return color is string && color.size() >= 4 && color.size() <= 16 && color.matches('^#[0-9a-fA-F]{3,8}$');
+      return color is string && color.matches('^#[0-9a-fA-F]{3,8}$');
     }
 
     function isValidFontName(name) {
@@ -195,17 +195,19 @@ service cloud.firestore {
         && hasValidRedeemBatch(projectId, getAfter(memPath).data.joinedInviteKey, targetRole);
     }
 
-    // --- Validation Blueprints (Anti-Update-Gap) ---
-    function isValidSettings(s) {
-      return s is map
-        && s.keys().hasAll([
-          'formatId', 'sheetWidthMm', 'sheetHeightMm', 'sheetCount',
-          'marginTopMm', 'marginBottomMm', 'marginInnerMm', 'marginOuterMm',
-          'creepPerSheetMm', 'bleedMm', 'showCropMarks', 'showFoldLine',
-          'showPageNumbers', 'headerText', 'footerText', 'paperTint',
-          'defaultFont', 'defaultFontSizePt', 'defaultLineHeight', 'defaultTextColor'
-        ])
-        && s.keys().hasOnly([
+    // --- Validation Blueprints (Anti-Update-Gap; kept well under Firestore's 1,000-expression limit) ---
+    function isValidSettingsMap(s) {
+      // Optional numeric fields bound once via let (max 10 lets per function in Rules v2).
+      // Range comparisons (>= / <=) against numbers implicitly reject non-numbers and NaN in Rules v2.
+      let cw = s.get('cutLineWidthPt', 0.5);
+      let cg = s.get('cutLineGapPt', 1);
+      let pm = s.get('printerMarginMm', 0);
+      let ng = s.get('nupGapMm', 0);
+      let nc = s.get('nupCopies', 1);
+      let ax = s.get('nupAnchorOffsetXMm', 0);
+      let ay = s.get('nupAnchorOffsetYMm', 0);
+      // All 20 required fields are unconditionally accessed below (missing any denies immediately).
+      return s.keys().hasOnly([
           'formatId', 'sheetWidthMm', 'sheetHeightMm', 'sheetCount',
           'marginTopMm', 'marginBottomMm', 'marginInnerMm', 'marginOuterMm',
           'creepPerSheetMm', 'creepMode', 'bleedMm', 'showCropMarks', 'showFoldLine',
@@ -219,89 +221,66 @@ service cloud.firestore {
           'defaultFont', 'defaultFontSizePt', 'defaultLineHeight', 'defaultTextColor'
         ])
         && s.formatId is string && s.formatId.size() >= 1 && s.formatId.size() <= 32
-        && s.sheetWidthMm is number && s.sheetWidthMm >= 45 && s.sheetWidthMm <= 600
-        && s.sheetHeightMm is number && s.sheetHeightMm >= 45 && s.sheetHeightMm <= 600
+        && s.sheetWidthMm >= 45 && s.sheetWidthMm <= 600
+        && s.sheetHeightMm >= 45 && s.sheetHeightMm <= 600
         && s.sheetCount is int && s.sheetCount >= 1 && s.sheetCount <= 25
-        && s.marginTopMm is number && s.marginTopMm >= 0 && s.marginTopMm <= 60
-        && s.marginBottomMm is number && s.marginBottomMm >= 0 && s.marginBottomMm <= 60
-        && s.marginInnerMm is number && s.marginInnerMm >= 0 && s.marginInnerMm <= 60
-        && s.marginOuterMm is number && s.marginOuterMm >= 0 && s.marginOuterMm <= 60
-        && s.creepPerSheetMm is number && s.creepPerSheetMm >= 0 && s.creepPerSheetMm <= 5
-        && (!('creepMode' in s) || (s.creepMode in ['shift-content', 'trim-width']))
-        && s.bleedMm is number && s.bleedMm >= 0 && s.bleedMm <= 15
+        && s.marginTopMm >= 0 && s.marginTopMm <= 60
+        && s.marginBottomMm >= 0 && s.marginBottomMm <= 60
+        && s.marginInnerMm >= 0 && s.marginInnerMm <= 60
+        && s.marginOuterMm >= 0 && s.marginOuterMm <= 60
+        && s.creepPerSheetMm >= 0 && s.creepPerSheetMm <= 5
+        && s.get('creepMode', 'trim-width') in ['shift-content', 'trim-width']
+        && s.bleedMm >= 0 && s.bleedMm <= 15
         && s.showCropMarks is bool
         && s.showFoldLine is bool
         && s.showPageNumbers is bool
-        && (!('cutLineStyle' in s) || (s.cutLineStyle in ['dotted', 'dashed', 'dash-dot', 'solid', 'corner-ticks', 'none']))
-        && (!('cutLineWidthPt' in s) || (s.cutLineWidthPt is number && s.cutLineWidthPt >= 0.1 && s.cutLineWidthPt <= 1.5))
-        && (!('cutLineGapPt' in s) || (s.cutLineGapPt is number && s.cutLineGapPt >= 0.3 && s.cutLineGapPt <= 10))
-        && (!('cutLineStyleVersion' in s) || (s.cutLineStyleVersion is int && s.cutLineStyleVersion >= 1 && s.cutLineStyleVersion <= 10))
-        && (!('cutLinesExtendToMargin' in s) || (s.cutLinesExtendToMargin is bool))
-        && (!('printerMarginMm' in s) || (s.printerMarginMm is number && s.printerMarginMm >= 0 && s.printerMarginMm <= 25))
-        && (!('nupUsePrinterMarginsAsPageMargins' in s) || (s.nupUsePrinterMarginsAsPageMargins is bool))
-        && (!('nupGapMm' in s) || (s.nupGapMm is number && s.nupGapMm >= 0 && s.nupGapMm <= 15))
-        && (!('nupStripMode' in s) || (s.nupStripMode is bool))
-        && (!('nupLayoutMode' in s) || (s.nupLayoutMode in ['repeat-columns', 'strip', 'grid']))
-        && (!('nupCopies' in s) || (s.nupCopies is int && s.nupCopies >= 1 && s.nupCopies <= 100))
-        && (!('nupAnchor' in s) || (s.nupAnchor in ['center', 'top-left', 'top-right', 'bottom-left', 'bottom-right']))
-        && (!('nupAnchorOffsetXMm' in s) || (s.nupAnchorOffsetXMm is number && s.nupAnchorOffsetXMm >= 0 && s.nupAnchorOffsetXMm <= 250))
-        && (!('nupAnchorOffsetYMm' in s) || (s.nupAnchorOffsetYMm is number && s.nupAnchorOffsetYMm >= 0 && s.nupAnchorOffsetYMm <= 200))
-        && (!('nupCutMode' in s) || (s.nupCutMode in ['shared-cut', 'with-bleed']))
-        && (!('nupSharedCutInnerLine' in s) || (s.nupSharedCutInnerLine is bool))
-        && (!('nupSharedCutOuterBleed' in s) || (s.nupSharedCutOuterBleed is bool))
-        && (!('resizeStrategy' in s) || (s.resizeStrategy in ['pad-margins', 'reflow']))
+        && s.get('cutLineStyle', 'dotted') in ['dotted', 'dashed', 'dash-dot', 'solid', 'corner-ticks', 'none']
+        && cw >= 0.1 && cw <= 1.5
+        && cg >= 0.3 && cg <= 10
+        && s.get('cutLineStyleVersion', 1) in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        && s.get('cutLinesExtendToMargin', true) is bool
+        && pm >= 0 && pm <= 25
+        && s.get('nupUsePrinterMarginsAsPageMargins', false) is bool
+        && ng >= 0 && ng <= 15
+        && s.get('nupStripMode', false) is bool
+        && s.get('nupLayoutMode', 'strip') in ['repeat-columns', 'strip', 'grid']
+        && nc is int && nc >= 1 && nc <= 100
+        && s.get('nupAnchor', 'center') in ['center', 'top-left', 'top-right', 'bottom-left', 'bottom-right']
+        && ax >= 0 && ax <= 250
+        && ay >= 0 && ay <= 200
+        && s.get('nupCutMode', 'shared-cut') in ['shared-cut', 'with-bleed']
+        && s.get('nupSharedCutInnerLine', false) is bool
+        && s.get('nupSharedCutOuterBleed', false) is bool
+        && s.get('resizeStrategy', 'reflow') in ['pad-margins', 'reflow']
         && s.headerText is string && s.headerText.size() <= 120
         && s.footerText is string && s.footerText.size() <= 120
         && isValidHexColor(s.paperTint)
         && s.defaultFont is string && s.defaultFont.size() >= 1 && s.defaultFont.size() <= 64
-        && s.defaultFontSizePt is number && s.defaultFontSizePt >= 3.5 && s.defaultFontSizePt <= 36
-        && s.defaultLineHeight is number && s.defaultLineHeight >= 1.0 && s.defaultLineHeight <= 3.0
+        && s.defaultFontSizePt >= 3.5 && s.defaultFontSizePt <= 36
+        && s.defaultLineHeight >= 1.0 && s.defaultLineHeight <= 3.0
         && isValidHexColor(s.defaultTextColor);
     }
 
+    function isValidSettings(s) {
+      return s is map && isValidSettingsMap(s);
+    }
+
     function isValidProject(data) {
-      return data.keys().hasAll([
+      let ks = data.keys();
+      return ks.hasOnly([
           'id', 'title', 'subtitle', 'author', 'ownerId', 'ownerName',
           'shareCode', 'isShared', 'settings', 'updatedBy', 'createdAt', 'updatedAt'
         ])
-        && data.keys().hasOnly([
-          'id', 'title', 'subtitle', 'author', 'ownerId', 'ownerName',
-          'shareCode', 'isShared', 'settings', 'updatedBy', 'createdAt', 'updatedAt'
-        ])
-        && isValidId(data.id)
+        && ks.size() == 12
+        && data.id is string
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
         && data.subtitle is string && data.subtitle.size() <= 180
         && data.author is string && data.author.size() <= 100
-        && isValidId(data.ownerId)
+        && data.ownerId is string
         && data.ownerName is string && data.ownerName.size() <= 80
         && isValidShareCode(data.shareCode)
         && data.isShared is bool
         && isValidSettings(data.settings)
-        && isValidId(data.updatedBy)
-        && data.updatedBy == request.auth.uid
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
-    }
-
-    // TEMPORARY DIAGNOSTIC: exact copy of isValidProject without isValidSettings
-    function isValidProjectTopOnly(data) {
-      return data.keys().hasAll([
-          'id', 'title', 'subtitle', 'author', 'ownerId', 'ownerName',
-          'shareCode', 'isShared', 'settings', 'updatedBy', 'createdAt', 'updatedAt'
-        ])
-        && data.keys().hasOnly([
-          'id', 'title', 'subtitle', 'author', 'ownerId', 'ownerName',
-          'shareCode', 'isShared', 'settings', 'updatedBy', 'createdAt', 'updatedAt'
-        ])
-        && isValidId(data.id)
-        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
-        && data.subtitle is string && data.subtitle.size() <= 180
-        && data.author is string && data.author.size() <= 100
-        && isValidId(data.ownerId)
-        && data.ownerName is string && data.ownerName.size() <= 80
-        && isValidShareCode(data.shareCode)
-        && data.isShared is bool
-        && isValidId(data.updatedBy)
         && data.updatedBy == request.auth.uid
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -688,24 +667,13 @@ service cloud.firestore {
         && isValidId(projectId)
         && (existing().ownerId == request.auth.uid || isProjectMemberById(projectId) || isAdmin());
 
-      allow create: if (
-          // TEMPORARY DIAGNOSTIC (admin-only): isolate top-level isValidProject without isValidSettings
-          isAdmin()
-          && isValidId(projectId)
-          && isValidProjectTopOnly(incoming())
-          && incoming().id == projectId
-          && incoming().ownerId == request.auth.uid
-          && incoming().createdAt == request.time
-          && incoming().updatedAt == request.time
-        ) || (
-          canCreateProjects()
-          && isValidId(projectId)
-          && isValidProject(incoming())
-          && incoming().id == projectId
-          && incoming().ownerId == request.auth.uid
-          && incoming().createdAt == request.time
-          && incoming().updatedAt == request.time
-        );
+      allow create: if canCreateProjects()
+        && isValidId(projectId)
+        && isValidProject(incoming())
+        && incoming().id == projectId
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
 
       allow update: if isAllowedActor()
         && isValidId(projectId)
