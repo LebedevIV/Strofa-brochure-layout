@@ -39,6 +39,7 @@ import { AgentApiHelpSection } from './AgentApiHelpSection';
 interface HelpViewProps {
   isDarkTheme: boolean;
   targetSection?: { id: HelpSectionId; seq: number } | null;
+  embedded?: boolean;
   onJumpToEditor: () => void;
   onJumpTo3D: () => void;
   onOpenStandaloneExport: () => void;
@@ -79,6 +80,7 @@ const HelpIllustration: React.FC<{
 export const HelpView: React.FC<HelpViewProps> = ({
   isDarkTheme,
   targetSection = null,
+  embedded = false,
   onJumpToEditor,
   onJumpTo3D,
   onOpenStandaloneExport,
@@ -228,7 +230,7 @@ export const HelpView: React.FC<HelpViewProps> = ({
         highlight?: boolean;
       }
     ) => {
-      const updateHash = options?.updateHash !== false;
+      const updateHash = !embedded && options?.updateHash !== false;
       const behavior = options?.behavior ?? 'smooth';
       setActiveChapterId(id);
       programmaticScrollUntilRef.current = Date.now() + (behavior === 'smooth' ? 650 : 250);
@@ -239,18 +241,30 @@ export const HelpView: React.FC<HelpViewProps> = ({
           setUrlHashSilently(formatHelpSectionHash(id));
         }
       }
-      const el = sectionRefs.current[id] || document.getElementById(getHelpSectionDomId(id));
+      const el =
+        sectionRefs.current[id] ||
+        (!embedded ? document.getElementById(getHelpSectionDomId(id)) : null);
       if (el) {
-        el.scrollIntoView({ behavior, block: 'start' });
+        const container = scrollContainerRef.current;
+        if (embedded && container) {
+          const targetTop =
+            el.getBoundingClientRect().top -
+            container.getBoundingClientRect().top +
+            container.scrollTop -
+            56;
+          container.scrollTo({ top: Math.max(0, targetTop), behavior });
+        } else {
+          el.scrollIntoView({ behavior, block: 'start' });
+        }
         if (options?.highlight) flashSectionHighlight(id);
       }
     },
-    [flashSectionHighlight]
+    [embedded, flashSectionHighlight]
   );
 
   const copyAnchorLink = useCallback(
     async (hash: string, label: string, key: string, sectionId?: HelpSectionId) => {
-      setUrlHashSilently(hash);
+      if (!embedded) setUrlHashSilently(hash);
       if (sectionId) {
         scrollToSection(sectionId, { updateHash: false, behavior: 'smooth', highlight: true });
       }
@@ -301,8 +315,9 @@ export const HelpView: React.FC<HelpViewProps> = ({
       data-help-scroll-container="true"
       className="flex-1 w-full h-full overflow-y-auto bg-[#F6F5F1] dark:bg-[#0B0B0D] text-[#171717] dark:text-[#EDEDEA]"
     >
-      <div className="max-w-6xl mx-auto px-4 sm:px-8 py-6 sm:py-10">
+      <div className={embedded ? 'px-4 sm:px-6 py-4' : 'max-w-6xl mx-auto px-4 sm:px-8 py-6 sm:py-10'}>
         {/* Editorial Hero Header + Export Actions */}
+        {!embedded && (
         <div className="pb-6 sm:pb-8 border-b border-[#DDD9CE] dark:border-[#222228] flex flex-col lg:flex-row lg:items-end justify-between gap-6">
           <div className="space-y-2 max-w-2xl">
             <div className="text-xs font-medium text-[#6B6760] dark:text-[#9A9AA6]">
@@ -354,6 +369,7 @@ export const HelpView: React.FC<HelpViewProps> = ({
             </button>
           </div>
         </div>
+        )}
 
         {/* Export progress / feedback bar */}
         {(exportingPdf && pdfProgress) && (
@@ -388,8 +404,10 @@ export const HelpView: React.FC<HelpViewProps> = ({
           </div>
         )}
 
-        {/* Mobile Quick Chapter Jump Strip */}
-        <div className="lg:hidden sticky top-0 z-20 -mx-4 px-4 py-2.5 mt-4 bg-[#F6F5F1]/95 dark:bg-[#0B0B0D]/95 backdrop-blur-xs border-b border-[#E3DFD4] dark:border-[#1E1E26] flex items-center gap-2 overflow-x-auto">
+        {/* Mobile Quick Chapter Jump Strip (always shown in embedded drawer) */}
+        <div
+          className={`${embedded ? '' : 'lg:hidden'} sticky top-0 z-20 -mx-4 ${embedded ? 'sm:-mx-6 sm:px-6' : ''} px-4 py-2.5 ${embedded ? 'mb-4' : 'mt-4'} bg-[#F6F5F1]/95 dark:bg-[#0B0B0D]/95 backdrop-blur-xs border-b border-[#E3DFD4] dark:border-[#1E1E26] flex items-center gap-2 overflow-x-auto`}
+        >
           {HELP_CHAPTERS.map((ch) => {
             const isActive = activeChapterId === ch.id;
             const href = formatHelpSectionHash(ch.id as HelpSectionId);
@@ -443,8 +461,15 @@ export const HelpView: React.FC<HelpViewProps> = ({
         </div>
 
         {/* Two-column Documentation Layout */}
-        <div className="mt-6 lg:mt-8 grid grid-cols-1 lg:grid-cols-[240px_minmax(0,1fr)] gap-8 lg:gap-12 items-start">
+        <div
+          className={
+            embedded
+              ? 'mt-2 space-y-8'
+              : 'mt-6 lg:mt-8 grid grid-cols-1 lg:grid-cols-[240px_minmax(0,1fr)] gap-8 lg:gap-12 items-start'
+          }
+        >
           {/* Sticky Desktop Table of Contents */}
+          {!embedded && (
           <aside className="hidden lg:block sticky top-6 space-y-6">
             <nav aria-label="Оглавление справки" className="space-y-1">
               <div className="text-xs font-semibold text-[#6B6760] dark:text-[#8E8E9B] mb-3">
@@ -550,6 +575,7 @@ export const HelpView: React.FC<HelpViewProps> = ({
               </a>
             </div>
           </aside>
+          )}
 
           {/* Main Illustrated Guide Content */}
           <article className="space-y-12 min-w-0">

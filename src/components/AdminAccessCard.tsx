@@ -9,6 +9,7 @@ import {
   isValidCreatorEmail,
   normalizeCreatorEmail,
 } from '../utils/accessControl';
+import { ContextualHelpButton } from './ContextualHelpButton';
 
 interface AdminAccessCardProps {
   creationMode: CloudCreationMode;
@@ -219,9 +220,10 @@ export const AdminAccessCard: React.FC<AdminAccessCardProps> = ({
     >
       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
         <div className="space-y-1">
-          <div className="flex items-center gap-2 text-xs font-semibold text-[#C85A32] dark:text-[#F08860]">
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-[#C85A32] dark:text-[#F08860]">
             <ShieldCheck className="w-4 h-4 shrink-0" />
             <span>Управление доступом к базе (только для администратора)</span>
+            <ContextualHelpButton helpKey="accessMode" />
           </div>
           <p className="text-[11px] text-[#5C5952] dark:text-[#9E9EA8] leading-relaxed">
             Определяет, кто может сохранять <strong>новые</strong> проекты в вашу базу Firebase.

@@ -22,6 +22,7 @@ import {
   DefaultSettingControl,
   type UserDefaultsController,
 } from './DefaultSettingControl';
+import { ContextualHelpButton } from './ContextualHelpButton';
 
 export const MIN_SHEET_DIM_MM = 45;
 export const MAX_SHEET_DIM_MM = 600;
@@ -262,9 +263,12 @@ export const FormatAndVolumeControls: React.FC<FormatAndVolumeControlsProps> = (
 
         <div className="space-y-1.5 p-3 rounded-lg bg-[#F4F2EC] dark:bg-[#18181E] border border-[#E2DFD5] dark:border-[#26262F]">
           <div className="flex items-center justify-between text-xs gap-2">
-            <label htmlFor={`${idPrefix}-sheet-range`} className="font-medium text-[#2E2C28] dark:text-[#DCDCE2]">
-              Объём тетради
-            </label>
+            <span className="inline-flex items-center gap-1">
+              <label htmlFor={`${idPrefix}-sheet-range`} className="font-medium text-[#2E2C28] dark:text-[#DCDCE2]">
+                Объём тетради
+              </label>
+              <ContextualHelpButton helpKey="sheetCount" />
+            </span>
             <div className="flex items-center gap-1.5 shrink-0">
               <span className="font-mono-tabular font-semibold text-[#C85A32] dark:text-[#F08860]">
                 {settings.sheetCount} лист. · {totalPages} стр.
@@ -408,9 +412,12 @@ export const FormatAndVolumeControls: React.FC<FormatAndVolumeControlsProps> = (
       {/* Synchronized Sheet Count & Page Count */}
       <div className="space-y-2 p-3 rounded-lg bg-[#F1EFE8] dark:bg-[#18181E] border border-[#E2DFD5] dark:border-[#26262F]">
         <div className="flex items-center justify-between text-xs">
-          <label htmlFor={`${idPrefix}-sheet-range`} className="font-medium">
-            Согнутых листов
-          </label>
+          <span className="inline-flex items-center gap-1">
+            <label htmlFor={`${idPrefix}-sheet-range`} className="font-medium">
+              Согнутых листов
+            </label>
+            <ContextualHelpButton helpKey="sheetCount" />
+          </span>
           <div className="flex items-center gap-1.5">
             <span className="font-mono-tabular font-semibold text-[#C85A32] dark:text-[#F08860]">
               {settings.sheetCount} лист. · {totalPages} стр.
@@ -573,6 +580,7 @@ export const MarginsBleedControls: React.FC<MarginsBleedControlsProps> = ({
           <div className="flex flex-wrap items-center gap-4 text-[11px]">
             <div className="inline-flex items-center gap-1.5 text-[#5C5952] dark:text-[#A0A0AC]">
               <label htmlFor={`${idPrefix}-bleed`}>Вылет под обрез</label>
+              <ContextualHelpButton helpKey="bleedMm" />
               <input
                 id={`${idPrefix}-bleed`}
                 type="number"
@@ -662,12 +670,15 @@ export const MarginsBleedControls: React.FC<MarginsBleedControlsProps> = ({
         )}
         <div className="flex flex-col gap-1">
           <div className="flex items-center justify-between gap-1">
-            <label
-              htmlFor={`${idPrefix}-bleed`}
-              className="text-[11px] text-[#6B6760] dark:text-[#9A9AA6] truncate"
-            >
-              Вылет под обрез
-            </label>
+            <span className="inline-flex items-center gap-1 min-w-0">
+              <label
+                htmlFor={`${idPrefix}-bleed`}
+                className="text-[11px] text-[#6B6760] dark:text-[#9A9AA6] truncate"
+              >
+                Вылет под обрез
+              </label>
+              <ContextualHelpButton helpKey="bleedMm" />
+            </span>
             {defaultsCtrl && (
               <DefaultSettingControl
                 compact

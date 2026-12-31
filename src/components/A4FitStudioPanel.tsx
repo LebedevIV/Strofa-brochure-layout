@@ -58,6 +58,7 @@ import { printPdfBlobDirectly } from '../utils/directPrint';
 import { getEdgeAsCutHintTarget } from '../utils/guidedHints';
 import { CREEP_PER_SHEET_MAX_MM } from './PrintLayoutFields';
 import { FACTORY_BOOKLET_DEFAULTS } from '../utils/userDefaults';
+import { ContextualHelpButton } from './ContextualHelpButton';
 import {
   DefaultSettingControl,
   type UserDefaultsController,
@@ -1000,6 +1001,7 @@ export const A4FitStudioPanel: React.FC<A4FitStudioPanelProps> = ({
                 <span className="text-xs font-semibold text-[#2E2C28] dark:text-[#DCDCE2]">
                   Компенсация загиба (creep)
                 </span>
+                <ContextualHelpButton helpKey="creepMode" />
                 {defaultsCtrl && (
                   <DefaultSettingControl
                     compact
@@ -1265,8 +1267,9 @@ export const A4FitStudioPanel: React.FC<A4FitStudioPanelProps> = ({
           {/* 2. Resize Strategy (Font-Preserving) */}
           <div className="pt-3 border-t border-[#EAE6DC] dark:border-[#22222B] space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <span className="block text-xs font-semibold text-[#2E2C28] dark:text-[#DCDCE2]">
-                При изменении размера (без искажения шрифтов)
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#2E2C28] dark:text-[#DCDCE2]">
+                <span>При изменении размера (без искажения шрифтов)</span>
+                <ContextualHelpButton helpKey="resizeStrategy" />
               </span>
               {defaultsCtrl && (
                 <DefaultSettingControl
@@ -1514,7 +1517,10 @@ export const A4FitStudioPanel: React.FC<A4FitStudioPanelProps> = ({
             {/* Cut Mode: Shared Single Cut vs Double Cut with Bleed */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2 text-[11px] text-[#5C5952] dark:text-[#A0A0AC]">
-                <span>Резка стыков на A4</span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span>Резка стыков на A4</span>
+                  <ContextualHelpButton helpKey="nupCutMode" />
+                </span>
                 {defaultsCtrl && (
                   <DefaultSettingControl
                     compact
@@ -1658,9 +1664,12 @@ export const A4FitStudioPanel: React.FC<A4FitStudioPanelProps> = ({
             <div className="grid grid-cols-2 gap-2.5">
               <div className="flex flex-col gap-1 text-[11px] text-[#5C5952] dark:text-[#A0A0AC]">
                 <div className="flex items-center justify-between gap-1 leading-4">
-                  <label htmlFor="a4-printer-margin-mm">
-                    Поля принтера (мм)
-                  </label>
+                  <span className="inline-flex items-center gap-1">
+                    <label htmlFor="a4-printer-margin-mm">
+                      Поля принтера (мм)
+                    </label>
+                    <ContextualHelpButton helpKey="printerMarginMm" />
+                  </span>
                   {defaultsCtrl && (
                     <DefaultSettingControl
                       compact
@@ -1794,7 +1803,10 @@ export const A4FitStudioPanel: React.FC<A4FitStudioPanelProps> = ({
                     className="rounded border-[#C8C2B4] accent-[#C85A32] mt-0.5 shrink-0"
                   />
                   <span className="leading-snug">
-                    <strong>Поля принтера как поля страниц (край A4 = рез)</strong>
+                    <span className="inline-flex items-center gap-1.5 flex-wrap">
+                      <strong>Поля принтера как поля страниц (край A4 = рез)</strong>
+                      <ContextualHelpButton helpKey="edgeAsCut" />
+                    </span>
                     <span className="block text-[10px] text-[#6B6760] dark:text-[#9696A4] mt-0.5">
                       Блок встаёт вплотную к краю листа A4. Внешний срез заменяет заводской край бумаги — резать нужно только внутренние линии.
                     </span>
@@ -2045,11 +2057,14 @@ export const A4FitStudioPanel: React.FC<A4FitStudioPanelProps> = ({
                 {canAdjustGap && (
                   <div className="space-y-1">
                     <div className="flex items-center justify-between text-[11px] text-[#5C5952] dark:text-[#A0A0AC]">
-                      <label htmlFor="a4-cut-line-gap">
-                        {effCut.cutLineStyle === 'dotted'
-                          ? 'Расстояние между точками (частота)'
-                          : 'Расстояние между штрихами'}
-                      </label>
+                      <span className="inline-flex items-center gap-1">
+                        <label htmlFor="a4-cut-line-gap">
+                          {effCut.cutLineStyle === 'dotted'
+                            ? 'Расстояние между точками (частота)'
+                            : 'Расстояние между штрихами'}
+                        </label>
+                        <ContextualHelpButton helpKey="cutLineGapPt" />
+                      </span>
                       <span className="font-mono-tabular font-medium text-[#171717] dark:text-[#EDEDEA]">
                         {effCut.cutLineGapPt.toFixed(1)} pt
                       </span>

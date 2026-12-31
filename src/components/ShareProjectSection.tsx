@@ -30,6 +30,7 @@ import {
 } from '../utils/collabRoles';
 import { buildLocalQrMatrix } from '../utils/qrSvg';
 import { isPublicSnapshotStale } from '../utils/guidedHints';
+import { ContextualHelpButton } from './ContextualHelpButton';
 
 const TTL_OPTIONS: Array<{ id: InviteTtlPreset; label: string }> = [
   { id: '1h', label: '1 час' },
@@ -221,6 +222,7 @@ export const ShareProjectSection: React.FC<ShareProjectSectionProps> = ({
               <div className="flex items-center gap-1.5 text-xs font-semibold text-[#171717] dark:text-[#EDEDEA]">
                 <Globe className="w-3.5 h-3.5 text-[#2E7D6B] shrink-0" />
                 <span>Публичный снимок для просмотра (без входа)</span>
+                <ContextualHelpButton helpKey="publicSnapshotVsInvite" />
               </div>
               <p className="text-[11px] text-[#5C5952] dark:text-[#9A9AA8] leading-snug">
                 Открывается по секретной ссылке <span className="font-mono-tabular">#view?key=…</span> без аккаунта Google и без регистрации. Только чтение — обновляется вручную.
@@ -484,8 +486,9 @@ export const ShareProjectSection: React.FC<ShareProjectSectionProps> = ({
                 onChange={(e) => setAllowAnonymous(e.target.checked)}
                 className="accent-[#C85A32] w-3.5 h-3.5 mt-0.5 shrink-0"
               />
-              <span>
-                Разрешить вход без аккаунта Google (гостевой вход по имени)
+              <span className="inline-flex items-center gap-1.5 flex-wrap">
+                <span>Разрешить вход без аккаунта Google (гостевой вход по имени)</span>
+                <ContextualHelpButton helpKey="anonymousGuestInvite" />
               </span>
             </label>
             {allowAnonymous && (

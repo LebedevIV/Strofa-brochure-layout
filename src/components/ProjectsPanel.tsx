@@ -55,6 +55,10 @@ import {
   type CloudCreationMode,
 } from '../utils/accessControl';
 import { AdminAccessCard } from './AdminAccessCard';
+import {
+  DeleteProjectConfirmModal,
+  type DeleteProjectTarget,
+} from './DeleteProjectConfirmModal';
 import { ShareProjectSection } from './ShareProjectSection';
 
 interface ProjectsPanelProps {
@@ -198,6 +202,7 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
   const [copiedError, setCopiedError] = useState(false);
   const [checkingAccess, setCheckingAccess] = useState(false);
   const [cloudFilter, setCloudFilter] = useState<'all' | 'mine' | 'other'>('all');
+  const [deleteTarget, setDeleteTarget] = useState<DeleteProjectTarget | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const isCreationRestricted =
@@ -1287,8 +1292,18 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
                       {(item.role === 'owner' || cloudAccess?.isAdmin) && (
                         <button
                           type="button"
-                          onClick={() => void onDeleteCloudProject(item.id)}
+                          onClick={() =>
+                            setDeleteTarget({
+                              id: item.id,
+                              title: item.title,
+                              formatName,
+                              sheetCount: item.sheetCount,
+                              isAdminView: item.isAdminView,
+                              ownerName: item.ownerName,
+                            })
+                          }
                           aria-label={`Удалить проект ${item.title}`}
+                          title="Удалить проект из облака"
                           className="p-1.5 rounded-md text-[#6B6760] hover:text-[#C43E2F] transition-colors cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -1302,6 +1317,12 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
           )}
         </section>
       </div>
+
+      <DeleteProjectConfirmModal
+        target={deleteTarget}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirmDelete={onDeleteCloudProject}
+      />
     </div>
   );
 };

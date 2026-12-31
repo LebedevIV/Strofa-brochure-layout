@@ -7,7 +7,7 @@ import {
   FilePlus2,
   FolderOpen,
   HelpCircle,
-  Trash2,
+  X,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import { PAPER_FORMATS } from '../types/chapbook';
@@ -321,10 +321,10 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                         type="button"
                         onClick={() => onRemoveRecentProject(entry.id)}
                         aria-label={`Убрать «${entry.title}» из списка последних`}
-                        title="Убрать из списка"
-                        className="p-2 rounded-lg text-[#7A756C] dark:text-[#848492] hover:text-[#C43E2F] hover:bg-black/5 dark:hover:bg-white/5 transition-colors shrink-0 cursor-pointer"
+                        title="Убрать из списка последних"
+                        className="p-2 rounded-lg text-[#7A756C] dark:text-[#848492] hover:text-[#171717] dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/5 transition-colors shrink-0 cursor-pointer"
                       >
-                        <Trash2 className="w-4 h-4" />
+                        <X className="w-4 h-4" />
                       </button>
                     </div>
                   );

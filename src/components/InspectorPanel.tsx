@@ -36,6 +36,7 @@ import {
   FACTORY_BOOKLET_DEFAULTS,
   getFactorySettingsForFormat,
 } from '../utils/userDefaults';
+import { ContextualHelpButton } from './ContextualHelpButton';
 
 interface InspectorPanelProps {
   projectTitle: string;
@@ -303,8 +304,9 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             {/* Per-Page Margins (overrides protect page from global margin changes until reset) */}
             <section className="space-y-2.5 pt-4 border-t border-[#E6E3DA] dark:border-[#222228]">
               <div className="flex items-center justify-between gap-2">
-                <h2 className="text-xs font-semibold text-[#3C3A35] dark:text-[#D4D4DC]">
-                  Поля этой страницы (мм)
+                <h2 className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#3C3A35] dark:text-[#D4D4DC]">
+                  <span>Поля этой страницы (мм)</span>
+                  <ContextualHelpButton helpKey="pageMarginOverride" />
                 </h2>
                 {pageMargins.hasAnyOverride && (
                   <button

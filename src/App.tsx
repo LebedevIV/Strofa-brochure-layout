@@ -43,6 +43,7 @@ import type { UserDefaultsController } from './components/DefaultSettingControl'
 import { UserDefaultsModal } from './components/UserDefaultsModal';
 import { ProjectChatDrawer } from './components/ProjectChatDrawer';
 import { ToastNotice } from './components/ToastNotice';
+import { HelpDrawerProvider } from './components/HelpDrawer';
 import { ensureFontsForProject } from './utils/fontLoader';
 import {
   ManuscriptView,
@@ -487,7 +488,12 @@ function StudioApp() {
   const [exportModalTab, setExportModalTab] = useState<ExportModalTab>('pdf');
   const [newProjectModalOpen, setNewProjectModalOpen] = useState<boolean>(false);
   const [bulkImportOpen, setBulkImportOpen] = useState<boolean>(false);
-  const [toastNotice, setToastNotice] = useState<{ message: string; isError: boolean } | null>(null);
+  const [toastNotice, setToastNotice] = useState<{
+    message: string;
+    isError: boolean;
+    actionLabel?: string;
+    onAction?: () => void;
+  } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const [pageConflicts, setPageConflicts] = useState<PageEditConflict[]>([]);
   const openFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -501,7 +507,15 @@ function StudioApp() {
   }, []);
 
   const showToast = useCallback(
-    (msg: string, options?: { isError?: boolean; durationMs?: number }) => {
+    (
+      msg: string,
+      options?: {
+        isError?: boolean;
+        durationMs?: number;
+        actionLabel?: string;
+        onAction?: () => void;
+      }
+    ) => {
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
         toastTimerRef.current = null;
@@ -512,7 +526,12 @@ function StudioApp() {
           msg
         );
       const durationMs = options?.durationMs ?? (inferredError ? 60_000 : 4_000);
-      setToastNotice({ message: msg, isError: inferredError });
+      setToastNotice({
+        message: msg,
+        isError: inferredError,
+        actionLabel: options?.actionLabel,
+        onAction: options?.onAction,
+      });
       toastTimerRef.current = window.setTimeout(() => {
         toastTimerRef.current = null;
         setToastNotice((curr) => (curr?.message === msg ? null : curr));
@@ -1128,13 +1147,41 @@ function StudioApp() {
     [activateProject, showToast]
   );
 
-  const handleRemoveRecentProject = useCallback((projectId: string) => {
-    userMutatedRecentRef.current = true;
-    const next = recentProjectsRef.current.filter((item) => item.id !== projectId);
-    recentProjectsRef.current = next;
-    setRecentProjects(next);
-    void persistRecentProjectsToIdb(next);
-  }, []);
+  const handleRemoveRecentProject = useCallback(
+    (projectId: string) => {
+      userMutatedRecentRef.current = true;
+      const prevList = recentProjectsRef.current;
+      const removedIndex = prevList.findIndex((item) => item.id === projectId);
+      const removedEntry = removedIndex >= 0 ? prevList[removedIndex] : null;
+      const next = prevList.filter((item) => item.id !== projectId);
+      recentProjectsRef.current = next;
+      setRecentProjects(next);
+      void persistRecentProjectsToIdb(next);
+      if (removedEntry) {
+        const displayTitle = removedEntry.title || 'Без названия';
+        showToast(`«${displayTitle}» убран из списка последних`, {
+          durationMs: 6_000,
+          actionLabel: 'Отменить',
+          onAction: () => {
+            userMutatedRecentRef.current = true;
+            const current = recentProjectsRef.current;
+            if (current.some((item) => item.id === removedEntry.id)) {
+              dismissToast();
+              return;
+            }
+            const restored = [...current];
+            const insertAt = Math.min(Math.max(0, removedIndex), restored.length);
+            restored.splice(insertAt, 0, removedEntry);
+            recentProjectsRef.current = restored;
+            setRecentProjects(restored);
+            void persistRecentProjectsToIdb(restored);
+            dismissToast();
+          },
+        });
+      }
+    },
+    [showToast, dismissToast]
+  );
 
   // Firebase Auth listener
   const refreshCloudList = useCallback(async (uid: string, isAdminOverride?: boolean) => {
@@ -3304,8 +3351,15 @@ function StudioApp() {
     />
   );
 
-  if (showStartScreen) {
-    return (
+  return (
+    <HelpDrawerProvider
+      isDarkTheme={isDark}
+      onOpenFullHelp={(sec) => openWorkspaceTab('help', { helpSectionId: sec })}
+      onJumpToEditor={() => openWorkspaceTab('editor')}
+      onJumpTo3D={() => openWorkspaceTab('preview3d')}
+      onOpenStandaloneExport={() => openExportModal('html')}
+    >
+      {showStartScreen ? (
       <>
         {fileInputElement}
         <StartScreen
@@ -3352,6 +3406,8 @@ function StudioApp() {
           <ToastNotice
             message={toastNotice.message}
             isError={toastNotice.isError}
+            actionLabel={toastNotice.actionLabel}
+            onAction={toastNotice.onAction}
             onClose={dismissToast}
             positionClassName="bottom-5"
           />
@@ -3388,10 +3444,7 @@ function StudioApp() {
           onApplyImport={handleApplyBulkImport}
         />
       </>
-    );
-  }
-
-  return (
+      ) : (
     <div className="h-dvh w-screen flex flex-col overflow-hidden bg-[#F6F5F1] dark:bg-[#0B0B0D] text-[#171717] dark:text-[#EDEDEA]">
       {/* Top Bar — Brand — 6 single-line nav links — Account + 1 primary CTA */}
       <header className="min-h-14 pt-[env(safe-area-inset-top,0px)] shrink-0 px-3 sm:px-5 lg:px-6 border-b border-[#DDD9CE] dark:border-[#222228] bg-[#FAF9F6] dark:bg-[#101014] flex items-center justify-between gap-2 sm:gap-3 lg:gap-6">
@@ -3816,6 +3869,8 @@ function StudioApp() {
           <ToastNotice
             message={toastNotice.message}
             isError={toastNotice.isError}
+            actionLabel={toastNotice.actionLabel}
+            onAction={toastNotice.onAction}
             onClose={dismissToast}
             positionClassName="bottom-16 md:bottom-5"
           />
@@ -4159,6 +4214,8 @@ function StudioApp() {
         }}
       />
     </div>
+      )}
+    </HelpDrawerProvider>
   );
 }
 

@@ -49,6 +49,7 @@ import {
   DefaultSettingControl,
   type UserDefaultsController,
 } from './DefaultSettingControl';
+import { ContextualHelpButton } from './ContextualHelpButton';
 
 export type ExportModalTab = 'pdf' | 'docx' | 'html';
 
@@ -646,6 +647,7 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
                       <span className="text-xs font-semibold text-[#171717] dark:text-[#EDEDEA]">
                         Двусторонняя печать A4
                       </span>
+                      <ContextualHelpButton helpKey="duplexPrinting" />
                       {defaultsCtrl && (
                         <DefaultSettingControl
                           compact
@@ -834,8 +836,9 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
                   {/* Calibration dx / dy offsets */}
                   <div className="space-y-1.5 pt-2 border-t border-[#E2DFD5] dark:border-[#262630]">
                     <div className="flex items-center justify-between text-[11px]">
-                      <span className="font-medium text-[#5C5952] dark:text-[#A4A4B0]">
-                        Калибровка сдвига оборота принтера (мм)
+                      <span className="inline-flex items-center gap-1.5 font-medium text-[#5C5952] dark:text-[#A4A4B0]">
+                        <span>Калибровка сдвига оборота принтера (мм)</span>
+                        <ContextualHelpButton helpKey="duplexCalibration" />
                       </span>
                       {((options.duplexOffsetXMm ?? 0) !== 0 ||
                         (options.duplexOffsetYMm ?? 0) !== 0) && (

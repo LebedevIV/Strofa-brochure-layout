@@ -6,6 +6,8 @@ interface ToastNoticeProps {
   isError: boolean;
   onClose: () => void;
   positionClassName?: string;
+  actionLabel?: string;
+  onAction?: () => void;
 }
 
 async function copyTextSafe(text: string): Promise<boolean> {
@@ -39,6 +41,8 @@ export const ToastNotice: React.FC<ToastNoticeProps> = ({
   isError,
   onClose,
   positionClassName = 'bottom-5',
+  actionLabel,
+  onAction,
 }) => {
   const [copied, setCopied] = useState(false);
 
@@ -59,9 +63,18 @@ export const ToastNotice: React.FC<ToastNoticeProps> = ({
       <div
         role="status"
         aria-live="polite"
-        className={`fixed ${positionClassName} left-1/2 -translate-x-1/2 z-40 max-w-[calc(100vw-2rem)] px-4 py-2 rounded-lg bg-[#171717] dark:bg-[#23232C] text-white text-xs shadow-lg border border-white/10 select-text`}
+        className={`fixed ${positionClassName} left-1/2 -translate-x-1/2 z-40 max-w-[calc(100vw-2rem)] px-4 py-2 rounded-lg bg-[#171717] dark:bg-[#23232C] text-white text-xs shadow-lg border border-white/10 select-text flex items-center gap-3`}
       >
-        {message}
+        <span className="min-w-0">{message}</span>
+        {actionLabel && onAction && (
+          <button
+            type="button"
+            onClick={onAction}
+            className="shrink-0 font-semibold text-[#F59C7A] hover:text-[#FFB89C] underline underline-offset-2 cursor-pointer whitespace-nowrap"
+          >
+            {actionLabel}
+          </button>
+        )}
       </div>
     );
   }
