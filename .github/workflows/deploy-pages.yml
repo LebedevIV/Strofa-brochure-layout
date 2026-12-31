@@ -74,31 +74,44 @@ jobs:
     permissions:
       actions: write
     steps:
-      - name: Prune old workflow runs (keep max 5 completed, max 7 days)
+      - name: Prune old workflow runs (keep max 5 total including current, max 7 days)
         uses: actions/github-script@v7
         with:
           script: |
-            const MAX_KEEP = 5;
+            const MAX_KEEP_TOTAL = 5;
             const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
             const cutoff = Date.now() - MAX_AGE_MS;
 
-            const { data } = await github.rest.actions.listWorkflowRuns({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              workflow_id: 'deploy-pages.yml',
-              per_page: 100,
-            });
+            // Current run is still in progress and will remain after completion
+            const maxPreviousToKeep = Math.max(0, MAX_KEEP_TOTAL - 1);
 
-            const completed = data.workflow_runs
+            const allRuns = [];
+            for (let page = 1; page <= 5; page += 1) {
+              const { data } = await github.rest.actions.listWorkflowRunsForRepo({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                per_page: 100,
+                page,
+              });
+              allRuns.push(...data.workflow_runs);
+              if (data.workflow_runs.length < 100) break;
+            }
+
+            const completed = allRuns
               .filter((r) => r.status === 'completed' && r.id !== context.runId)
               .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
 
             let deleted = 0;
-            for (let i = 0; i < completed.length; i += 1) {
-              const run = completed[i];
-              const isOlderThanLimit = new Date(run.created_at).getTime() < cutoff;
-              const exceedsKeepCount = i >= MAX_KEEP;
-              if (isOlderThanLimit || exceedsKeepCount) {
+            let kept = 0;
+            let permissionErrors = 0;
+
+            for (const run of completed) {
+              const createdMs = new Date(run.created_at).getTime();
+              const isOlderThanLimit = createdMs < cutoff;
+              const isDuplicateLegacyPages = run.name === 'pages-build-deployment';
+              const exceedsKeepCount = kept >= maxPreviousToKeep;
+
+              if (isOlderThanLimit || isDuplicateLegacyPages || exceedsKeepCount) {
                 try {
                   await github.rest.actions.deleteWorkflowRun({
                     owner: context.repo.owner,
@@ -107,8 +120,19 @@ jobs:
                   });
                   deleted += 1;
                 } catch (err) {
-                  core.warning(`Could not delete run ${run.id}: ${err.message}`);
+                  if (err.status === 403) permissionErrors += 1;
+                  core.warning(`Could not delete run ${run.id} (${run.name}): ${err.message}`);
                 }
+              } else {
+                kept += 1;
               }
             }
-            core.info(`Pruned ${deleted} old workflow run(s). Kept up to ${MAX_KEEP} within 7 days.`);
+
+            core.info(
+              `Scanned ${completed.length} completed run(s). Deleted ${deleted}, kept ${kept} previous (+1 current = ${kept + 1}/${MAX_KEEP_TOTAL}, max age 7d).`
+            );
+            if (permissionErrors > 0) {
+              core.warning(
+                `Got ${permissionErrors} HTTP 403 error(s). Check GitHub Settings → Actions → General → Workflow permissions (allow Read and write permissions).`
+              );
+            }
