@@ -97,10 +97,7 @@ service cloud.firestore {
     }
 
     function isValidFontName(name) {
-      return name is string
-        && name.size() >= 1
-        && name.size() <= 64
-        && name.matches('^[A-Za-z0-9][A-Za-z0-9 \\-]{0,63}$');
+      return name is string && name.matches('^[A-Za-z0-9][A-Za-z0-9 \\-]{0,63}$');
     }
 
     function roleRank(role) {
@@ -502,20 +499,27 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    function isValidFormatGeometryMapBounded(f, maxW, maxH) {
-      return f is map
-        && f.keys().hasOnly([
+    // Kept compact under Firestore's 1,000-expression limit (range comparisons reject non-numbers & NaN).
+    function isValidFormatGeometryBody(f, maxW, maxH) {
+      let t = f.get('marginTopMm', 0);
+      let b = f.get('marginBottomMm', 0);
+      let i = f.get('marginInnerMm', 0);
+      let o = f.get('marginOuterMm', 0);
+      let fs = f.get('defaultFontSizePt', 10);
+      let bl = f.get('bleedMm', 0);
+      return f.keys().hasOnly([
           'marginTopMm', 'marginBottomMm', 'marginInnerMm', 'marginOuterMm',
           'defaultFontSizePt', 'bleedMm'
         ])
-        && (!('marginTopMm' in f) || (f.marginTopMm is number && f.marginTopMm >= 0 && f.marginTopMm <= 60 && f.marginTopMm <= maxH))
-        && (!('marginBottomMm' in f) || (f.marginBottomMm is number && f.marginBottomMm >= 0 && f.marginBottomMm <= 60 && f.marginBottomMm <= maxH))
-        && (!('marginInnerMm' in f) || (f.marginInnerMm is number && f.marginInnerMm >= 0 && f.marginInnerMm <= 60 && f.marginInnerMm <= maxW))
-        && (!('marginOuterMm' in f) || (f.marginOuterMm is number && f.marginOuterMm >= 0 && f.marginOuterMm <= 60 && f.marginOuterMm <= maxW))
-        && (!('marginInnerMm' in f) || !('marginOuterMm' in f) || (f.marginInnerMm + f.marginOuterMm <= maxW))
-        && (!('marginTopMm' in f) || !('marginBottomMm' in f) || (f.marginTopMm + f.marginBottomMm <= maxH))
-        && (!('defaultFontSizePt' in f) || (f.defaultFontSizePt is number && f.defaultFontSizePt >= 3.5 && f.defaultFontSizePt <= 36))
-        && (!('bleedMm' in f) || (f.bleedMm is number && f.bleedMm >= 0 && f.bleedMm <= 15));
+        && t >= 0 && t <= 60 && b >= 0 && b <= 60
+        && i >= 0 && i <= 60 && o >= 0 && o <= 60
+        && t + b <= maxH && i + o <= maxW
+        && fs >= 3.5 && fs <= 36
+        && bl >= 0 && bl <= 15;
+    }
+
+    function isValidFormatGeometryMapBounded(f, maxW, maxH) {
+      return f is map && isValidFormatGeometryBody(f, maxW, maxH);
     }
 
     function isValidByFormatDefaults(bf) {
@@ -534,9 +538,38 @@ service cloud.firestore {
         && (!('custom' in bf) || isValidFormatGeometryMapBounded(bf['custom'], 120, 120));
     }
 
-    function isValidGlobalDefaultsMap(g) {
-      return g is map
-        && g.keys().hasOnly([
+    function isValidByFormatDefaultsDiffBody(bf, oldBf) {
+      let ch = bf.diff(oldBf).affectedKeys();
+      return bf.keys().hasOnly([
+          'a5-half', 'a4-half', 'a6-half', 'a7-half',
+          'a8-half', 'b5-half', 'letter-half', 'custom'
+        ])
+        && (!ch.hasAny(['a5-half']) || !('a5-half' in bf) || isValidFormatGeometryMapBounded(bf['a5-half'], 95, 138))
+        && (!ch.hasAny(['a4-half']) || !('a4-half' in bf) || isValidFormatGeometryMapBounded(bf['a4-half'], 120, 120))
+        && (!ch.hasAny(['a6-half']) || !('a6-half' in bf) || isValidFormatGeometryMapBounded(bf['a6-half'], 68, 96))
+        && (!ch.hasAny(['a7-half']) || !('a7-half' in bf) || isValidFormatGeometryMapBounded(bf['a7-half'], 48, 68))
+        && (!ch.hasAny(['a8-half']) || !('a8-half' in bf) || isValidFormatGeometryMapBounded(bf['a8-half'], 34, 48))
+        && (!ch.hasAny(['b5-half']) || !('b5-half' in bf) || isValidFormatGeometryMapBounded(bf['b5-half'], 115, 120))
+        && (!ch.hasAny(['letter-half']) || !('letter-half' in bf) || isValidFormatGeometryMapBounded(bf['letter-half'], 120, 120))
+        && (!ch.hasAny(['custom']) || !('custom' in bf) || isValidFormatGeometryMapBounded(bf['custom'], 120, 120));
+    }
+
+    function isValidByFormatDefaultsUpdate(bf, oldBf) {
+      return bf is map && isValidByFormatDefaultsDiffBody(bf, oldBf);
+    }
+
+    function isValidGlobalDefaultsBody(g) {
+      // Keep <= 9 let bindings (Rules v2 hard cap is 10 per function).
+      let sw = g.get('sheetWidthMm', 100);
+      let sh = g.get('sheetHeightMm', 100);
+      let cr = g.get('creepPerSheetMm', 0);
+      let cw = g.get('cutLineWidthPt', 0.5);
+      let cg = g.get('cutLineGapPt', 1);
+      let pm = g.get('printerMarginMm', 0);
+      let ng = g.get('nupGapMm', 0);
+      let nc = g.get('nupCopies', 1);
+      let lh = g.get('defaultLineHeight', 1.4);
+      return g.keys().hasOnly([
           'formatId', 'sheetWidthMm', 'sheetHeightMm', 'sheetCount',
           'creepPerSheetMm', 'creepMode', 'showCropMarks', 'showFoldLine',
           'showPageNumbers', 'cutLineStyle', 'cutLineWidthPt', 'cutLineGapPt',
@@ -547,63 +580,90 @@ service cloud.firestore {
           'resizeStrategy', 'footerText', 'paperTint',
           'defaultFont', 'defaultLineHeight', 'defaultTextColor'
         ])
-        && (!('formatId' in g) || (g.formatId in ['a5-half', 'a4-half', 'a6-half', 'a7-half', 'a8-half', 'b5-half', 'letter-half', 'custom']))
-        && (!('sheetWidthMm' in g) || (g.sheetWidthMm is number && g.sheetWidthMm >= 45 && g.sheetWidthMm <= 600))
-        && (!('sheetHeightMm' in g) || (g.sheetHeightMm is number && g.sheetHeightMm >= 45 && g.sheetHeightMm <= 600))
+        && g.get('formatId', 'a5-half') in ['a5-half', 'a4-half', 'a6-half', 'a7-half', 'a8-half', 'b5-half', 'letter-half', 'custom']
+        && sw >= 45 && sw <= 600 && sh >= 45 && sh <= 600
         && (!('sheetCount' in g) || (g.sheetCount is int && g.sheetCount >= 1 && g.sheetCount <= 25))
-        && (!('creepPerSheetMm' in g) || (g.creepPerSheetMm is number && g.creepPerSheetMm >= 0 && g.creepPerSheetMm <= 5))
-        && (!('creepMode' in g) || (g.creepMode in ['shift-content', 'trim-width']))
-        && (!('showCropMarks' in g) || g.showCropMarks is bool)
-        && (!('showFoldLine' in g) || g.showFoldLine is bool)
-        && (!('showPageNumbers' in g) || g.showPageNumbers is bool)
-        && (!('cutLineStyle' in g) || (g.cutLineStyle in ['dotted', 'dashed', 'dash-dot', 'solid', 'corner-ticks', 'none']))
-        && (!('cutLineWidthPt' in g) || (g.cutLineWidthPt is number && g.cutLineWidthPt >= 0.1 && g.cutLineWidthPt <= 1.5))
-        && (!('cutLineGapPt' in g) || (g.cutLineGapPt is number && g.cutLineGapPt >= 0.3 && g.cutLineGapPt <= 10))
-        && (!('cutLinesExtendToMargin' in g) || g.cutLinesExtendToMargin is bool)
-        && (!('printerMarginMm' in g) || (g.printerMarginMm is number && g.printerMarginMm >= 0 && g.printerMarginMm <= 25))
-        && (!('nupUsePrinterMarginsAsPageMargins' in g) || g.nupUsePrinterMarginsAsPageMargins is bool)
-        && (!('nupGapMm' in g) || (g.nupGapMm is number && g.nupGapMm >= 0 && g.nupGapMm <= 15))
-        && (!('nupLayoutMode' in g) || (g.nupLayoutMode in ['repeat-columns', 'strip', 'grid']))
-        && (!('nupCopies' in g) || (g.nupCopies is int && g.nupCopies >= 1 && g.nupCopies <= 100))
-        && (!('nupAnchor' in g) || (g.nupAnchor in ['center', 'top-left', 'top-right', 'bottom-left', 'bottom-right']))
-        && (!('nupAnchorOffsetXMm' in g) || (g.nupAnchorOffsetXMm is number && g.nupAnchorOffsetXMm >= 0 && g.nupAnchorOffsetXMm <= 250))
-        && (!('nupAnchorOffsetYMm' in g) || (g.nupAnchorOffsetYMm is number && g.nupAnchorOffsetYMm >= 0 && g.nupAnchorOffsetYMm <= 200))
-        && (!('nupCutMode' in g) || (g.nupCutMode in ['shared-cut', 'with-bleed']))
-        && (!('nupSharedCutInnerLine' in g) || g.nupSharedCutInnerLine is bool)
-        && (!('nupSharedCutOuterBleed' in g) || g.nupSharedCutOuterBleed is bool)
-        && (!('resizeStrategy' in g) || (g.resizeStrategy in ['pad-margins', 'reflow']))
-        && (!('footerText' in g) || (g.footerText is string && g.footerText.size() <= 120))
-        && (!('paperTint' in g) || isValidHexColor(g.paperTint))
-        && (!('defaultFont' in g) || isValidFontName(g.defaultFont))
-        && (!('defaultLineHeight' in g) || (g.defaultLineHeight is number && g.defaultLineHeight >= 1.0 && g.defaultLineHeight <= 3.0))
-        && (!('defaultTextColor' in g) || isValidHexColor(g.defaultTextColor));
+        && cr >= 0 && cr <= 5
+        && g.get('creepMode', 'trim-width') in ['shift-content', 'trim-width']
+        && g.get('showCropMarks', true) is bool
+        && g.get('showFoldLine', true) is bool
+        && g.get('showPageNumbers', true) is bool
+        && g.get('cutLineStyle', 'dotted') in ['dotted', 'dashed', 'dash-dot', 'solid', 'corner-ticks', 'none']
+        && cw >= 0.1 && cw <= 1.5 && cg >= 0.3 && cg <= 10
+        && g.get('cutLinesExtendToMargin', true) is bool
+        && pm >= 0 && pm <= 25
+        && g.get('nupUsePrinterMarginsAsPageMargins', false) is bool
+        && ng >= 0 && ng <= 15
+        && g.get('nupLayoutMode', 'strip') in ['repeat-columns', 'strip', 'grid']
+        && nc is int && nc >= 1 && nc <= 100
+        && g.get('nupAnchor', 'center') in ['center', 'top-left', 'top-right', 'bottom-left', 'bottom-right']
+        && g.get('nupAnchorOffsetXMm', 0) >= 0 && g.get('nupAnchorOffsetXMm', 0) <= 250
+        && g.get('nupAnchorOffsetYMm', 0) >= 0 && g.get('nupAnchorOffsetYMm', 0) <= 200
+        && g.get('nupCutMode', 'shared-cut') in ['shared-cut', 'with-bleed']
+        && g.get('nupSharedCutInnerLine', false) is bool
+        && g.get('nupSharedCutOuterBleed', false) is bool
+        && g.get('resizeStrategy', 'reflow') in ['pad-margins', 'reflow']
+        && g.get('footerText', '') is string && g.get('footerText', '').size() <= 120
+        && isValidHexColor(g.get('paperTint', '#FFFFFF'))
+        && isValidFontName(g.get('defaultFont', 'Lora'))
+        && lh >= 1.0 && lh <= 3.0
+        && isValidHexColor(g.get('defaultTextColor', '#111111'));
     }
 
-    function isValidDuplexDefaultsMap(d) {
-      return d is map
-        && d.keys().hasOnly([
+    function isValidGlobalDefaultsMap(g) {
+      return g is map && isValidGlobalDefaultsBody(g);
+    }
+
+    function isValidDuplexDefaultsBody(d) {
+      let ox = d.get('duplexOffsetXMm', 0);
+      let oy = d.get('duplexOffsetYMm', 0);
+      return d.keys().hasOnly([
           'duplexMethod', 'duplexFlip', 'duplexPageOrder',
           'reverseBackOrder', 'includeFeedMarks',
           'duplexOffsetXMm', 'duplexOffsetYMm'
         ])
-        && (!('duplexMethod' in d) || (d.duplexMethod in ['manual', 'auto']))
-        && (!('duplexFlip' in d) || (d.duplexFlip in ['short-edge', 'long-edge']))
-        && (!('duplexPageOrder' in d) || (d.duplexPageOrder in ['interleaved', 'fronts-then-backs']))
-        && (!('reverseBackOrder' in d) || d.reverseBackOrder is bool)
-        && (!('includeFeedMarks' in d) || d.includeFeedMarks is bool)
-        && (!('duplexOffsetXMm' in d) || (d.duplexOffsetXMm is number && d.duplexOffsetXMm >= -20 && d.duplexOffsetXMm <= 20))
-        && (!('duplexOffsetYMm' in d) || (d.duplexOffsetYMm is number && d.duplexOffsetYMm >= -20 && d.duplexOffsetYMm <= 20));
+        && d.get('duplexMethod', 'manual') in ['manual', 'auto']
+        && d.get('duplexFlip', 'short-edge') in ['short-edge', 'long-edge']
+        && d.get('duplexPageOrder', 'fronts-then-backs') in ['interleaved', 'fronts-then-backs']
+        && d.get('reverseBackOrder', false) is bool
+        && d.get('includeFeedMarks', true) is bool
+        && ox >= -20 && ox <= 20 && oy >= -20 && oy <= 20;
     }
 
-    function isValidUserDefaults(data) {
-      return data is map
-        && data.keys().hasAll(['version', 'global', 'byFormat', 'duplex', 'updatedAt'])
-        && data.keys().hasOnly(['version', 'global', 'byFormat', 'duplex', 'updatedAt'])
+    function isValidDuplexDefaultsMap(d) {
+      return d is map && isValidDuplexDefaultsBody(d);
+    }
+
+    function isValidUserDefaultsBody(data) {
+      let ks = data.keys();
+      return ks.hasOnly(['version', 'global', 'byFormat', 'duplex', 'updatedAt'])
+        && ks.size() == 5
         && data.version is int && data.version == 1
         && isValidGlobalDefaultsMap(data.global)
         && isValidByFormatDefaults(data.byFormat)
         && isValidDuplexDefaultsMap(data.duplex)
         && data.updatedAt is timestamp;
+    }
+
+    function isValidUserDefaults(data) {
+      return data is map && isValidUserDefaultsBody(data);
+    }
+
+    function isValidUserDefaultsUpdateBody(next, prev) {
+      let ks = next.keys();
+      let changed = next.diff(prev).affectedKeys();
+      return ks.hasOnly(['version', 'global', 'byFormat', 'duplex', 'updatedAt'])
+        && ks.size() == 5
+        && next.version == prev.version
+        && next.updatedAt == request.time
+        && changed.hasOnly(['global', 'byFormat', 'duplex', 'updatedAt'])
+        && (!changed.hasAny(['global']) || isValidGlobalDefaultsMap(next.global))
+        && (!changed.hasAny(['byFormat']) || isValidByFormatDefaultsUpdate(next.byFormat, prev.byFormat))
+        && (!changed.hasAny(['duplex']) || isValidDuplexDefaultsMap(next.duplex));
+    }
+
+    function isValidUserDefaultsUpdate(next, prev) {
+      return next is map && isValidUserDefaultsUpdateBody(next, prev);
     }
 
     // --- Collection: /admins/{uid} (Console-managed admin registry; zero client writes) ---
@@ -1020,12 +1080,7 @@ service cloud.firestore {
         && isValidId(userId)
         && prefId == 'defaults'
         && request.auth.uid == userId
-        && isValidUserDefaults(incoming())
-        && incoming().version == existing().version
-        && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'global', 'byFormat', 'duplex', 'updatedAt'
-        ]);
+        && isValidUserDefaultsUpdate(incoming(), existing());
 
       allow delete: if isVerifiedGoogle()
         && isValidId(userId)
