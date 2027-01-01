@@ -130,6 +130,38 @@ export const CONTEXTUAL_HELP: Readonly<Record<string, ContextualHelpEntry>> = {
     sectionId: 'imposition',
     sectionLabel: 'Спуск полос и сгиб',
   },
+  paperTint: {
+    id: 'paperTint',
+    title: 'Цвет фона бумаги и печать на Ч/Б принтере',
+    summary:
+      'Оттенок бумаги сразу виден на разворотах редактора (по умолчанию тёплый кремовый #FAF7F0). Для чёрно-белого принтера включите в экспорте галочку «Белая бумага при печати PDF» — фон станет чисто белым, а светлый текст автоматически переведётся в тёмный.',
+    sectionId: 'pdf-print',
+    sectionLabel: 'PDF и печать A4',
+  },
+  autoPageCount: {
+    id: 'autoPageCount',
+    title: 'Автоматическое число страниц',
+    summary:
+      'В режиме «Авто по разрывам» (включён по умолчанию для новых сборников) объём книги сам подстраивается под число разделителей --- (кратно 4 страницам), без ручного выбора числа листов заранее.',
+    sectionId: 'bulk-import',
+    sectionLabel: 'Рукопись и импорт',
+  },
+  fontLivePreview: {
+    id: 'fontLivePreview',
+    title: 'Живой предпросмотр шрифтов',
+    summary:
+      'На ПК наведение курсора или стрелки ↑/↓ в каталоге сразу примеряют шрифт на живом развороте, а выделенный фрагмент текста подставляется как образец. На смартфоне выбор сначала показывается в нижней шторке с кнопкой «Применить».',
+    sectionId: 'editor',
+    sectionLabel: 'Редактор и типографика',
+  },
+  byoFirebase: {
+    id: 'byoFirebase',
+    title: 'Своя база Firebase без форка',
+    summary:
+      'Можно подключить собственный проект Firebase прямо в браузере (хранится только в localStorage этого устройства, не передаётся в URL и отключается на file://). Серверные AI-функции используют только конфигурацию владельца хоста.',
+    sectionId: 'cloud-snapshots',
+    sectionLabel: 'Облако и снимки',
+  },
 };
 
 export type ContextualHelpKey = keyof typeof CONTEXTUAL_HELP;

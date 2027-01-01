@@ -174,7 +174,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
       </header>
 
       {/* Main Launcher Content */}
-      <main className="flex-1 overflow-y-auto px-4 sm:px-8 py-8 sm:py-12 pb-[max(2.5rem,env(safe-area-inset-bottom,0px))]">
+      <main id="main-content" aria-label="Стартовый экран студии" className="flex-1 overflow-y-auto px-4 sm:px-8 py-8 sm:py-12 pb-[max(2.5rem,env(safe-area-inset-bottom,0px))]">
         <div className="max-w-[920px] mx-auto space-y-8 sm:space-y-10">
           {/* Editorial Intro */}
           <section className="space-y-2">

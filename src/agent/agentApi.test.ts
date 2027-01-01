@@ -121,10 +121,13 @@ function createMockHost() {
 test('agent manifest defines 19 unique validated tools with strict safety guarantees', () => {
   const manifest = buildAgentManifest();
   assert.equal(manifest.protocol, STROFA_AGENT_PROTOCOL);
-  assert.equal(manifest.version, '1.4.0');
+  assert.equal(manifest.version, '1.5.0');
   assert.equal(manifest.tools.length, 19);
   assert.equal(manifest.safety.noEval, true);
   assert.equal(manifest.safety.cloudDestructiveActionsExcluded, true);
+  assert.equal(manifest.transports.discovery.llmsFullTxt, '/llms-full.txt');
+  assert.equal(manifest.transports.discovery.skills.length, 3);
+  assert.ok(manifest.transports.discovery.skills.includes('/agent/strofa-firebase-ops-SKILL.md'));
 
   const names = new Set<string>();
   for (const tool of manifest.tools) {
@@ -371,6 +374,7 @@ test('controller executes read, A9 format/imposition, edits with Undo/Redo, manu
     cutLineGapPt: 1.8,
     nupUsePrinterMarginsAsPageMargins: true,
     creepMode: 'shift-content',
+    printWhiteBackground: true,
   });
   assert.equal(expOverride.ok, true);
   const opts = getLastExportOptions();
@@ -389,6 +393,7 @@ test('controller executes read, A9 format/imposition, edits with Undo/Redo, manu
   assert.equal(opts?.cutLineGapPt, 1.8);
   assert.equal(opts?.nupUsePrinterMarginsAsPageMargins, true);
   assert.equal(opts?.creepMode, 'shift-content');
+  assert.equal(opts?.printWhiteBackground, true);
 
   // Read-only sync + active A4/cut/cut-line defaults exposed in get_project_summary / getState()
   const sumRes = await controller.call('get_project_summary');
@@ -406,6 +411,8 @@ test('controller executes read, A9 format/imposition, edits with Undo/Redo, manu
         cutLineWidthPt: number;
         cutLineGapPt: number;
         nupUsePrinterMarginsAsPageMargins: boolean;
+        paperTint: string;
+        defaultFont: string;
       };
     };
     assert.equal(snap.sync.state, 'local');
@@ -420,6 +427,8 @@ test('controller executes read, A9 format/imposition, edits with Undo/Redo, manu
     assert.equal(snap.project.cutLineStyle, 'dotted');
     assert.equal(snap.project.cutLineGapPt, 1.4);
     assert.equal(snap.project.nupUsePrinterMarginsAsPageMargins, true);
+    assert.ok(snap.project.paperTint.startsWith('#'));
+    assert.ok(snap.project.defaultFont.length > 0);
   }
 
   // Subscriber notifications fire cleanly
@@ -545,7 +554,7 @@ test('AGENTS.md and AAIF SKILL.md files exist and follow agentskills.io frontmat
   assert.ok(fs.existsSync(path.join(root, 'AGENTS.md')));
   assert.ok(fs.existsSync(path.join(root, 'public/llms.txt')));
 
-  for (const skillDir of ['strofa-typesetting', 'strofa-print-prep']) {
+  for (const skillDir of ['strofa-typesetting', 'strofa-print-prep', 'strofa-firebase-ops']) {
     const content = fs.readFileSync(path.join(root, '.agents', 'skills', skillDir, 'SKILL.md'), 'utf8');
     const fmMatch = content.match(/^---\n([\s\S]*?)\n---/);
     assert.ok(fmMatch, `${skillDir}/SKILL.md missing YAML frontmatter`);

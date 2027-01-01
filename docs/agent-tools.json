@@ -1,8 +1,8 @@
 {
   "protocol": "strofa.agent.v1",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "name": "Strofa Poetry Chapbook Studio",
-  "description": "Client-side WYSIWYG poetry micro-booklet studio (A5–A9 page-first formats, Manuscript break editor, per-page margin overrides with bold canvas highlight and reset, live mm margin/bleed guides, IndexedDB ↔ Firestore offline-first mirror sync, multi-role cloud collaboration with owner/typesetter/editor/viewer RBAC, #join links & local SVG QR codes, opt-in anonymous guest invites, unauthenticated #view read-only snapshots, saddle-stitch imposition with Model 2 trim-width creep and reflow resize, A4 duplex N-up with repeat-columns/strip/grid, shared-cut flush mode, dense dotted cut lines with configurable spacing and named local default presets, printer margin calibration test sheet, edge-as-cut mode with safety analysis, extended cut guides to printable margin, center/corner anchor, feed/registration marks and X/Y calibration, direct print, Smart PDF, Word .docx, GitHub Pages hosting, and self-contained HTML export).",
+  "description": "Client-side WYSIWYG poetry micro-booklet studio (A5–A9 page-first formats, Manuscript break editor with auto page count default, 48 verified Cyrillic fonts with live hover/specimen preview, customizable paper background with pure-white B&W PDF export, per-page margin overrides with bold canvas highlight and reset, live mm margin/bleed guides, IndexedDB ↔ Firestore offline-first mirror sync with parallel local save status, BYO-Firebase self-hosted config mode, multi-role cloud collaboration with owner/typesetter/editor/viewer RBAC, creator labels and project info summary, admin role/revoke controls, typed confirmation for destructive deletes, contextual ? help drawer, #join links & local SVG QR codes, opt-in anonymous guest invites, unauthenticated #view read-only snapshots, saddle-stitch imposition with Model 2 trim-width creep and reflow resize, A4 duplex N-up with repeat-columns/strip/grid, shared-cut flush mode, dense dotted cut lines with presets, printer margin test sheet, edge-as-cut mode with safety analysis, direct print, Smart PDF, Word .docx, GitHub Pages hosting, and self-contained HTML export).",
   "transports": {
     "webmcp": [
       "document.modelContext.registerTool",
@@ -23,10 +23,12 @@
     "discovery": {
       "schemaJson": "/agent-tools.json",
       "llmsTxt": "/llms.txt",
+      "llmsFullTxt": "/llms-full.txt",
       "agentsMd": "/agent/AGENTS.md",
       "skills": [
         "/agent/strofa-typesetting-SKILL.md",
-        "/agent/strofa-print-prep-SKILL.md"
+        "/agent/strofa-print-prep-SKILL.md",
+        "/agent/strofa-firebase-ops-SKILL.md"
       ]
     }
   },
@@ -54,7 +56,7 @@
       "name": "get_project_summary",
       "title": "Сводка текущего проекта",
       "category": "read",
-      "description": "Returns metadata, geometry (page size, sheet size, bleed, creep, active A4 cut/layout/anchor/cut-line/edge-as-cut defaults), page counts, active view, Undo/Redo state, and read-only offline/cloud mirror sync status (including active collaborator role and isReadOnlyPublicView).",
+      "description": "Returns metadata, geometry (page size, sheet size, paperTint, defaultFont, bleed, creep, active A4 cut/layout/anchor/cut-line/edge-as-cut defaults), page counts, active view, Undo/Redo state, and read-only offline/cloud mirror sync status (including active collaborator role and isReadOnlyPublicView).",
       "readOnly": true,
       "usesUndoHistory": false,
       "inputSchema": {
@@ -1083,6 +1085,10 @@
             "description": "Optional vertical offset from corner anchor in mm (0..150).",
             "minimum": 0,
             "maximum": 150
+          },
+          "printWhiteBackground": {
+            "type": "boolean",
+            "description": "Force pure white paper background during PDF export (ideal for B&W printers); automatically flips light ink to dark ink."
           }
         },
         "required": [

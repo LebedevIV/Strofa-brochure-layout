@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildAgentManifest } from '../src/agent/toolDefinitions.ts';
+import { buildAgentManifest, STROFA_AGENT_API_VERSION } from '../src/agent/toolDefinitions.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -33,6 +33,28 @@ for (const [srcRel, dstRel] of copyPairs) {
   fs.copyFileSync(srcPath, dstPath);
 }
 
+// 3. Generate extended public/llms-full.txt for non-connector AI agents & RAG readers
+const llmsTxtPath = path.resolve(publicDir, 'llms.txt');
+const agentsMdPath = path.resolve(rootDir, 'AGENTS.md');
+const llmsTxt = fs.existsSync(llmsTxtPath) ? fs.readFileSync(llmsTxtPath, 'utf8').trim() : '';
+const agentsMd = fs.readFileSync(agentsMdPath, 'utf8').trim();
+const toolLines = manifest.tools.map(
+  (t) =>
+    `- \`${t.name}\` [${t.category}${t.readOnly ? ', read-only' : ''}${t.usesUndoHistory ? ', undo/redo' : ''}]: ${t.description}`
+);
+
+const llmsFullContent = `${llmsTxt}
+
+---
+
+## Tool Catalog Summary (${manifest.protocol} v${STROFA_AGENT_API_VERSION}, ${manifest.tools.length} tools)
+${toolLines.join('\n')}
+
+## Embedded Architecture Reference
+${agentsMd}
+`;
+fs.writeFileSync(path.resolve(publicDir, 'llms-full.txt'), llmsFullContent, 'utf8');
+
 console.log(
-  `[strofa] Agent manifest generated: public/agent-tools.json (${manifest.tools.length} tools) & synced public/agent/*`
+  `[strofa] Agent manifest generated: public/agent-tools.json (${manifest.tools.length} tools), public/llms-full.txt & synced public/agent/*`
 );

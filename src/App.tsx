@@ -3932,7 +3932,7 @@ function StudioApp() {
       )}
 
       {/* Main Workspace Area */}
-      <main className="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden relative">
+      <main id="main-content" aria-label="Рабочая область студии" className="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden relative">
         {toastNotice && (
           <ToastNotice
             message={toastNotice.message}

@@ -184,13 +184,41 @@ export const AgentApiHelpSection: React.FC<AgentApiHelpSectionProps> = ({
           </div>
           <p className="text-xs text-[#5C5952] dark:text-[#9A9AA8] leading-relaxed">
             JSON-RPC мост <code className="font-mono-tabular text-[11px]">{STROFA_AGENT_PROTOCOL}</code>{' '}
-            принимает только same-origin. Файлы{' '}
-            <code className="font-mono-tabular text-[11px] inline-block">/agent-tools.json</code> и{' '}
-            <code className="font-mono-tabular text-[11px]">/llms.txt</code> открыты для автопоиска,
-            а в HTML добавлены <code className="font-mono-tabular text-[11px]">JSON-LD</code> и{' '}
-            <code className="font-mono-tabular text-[11px]">&lt;noscript&gt;</code>-ссылки на скилы.
+            принимает только same-origin. Открыты{' '}
+            <code className="font-mono-tabular text-[11px] inline-block">/agent-tools.json</code>,{' '}
+            <code className="font-mono-tabular text-[11px]">/llms.txt</code> и полный справочник{' '}
+            <code className="font-mono-tabular text-[11px]">/llms-full.txt</code>; в{' '}
+            <code className="font-mono-tabular text-[11px]">export_file</code> добавлен{' '}
+            <code className="font-mono-tabular text-[11px]">printWhiteBackground</code>, а в{' '}
+            <code className="font-mono-tabular text-[11px]">get_project_summary</code> —{' '}
+            <code className="font-mono-tabular text-[11px]">paperTint</code> и{' '}
+            <code className="font-mono-tabular text-[11px]">defaultFont</code>.
           </p>
         </div>
+      </div>
+
+      {/* Non-connector browser / DOM agent support */}
+      <div className="p-4 rounded-xl border border-[#DDD9CE] dark:border-[#24242E] bg-[#FAF9F6] dark:bg-[#131318] space-y-1.5">
+        <div className="text-xs font-semibold text-[#171717] dark:text-[#F0F0F5]">
+          Для браузерных и DOM-агентов без WebMCP и коннекторов
+        </div>
+        <p className="text-xs text-[#5C5952] dark:text-[#9A9AA8] leading-relaxed">
+          Если агент не видит <code className="font-mono-tabular text-[11px]">window.strofa</code>{' '}
+          или WebMCP, ему доступны стандартные ориентиры страницы: семантический{' '}
+          <code className="font-mono-tabular text-[11px]">&lt;main id=&quot;main-content&quot;&gt;</code>,{' '}
+          подписанные <code className="font-mono-tabular text-[11px]">aria-label</code>,{' '}
+          прямые <code className="font-mono-tabular text-[11px]">#hash</code>-маршруты (
+          <code className="font-mono-tabular text-[11px]">#manuscript</code>,{' '}
+          <code className="font-mono-tabular text-[11px]">#editor</code>,{' '}
+          <code className="font-mono-tabular text-[11px]">#imposition</code>,{' '}
+          <code className="font-mono-tabular text-[11px]">#preview3d</code>,{' '}
+          <code className="font-mono-tabular text-[11px]">#projects</code>,{' '}
+          <code className="font-mono-tabular text-[11px]">#help</code>),{' '}
+          <code className="font-mono-tabular text-[11px]">JSON-LD WebApplication v{STROFA_AGENT_API_VERSION}</code>,{' '}
+          <code className="font-mono-tabular text-[11px]">&lt;link rel=&quot;alternate&quot;&gt;</code>{' '}
+          и блок <code className="font-mono-tabular text-[11px]">&lt;noscript&gt;</code> с картой
+          разделов и ссылками на все 3 <code className="font-mono-tabular text-[11px]">SKILL.md</code>.
+        </p>
       </div>
 
       {/* Safety guarantees */}

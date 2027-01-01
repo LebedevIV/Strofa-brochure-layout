@@ -18,6 +18,9 @@
 /llms.txt
   Cache-Control: no-store
 
+/llms-full.txt
+  Cache-Control: no-store
+
 /agent/*
   Cache-Control: no-store
 

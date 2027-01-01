@@ -4,7 +4,7 @@ description: Configure, audit, and troubleshoot Firebase Auth, Cloud Firestore S
 compatibility: Repository/CLI operational skill for Strofa (Vite + React + Firebase 13 + optional Enterprise Firestore Edition). Auto-discovered by Codex CLI, Cursor, and Gemini CLI.
 metadata:
   author: Strofa
-  version: "1.0.0"
+  version: "1.1.0"
   scope: firebase-ops
 ---
 
@@ -20,10 +20,11 @@ Use this skill whenever configuring a fork, adjusting access control, modifying 
 
 1. **Choose mode** (`src/utils/firebaseConfig.ts`):
    - **Pure local-only**: leave `VITE_FIREBASE_*` empty and omit `firebase-applet-config.json`. IndexedDB + exports work 100% offline with zero console errors.
-   - **Custom Firebase**: set `VITE_FIREBASE_*` in `.env` (or copy `firebase-applet-config.example.json` → `firebase-applet-config.json`). Placeholder values (`-`, `–`, `—`, `none`, `n/a`) are automatically ignored.
+   - **BYO-Firebase (no fork required)**: users can paste their own Firebase config in `ByoFirebaseModal` (stored strictly in browser `localStorage` under `strofa_custom_firebase_config_v1`; never read from URL query/hash, ignored on `file://`, exposes `STROFA_FIRESTORE_RULES_VERSION` + copyable `firestore.rules`). Server `/api/ai/*` routes intentionally ignore client BYO configs and trust only host env/file config.
+   - **Custom Firebase (fork / self-host)**: set `VITE_FIREBASE_*` in `.env` (or copy `firebase-applet-config.example.json` → `firebase-applet-config.json`, which is now in `.gitignore`). Placeholder values (`-`, `–`, `—`, `none`, `n/a`) are automatically ignored.
 2. **Named Firestore database**: always pass `firestoreDatabaseId` explicitly (`getFirestore(app, config.firestoreDatabaseId)` / `initializeFirestore(app, ..., config.firestoreDatabaseId)`). Never silently fall back to `(default)` when a named database is configured.
 3. **Optional Analytics ID**: `VITE_FIREBASE_MEASUREMENT_ID` must match `^G-[A-Z0-9]+$`. Leave it empty if Analytics is not enabled.
-4. **GitHub Pages / standalone parity**: `npm run build` embeds the active Firebase config into `docs/index.html` and `public/strofa-standalone.html`. Always configure your fork's own Firebase project *before* running `npm run build` and publishing `docs/`.
+4. **GitHub Pages / standalone parity & Actions cleanup**: `npm run build` embeds the active Firebase config into `docs/index.html` and `public/strofa-standalone.html`. Always configure your fork's own Firebase project *before* running `npm run build` and publishing `docs/`. `.github/workflows/deploy-pages.yml` keeps max 5 completed runs (incl. current) and max 7 days, and removes duplicate legacy `pages-build-deployment` runs.
 
 ---
 
@@ -53,10 +54,12 @@ Use this skill whenever configuring a fork, adjusting access control, modifying 
 | `/allowedCreators/{emailKey}` | Verified admin | Document ID **must** be lowercase trimmed email (`email == email.lower()`), with boolean `enabled: true` and `note` (`<= 120` chars). Non-admin `list` is denied. |
 | `/projects/{projectId}` | `canCreateProjects()` on create; admin / owner / typesetter on update | Parent metadata + `settings` map. |
 | `/projects/{projectId}/pages/{pageId}` | Owner / typesetter (full); editor (text-only: `title`, `epigraph`, `body`, `footerNote`) | Per-page content, style, and sanitized raster illustration (`<= 220 KB`). |
-| `/projects/{projectId}/members/{uid}` | Owner / invite redeem batch | 4 roles: `owner`, `typesetter`, `editor`, `viewer`. |
+| `/projects/{projectId}/members/{uid}` | Owner / verified admin / invite redeem batch | 4 roles: `owner`, `typesetter`, `editor`, `viewer`. UI shows owner first with `Создатель` badge, creator name in parentheses beside titles, and full «Информация о проекте» card. |
 | `/projects/{projectId}/messages/{messageId}` | Project members & admin | Real-time collaboration chat. |
 | `/sharedViews/{shareKey}` | Project owner | Unauthenticated read-only published snapshots (`#view?key=...` fragment, 26-char CSPRNG key). |
 | `/users/{uid}/preferences/defaults` | Verified Google owner only | Personal pinned defaults (`byFormat`, `global`, `duplex`). |
+
+**Typed destructive confirmation UX**: deleting an own project requires typing `УДАЛИТЬ`; admin deletion of another user's project requires typing the exact project title; removing an email from `/allowedCreators` requires typing the exact email (case-insensitive) via `DeleteCreatorConfirmModal`. Both owner and verified admin can change collaborator roles and revoke access (inline confirm «Отозвать / Отмена»).
 
 **Common gotcha**: Adding an email to `/allowedCreators` with wrong casing, trailing spaces, or `enabled` as string `"true"` instead of boolean `true` will fail rules!
 

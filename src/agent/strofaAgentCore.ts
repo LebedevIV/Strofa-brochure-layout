@@ -168,6 +168,8 @@ export interface AgentStateSnapshot {
     cutLineWidthPt: number;
     cutLineGapPt: number;
     nupUsePrinterMarginsAsPageMargins: boolean;
+    paperTint: string;
+    defaultFont: string;
     updatedAtMs: number;
   };
 }
@@ -241,6 +243,8 @@ function summarizeProject(host: StrofaAgentHost): AgentStateSnapshot {
       cutLineWidthPt: effCut.cutLineWidthPt,
       cutLineGapPt: effCut.cutLineGapPt,
       nupUsePrinterMarginsAsPageMargins: effCut.nupUsePrinterMarginsAsPageMargins,
+      paperTint: project.settings.paperTint,
+      defaultFont: project.settings.defaultFont,
       updatedAtMs: project.updatedAtMs,
     },
   };
@@ -856,6 +860,9 @@ export function createStrofaAgentController(host: StrofaAgentHost): StrofaAgentC
               : {}),
             ...(typeof args.nupAnchorOffsetYMm === 'number'
               ? { nupAnchorOffsetYMm: args.nupAnchorOffsetYMm }
+              : {}),
+            ...(typeof args.printWhiteBackground === 'boolean'
+              ? { printWhiteBackground: args.printWhiteBackground }
               : {}),
           };
           const outcome = await host.exportFile({ format, download, pdfOptions });

@@ -2,7 +2,7 @@
 
 Проект уже подготовлен к публикации на Cloudflare Pages:
 - `.node-version` закрепляет **Node.js 22** (нужен для Vite 8).
-- `public/_headers` добавляет `X-Robots-Tag: noindex, nofollow`, базовые заголовки безопасности и правильное кэширование (`no-store` для HTML и `strofa-standalone.html`, долгое кэширование для `/assets/*`). `X-Frame-Options` специально не выставлен, чтобы не сломать прямую печать PDF через скрытый iframe и предпросмотр в AI Studio.
+- `public/_headers` добавляет `X-Robots-Tag: noindex, nofollow`, базовые заголовки безопасности и правильное кэширование (`no-store` для HTML, `strofa-standalone.html` и `/llms-full.txt`, долгое кэширование для `/assets/*`). `X-Frame-Options` специально не выставлен, чтобы не сломать прямую печать PDF через скрытый iframe и предпросмотр в AI Studio.
 - Отдельные переменные окружения и серверная часть не требуются: сборка полностью статическая (`dist/`).
 
 ---
@@ -21,7 +21,7 @@
    - **Build command**: `npm run build` *(если Cloudflare выберет `bun` по `bun.lock` — подойдёт и `bun run build`)*
    - **Build output directory**: `dist`
 4. Нажмите **Save and Deploy**.  
-   Сборка создаст `dist/index.html`, ассеты и `dist/strofa-standalone.html` (~8.2 МБ, с запасом ниже лимита Cloudflare Pages 25 МиБ на файл).
+   Сборка создаст `dist/index.html`, ассеты, `dist/llms-full.txt` и `dist/strofa-standalone.html` (~9.1 МБ, с запасом ниже лимита Cloudflare Pages 25 МиБ на файл).
 
 ---
 
