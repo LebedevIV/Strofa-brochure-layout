@@ -14,6 +14,7 @@ import {
   FACTORY_BOOKLET_DEFAULTS,
   type UserDefaultsProfile,
 } from '../utils/userDefaults';
+import type { PageCountMode } from '../utils/autoPageCount';
 
 export type NewProjectStartMode = 'blank' | 'import' | 'demo';
 
@@ -23,6 +24,7 @@ export interface NewProjectPayload {
   author: string;
   formatId: PaperFormatId;
   sheetCount: number;
+  pageCountMode?: PageCountMode;
   customSheetSize?: { widthMm: number; heightMm: number };
   saveSnapshotFirst: boolean;
 }
@@ -50,6 +52,7 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
   const [title, setTitle] = useState('');
   const [author, setAuthor] = useState('');
   const [formatId, setFormatId] = useState<PaperFormatId>('a5-half');
+  const [pageCountMode, setPageCountMode] = useState<PageCountMode>('auto');
   const [sheetCount, setSheetCount] = useState(10);
   const [customW, setCustomW] = useState(210);
   const [customH, setCustomH] = useState(148);
@@ -63,6 +66,7 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
       setTitle('');
       setAuthor('');
       setFormatId(initialFormat);
+      setPageCountMode('auto');
       setSheetCount(g?.sheetCount ?? FACTORY_BOOKLET_DEFAULTS.sheetCount);
       if (initialFormat === 'custom') {
         setCustomW(g?.sheetWidthMm ?? FACTORY_BOOKLET_DEFAULTS.sheetWidthMm);
@@ -94,7 +98,8 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
       title: mode === 'demo' ? 'Шёпот бумаги' : title.trim() || 'Новый сборник',
       author: mode === 'demo' ? 'А. Соколов' : author.trim() || 'Автор',
       formatId,
-      sheetCount,
+      sheetCount: pageCountMode === 'auto' ? 2 : sheetCount,
+      pageCountMode,
       customSheetSize:
         formatId === 'custom'
           ? {
@@ -316,47 +321,89 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
                 </div>
               )}
 
-              {/* Sheet & Page Count */}
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label
-                    htmlFor="new-proj-sheets"
-                    className="block text-xs text-[#5C5952] dark:text-[#A4A4B0] mb-1"
+              {/* Page Count Mode: Auto by --- vs Manual */}
+              <div className="space-y-2.5">
+                <span className="block text-xs font-semibold text-[#3C3A35] dark:text-[#D4D4DC]">
+                  Объём брошюры
+                </span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPageCountMode('auto')}
+                    className={`p-2.5 rounded-lg border text-left transition-colors cursor-pointer ${
+                      pageCountMode === 'auto'
+                        ? 'border-[#C85A32] bg-[#C85A32]/10'
+                        : 'border-[#DDD9CE] dark:border-[#27272E] hover:border-[#B5B0A4]'
+                    }`}
                   >
-                    Согнутых листов (1–25)
-                  </label>
-                  <input
-                    id="new-proj-sheets"
-                    type="number"
-                    min={1}
-                    max={25}
-                    value={sheetCount}
-                    onChange={(e) =>
-                      setSheetCount(Math.min(25, Math.max(1, Number(e.target.value) || 1)))
-                    }
-                    className="w-full px-3 py-1.5 text-xs font-mono-tabular rounded-lg border border-[#DDD9CE] dark:border-[#2B2B34] bg-white dark:bg-[#1A1A20]"
-                  />
-                </div>
-                <div>
-                  <label
-                    htmlFor="new-proj-pages"
-                    className="block text-xs text-[#5C5952] dark:text-[#A4A4B0] mb-1"
+                    <div className="text-xs font-semibold">Авто по разрывам «---»</div>
+                    <div className="text-[11px] text-[#6B6760] dark:text-[#9A9AA6] mt-0.5 leading-snug">
+                      Рекомендуется: число листов само растёт и сжимается под рукопись
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPageCountMode('manual')}
+                    className={`p-2.5 rounded-lg border text-left transition-colors cursor-pointer ${
+                      pageCountMode === 'manual'
+                        ? 'border-[#C85A32] bg-[#C85A32]/10'
+                        : 'border-[#DDD9CE] dark:border-[#27272E] hover:border-[#B5B0A4]'
+                    }`}
                   >
-                    Страниц (кратность 4)
-                  </label>
-                  <input
-                    id="new-proj-pages"
-                    type="number"
-                    min={4}
-                    max={100}
-                    step={4}
-                    value={totalPages}
-                    onChange={(e) =>
-                      setSheetCount(calculateSheetCountFromPages(Number(e.target.value) || 4))
-                    }
-                    className="w-full px-3 py-1.5 text-xs font-mono-tabular rounded-lg border border-[#DDD9CE] dark:border-[#2B2B34] bg-white dark:bg-[#1A1A20]"
-                  />
+                    <div className="text-xs font-semibold">Фиксировать листы</div>
+                    <div className="text-[11px] text-[#6B6760] dark:text-[#9A9AA6] mt-0.5 leading-snug">
+                      Задать точное число листов заранее (можно менять позже)
+                    </div>
+                  </button>
                 </div>
+
+                {pageCountMode === 'auto' ? (
+                  <p className="text-[11px] text-[#6B6760] dark:text-[#9A9AA6] leading-snug px-3 py-2 rounded-lg bg-[#F3F1EB]/70 dark:bg-[#17171D] border border-[#E4E1D7] dark:border-[#24242E]">
+                    Сборник стартует с 2 листов (8 стр. с обложкой, титулом, эпиграфом и выходными данными). Добавляйте или убирайте разрывы <code className="font-mono-tabular">---</code> в «Рукописи» — «Строфа» сама подберёт кратность 4.
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label
+                        htmlFor="new-proj-sheets"
+                        className="block text-xs text-[#5C5952] dark:text-[#A4A4B0] mb-1"
+                      >
+                        Согнутых листов (1–25)
+                      </label>
+                      <input
+                        id="new-proj-sheets"
+                        type="number"
+                        min={1}
+                        max={25}
+                        value={sheetCount}
+                        onChange={(e) =>
+                          setSheetCount(Math.min(25, Math.max(1, Number(e.target.value) || 1)))
+                        }
+                        className="w-full px-3 py-1.5 text-xs font-mono-tabular rounded-lg border border-[#DDD9CE] dark:border-[#2B2B34] bg-white dark:bg-[#1A1A20]"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="new-proj-pages"
+                        className="block text-xs text-[#5C5952] dark:text-[#A4A4B0] mb-1"
+                      >
+                        Страниц (кратность 4)
+                      </label>
+                      <input
+                        id="new-proj-pages"
+                        type="number"
+                        min={4}
+                        max={100}
+                        step={4}
+                        value={totalPages}
+                        onChange={(e) =>
+                          setSheetCount(calculateSheetCountFromPages(Number(e.target.value) || 4))
+                        }
+                        className="w-full px-3 py-1.5 text-xs font-mono-tabular rounded-lg border border-[#DDD9CE] dark:border-[#2B2B34] bg-white dark:bg-[#1A1A20]"
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
 
               {(savedDefaultsCount > 0 || onOpenDefaultsModal) && (

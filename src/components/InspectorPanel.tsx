@@ -48,6 +48,7 @@ interface InspectorPanelProps {
   onChangeSheetCount: (newSheetCount: number) => void;
   onUpdatePage: (pageNumber: number, patch: Partial<ChapbookPage>) => void;
   onResetPageStyle: (pageNumber: number) => void;
+  onPreviewFont?: (preview: { scope: 'page' | 'global'; fontId: string } | null) => void;
   defaultsCtrl?: UserDefaultsController;
 }
 
@@ -174,6 +175,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onChangeSheetCount,
   onUpdatePage,
   onResetPageStyle,
+  onPreviewFont,
   defaultsCtrl,
 }) => {
   const [tab, setTab] = useState<'page' | 'global'>('page');
@@ -440,6 +442,11 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   id="page-font-select"
                   value={resolved.fontFamily}
                   onChange={(fontId) => updateStyle({ fontFamily: fontId })}
+                  onPreviewFont={
+                    onPreviewFont
+                      ? (fontId) => onPreviewFont(fontId ? { scope: 'page', fontId } : null)
+                      : undefined
+                  }
                   sampleText={activePage.title || activePage.body.split('\n').find((l) => l.trim()) || ''}
                   ariaLabel="Шрифт страницы"
                 />
@@ -1126,6 +1133,11 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   id="global-font-select"
                   value={settings.defaultFont}
                   onChange={(fontId) => onUpdateSettings({ defaultFont: fontId })}
+                  onPreviewFont={
+                    onPreviewFont
+                      ? (fontId) => onPreviewFont(fontId ? { scope: 'global', fontId } : null)
+                      : undefined
+                  }
                   sampleText={activePage.title || activePage.body.split('\n').find((l) => l.trim()) || ''}
                   compact
                   ariaLabel="Основной шрифт книги"

@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   ChevronLeft,
@@ -7,13 +8,16 @@ import {
   Eye,
   EyeOff,
   FileText,
+  Palette,
+  RotateCcw,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import type {
-  BookletSettings,
-  ChapbookPage,
-  CollaboratorPresence,
+import {
+  PAPER_TINTS,
+  type BookletSettings,
+  type ChapbookPage,
+  type CollaboratorPresence,
 } from '../types/chapbook';
 import {
   computePrintGeometry,
@@ -23,6 +27,7 @@ import {
   resolvePageStyle,
 } from '../utils/imposition';
 import { detectHorizontalSwipe } from '../utils/mobileGestures';
+import { getContrastInkForBackground } from '../utils/printPaper';
 
 interface WysiwygPageCanvasProps {
   pages: ChapbookPage[];
@@ -30,6 +35,7 @@ interface WysiwygPageCanvasProps {
   activePageNumber: number;
   onSelectPage: (pageNumber: number) => void;
   onUpdatePage: (pageNumber: number, patch: Partial<ChapbookPage>) => void;
+  onUpdateSettings?: (patch: Partial<BookletSettings>) => void;
   viewMode: 'spread' | 'single';
   onViewModeChange: (mode: 'spread' | 'single') => void;
   showGuides: boolean;
@@ -634,6 +640,7 @@ export const WysiwygPageCanvas: React.FC<WysiwygPageCanvasProps> = ({
   activePageNumber,
   onSelectPage,
   onUpdatePage,
+  onUpdateSettings,
   viewMode,
   onViewModeChange,
   showGuides,
@@ -643,6 +650,56 @@ export const WysiwygPageCanvas: React.FC<WysiwygPageCanvasProps> = ({
   collaborators,
   currentUid,
 }) => {
+  const [paperMenuOpen, setPaperMenuOpen] = useState(false);
+  const [paperScope, setPaperScope] = useState<'book' | 'page'>('book');
+  const [paperPopoverPos, setPaperPopoverPos] = useState<{ top: number; left: number }>({
+    top: 80,
+    left: 16,
+  });
+  const paperBtnRef = useRef<HTMLButtonElement | null>(null);
+  const paperPopoverRef = useRef<HTMLDivElement | null>(null);
+
+  useLayoutEffect(() => {
+    if (!paperMenuOpen) return;
+    const position = () => {
+      const btn = paperBtnRef.current;
+      if (!btn) return;
+      const rect = btn.getBoundingClientRect();
+      const width = 264;
+      const left = Math.max(8, Math.min(window.innerWidth - width - 8, rect.left));
+      setPaperPopoverPos({ top: rect.bottom + 6, left });
+    };
+    position();
+    window.addEventListener('resize', position);
+    window.addEventListener('scroll', position, true);
+    return () => {
+      window.removeEventListener('resize', position);
+      window.removeEventListener('scroll', position, true);
+    };
+  }, [paperMenuOpen]);
+
+  useEffect(() => {
+    if (!paperMenuOpen) return;
+    const onPointerDown = (e: MouseEvent | TouchEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (paperBtnRef.current?.contains(target)) return;
+      if (paperPopoverRef.current?.contains(target)) return;
+      setPaperMenuOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPaperMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('touchstart', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('touchstart', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [paperMenuOpen]);
+
   const spreads = useMemo(() => getBookletSpreads(pages.length), [pages.length]);
   const currentSpreadIndex = useMemo(() => {
     const idx = spreads.findIndex(
@@ -790,6 +847,160 @@ export const WysiwygPageCanvas: React.FC<WysiwygPageCanvasProps> = ({
             <span className="hidden sm:inline">Поля и вылет</span>
             <span className="sm:hidden">Поля</span>
           </button>
+
+          {(() => {
+            const activeBg = activePage?.style?.backgroundColor || settings.paperTint;
+            const hasPageBgOverride = Boolean(activePage?.style?.backgroundColor);
+            const applyPaperColor = (hex: string) => {
+              const autoInk = getContrastInkForBackground(hex);
+              if (paperScope === 'page' && activePage) {
+                onUpdatePage(activePage.pageNumber, {
+                  style: {
+                    ...activePage.style,
+                    backgroundColor: hex,
+                    textColor: autoInk,
+                  },
+                });
+              } else if (onUpdateSettings) {
+                onUpdateSettings({
+                  paperTint: hex,
+                  defaultTextColor: autoInk,
+                });
+              }
+            };
+            const resetPageBg = () => {
+              if (!activePage?.style) return;
+              const nextStyle = { ...activePage.style };
+              delete nextStyle.backgroundColor;
+              delete nextStyle.textColor;
+              onUpdatePage(activePage.pageNumber, { style: nextStyle });
+            };
+            return (
+              <>
+                <button
+                  ref={paperBtnRef}
+                  type="button"
+                  onClick={() => setPaperMenuOpen((v) => !v)}
+                  aria-expanded={paperMenuOpen}
+                  aria-haspopup="dialog"
+                  aria-label="Цвет бумаги на развороте"
+                  className={`flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    paperMenuOpen
+                      ? 'border-[#C85A32] bg-[#C85A32]/10 text-[#C85A32] dark:text-[#E87A52]'
+                      : 'border-[#DDD9CE] dark:border-[#27272E] text-[#5C5952] dark:text-[#A1A1AA] hover:text-[#171717] dark:hover:text-white'
+                  }`}
+                >
+                  <span
+                    className="w-3.5 h-3.5 rounded-sm border border-black/25 dark:border-white/30 shrink-0"
+                    style={{ backgroundColor: activeBg }}
+                    aria-hidden="true"
+                  />
+                  <span className="hidden sm:inline">Бумага</span>
+                </button>
+
+                {paperMenuOpen &&
+                  typeof document !== 'undefined' &&
+                  createPortal(
+                    <div
+                      ref={paperPopoverRef}
+                      role="dialog"
+                      aria-label="Цвет фона бумаги"
+                      style={{
+                        position: 'fixed',
+                        top: paperPopoverPos.top,
+                        left: paperPopoverPos.left,
+                        width: 264,
+                        zIndex: 9999,
+                      }}
+                      className="rounded-xl border border-[#DDD9CE] dark:border-[#2E2E3A] bg-[#FAF9F6] dark:bg-[#15151B] shadow-2xl p-3 space-y-2.5 text-[#171717] dark:text-[#EDEDEA]"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
+                          <Palette className="w-3.5 h-3.5 text-[#C85A32]" />
+                          Цвет бумаги
+                        </span>
+                        {onUpdateSettings && (
+                          <div className="grid grid-cols-2 p-0.5 rounded-md bg-[#E6E3DA] dark:bg-[#22222C] text-[10.5px]">
+                            <button
+                              type="button"
+                              onClick={() => setPaperScope('book')}
+                              className={`px-2 py-0.5 rounded transition-colors cursor-pointer ${
+                                paperScope === 'book'
+                                  ? 'bg-white dark:bg-[#323240] font-medium shadow-xs'
+                                  : 'text-[#625E57] dark:text-[#9A9AA6]'
+                              }`}
+                            >
+                              Вся книга
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setPaperScope('page')}
+                              className={`px-2 py-0.5 rounded transition-colors cursor-pointer ${
+                                paperScope === 'page'
+                                  ? 'bg-white dark:bg-[#323240] font-medium shadow-xs'
+                                  : 'text-[#625E57] dark:text-[#9A9AA6]'
+                              }`}
+                            >
+                              Стр. {activePageNumber}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-6 gap-1.5">
+                        {PAPER_TINTS.map((tint) => {
+                          const isSelected = activeBg.toLowerCase() === tint.hex.toLowerCase();
+                          return (
+                            <button
+                              key={tint.hex}
+                              type="button"
+                              title={tint.label}
+                              aria-label={tint.label}
+                              onClick={() => applyPaperColor(tint.hex)}
+                              className={`h-7 rounded-md border transition-transform cursor-pointer ${
+                                isSelected
+                                  ? 'border-[#C85A32] ring-2 ring-[#C85A32]/35 scale-105'
+                                  : 'border-black/20 dark:border-white/25 hover:scale-105'
+                              }`}
+                              style={{ backgroundColor: tint.hex }}
+                            />
+                          );
+                        })}
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 pt-1">
+                        <label className="inline-flex items-center gap-2 text-[11px] text-[#5C5952] dark:text-[#A1A1AA] cursor-pointer">
+                          <input
+                            type="color"
+                            value={/^#[0-9a-fA-F]{6}$/.test(activeBg) ? activeBg : '#FAF7F0'}
+                            onChange={(e) => applyPaperColor(e.target.value.toUpperCase())}
+                            aria-label="Произвольный цвет бумаги"
+                            className="w-6 h-6 rounded border border-[#DDD9CE] dark:border-[#2E2E3A] bg-transparent cursor-pointer"
+                          />
+                          <span className="font-mono-tabular uppercase">{activeBg}</span>
+                        </label>
+
+                        {paperScope === 'page' && hasPageBgOverride && (
+                          <button
+                            type="button"
+                            onClick={resetPageBg}
+                            className="inline-flex items-center gap-1 text-[11px] text-[#C85A32] hover:underline cursor-pointer"
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                            <span>Сбросить</span>
+                          </button>
+                        )}
+                      </div>
+
+                      <p className="text-[10.5px] leading-snug text-[#6B6760] dark:text-[#8E8E9B]">
+                        Текст автоматически подстроится по контрасту. Для ч/б принтера при экспорте PDF есть галочка «белый фон при печати».
+                      </p>
+                    </div>,
+                    document.body
+                  )}
+              </>
+            );
+          })()}
         </div>
 
         {/* Spread Navigation & Zoom (enabled on mobile too for A7/A8 editing) */}

@@ -35,8 +35,12 @@ import {
   undoHistory,
   type HistoryState,
 } from '../utils/historyStack';
-import { calculateSheetCountFromPages, MAX_SHEETS } from '../utils/imposition';
+import { MAX_SHEETS } from '../utils/imposition';
 import { computeManuscriptHints } from '../utils/guidedHints';
+import {
+  computeManuscriptSheetPlan,
+  type PageCountMode,
+} from '../utils/autoPageCount';
 
 export interface ManuscriptExternalAction {
   id: number;
@@ -50,6 +54,8 @@ interface ManuscriptViewProps {
   aiStatus?: AiStatusResponse;
   externalAction?: ManuscriptExternalAction | null;
   guidedHintsEnabled?: boolean;
+  pageCountMode?: PageCountMode;
+  onChangePageCountMode?: (mode: PageCountMode) => void;
   onDisableGuidedHints?: () => void;
   onApplyManuscript: (nextProject: ChapbookProject, summaryText: string) => void;
   onJumpToPage: (pageNumber: number) => void;
@@ -64,6 +70,8 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
   aiStatus,
   externalAction,
   guidedHintsEnabled = true,
+  pageCountMode = 'manual',
+  onChangePageCountMode,
   onDisableGuidedHints,
   onApplyManuscript,
   onJumpToPage,
@@ -197,14 +205,18 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
     return lastUsed + 1;
   }, [mode, project.pages]);
 
-  const estimatedSheets = useMemo(() => {
-    if (blocks.length === 0) return project.settings.sheetCount;
-    const totalNeeded = insertStartPage - 1 + blocks.length + 2;
-    return Math.min(
-      MAX_SHEETS,
-      Math.max(project.settings.sheetCount, calculateSheetCountFromPages(totalNeeded))
-    );
-  }, [blocks.length, insertStartPage, project.settings.sheetCount]);
+  const sheetPlan = useMemo(
+    () =>
+      computeManuscriptSheetPlan({
+        blocksCount: blocks.length,
+        insertStartPage,
+        currentSheetCount: project.settings.sheetCount,
+        mode: pageCountMode,
+        maxSheets: MAX_SHEETS,
+      }),
+    [blocks.length, insertStartPage, project.settings.sheetCount, pageCountMode]
+  );
+  const estimatedSheets = sheetPlan.sheetCount;
 
   const isDirty = rawText.trim().length > 0 && rawText !== lastAppliedText;
 
@@ -280,7 +292,9 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
       return;
     }
     const poems = blocks.map((b) => b.poem);
-    const result = applyImportedPoemsToProject(project, poems, mode);
+    const result = applyImportedPoemsToProject(project, poems, mode, {
+      allowShrink: pageCountMode === 'auto',
+    });
     const summary =
       result.truncatedCount > 0
         ? `Рукопись применена: ${result.importedCount} стр. (${result.truncatedCount} не вошли в лимит 100 стр.).`
@@ -739,6 +753,38 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
                   </select>
                 </div>
 
+                {onChangePageCountMode && (
+                  <div className="px-3 py-1.5 space-y-1.5">
+                    <label className="block text-[11px] text-[#6B6760] dark:text-[#9A9AA6]">
+                      Объём книги
+                    </label>
+                    <div className="grid grid-cols-2 p-0.5 rounded-lg bg-[#ECE9E0] dark:bg-[#1D1D26] text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => onChangePageCountMode('auto')}
+                        className={`py-1 rounded-md transition-colors cursor-pointer ${
+                          pageCountMode === 'auto'
+                            ? 'bg-white dark:bg-[#2C2C38] font-medium text-[#171717] dark:text-white shadow-xs'
+                            : 'text-[#625E57] dark:text-[#9A9AA6]'
+                        }`}
+                      >
+                        Авто
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onChangePageCountMode('manual')}
+                        className={`py-1 rounded-md transition-colors cursor-pointer ${
+                          pageCountMode === 'manual'
+                            ? 'bg-white dark:bg-[#2C2C38] font-medium text-[#171717] dark:text-white shadow-xs'
+                            : 'text-[#625E57] dark:text-[#9A9AA6]'
+                        }`}
+                      >
+                        Вручную
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 <label className="flex items-center justify-between gap-2 px-3 py-2 text-xs text-[#4A4741] dark:text-[#C5C5CE] rounded-lg hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer select-none">
                   <span>Автоприменение</span>
                   <span className="relative inline-flex items-center">
@@ -906,6 +952,38 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
             <option value="append">Добавить в конец</option>
           </select>
 
+          {onChangePageCountMode && (
+            <div
+              role="group"
+              aria-label="Режим расчёта объёма страниц"
+              title="«Авто» подбирает число листов (кратность 4) по разрывам --- и может как добавлять, так и убирать лишние листы"
+              className="inline-flex items-center p-0.5 rounded-lg bg-[#ECE9E0] dark:bg-[#1D1D26] text-[11px]"
+            >
+              <button
+                type="button"
+                onClick={() => onChangePageCountMode('auto')}
+                className={`px-2 py-1 rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                  pageCountMode === 'auto'
+                    ? 'bg-white dark:bg-[#2C2C38] font-medium text-[#171717] dark:text-white shadow-xs'
+                    : 'text-[#625E57] dark:text-[#9A9AA6] hover:text-[#171717] dark:hover:text-white'
+                }`}
+              >
+                Авто-листы
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangePageCountMode('manual')}
+                className={`px-2 py-1 rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                  pageCountMode === 'manual'
+                    ? 'bg-white dark:bg-[#2C2C38] font-medium text-[#171717] dark:text-white shadow-xs'
+                    : 'text-[#625E57] dark:text-[#9A9AA6] hover:text-[#171717] dark:hover:text-white'
+                }`}
+              >
+                Вручную
+              </button>
+            </div>
+          )}
+
           <label className="inline-flex items-center gap-1.5 text-xs text-[#5C5952] dark:text-[#A1A1AE] cursor-pointer select-none whitespace-nowrap">
             <span className="relative inline-flex items-center">
               <input
@@ -1034,7 +1112,9 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
             </span>
             <span className="font-mono-tabular">
               {isDirty ? 'Есть неприменённые правки · ' : ''}
-              Объём: {estimatedSheets} лист. ({estimatedSheets * 4} стр.)
+              {blocks.length > 0 && pageCountMode === 'auto'
+                ? `${sheetPlan.requiredPages} полос${sheetPlan.blankPaddingPages > 0 ? ` + ${sheetPlan.blankPaddingPages} пуст. (кратн. 4)` : ''} = ${estimatedSheets} лист. (${sheetPlan.totalPages} стр.)${sheetPlan.willShrink ? ' ↓ сожмётся' : sheetPlan.willExpand ? ' ↑ расширится' : ''}`
+                : `Объём: ${estimatedSheets} лист. (${estimatedSheets * 4} стр.)`}
             </span>
           </div>
         </section>

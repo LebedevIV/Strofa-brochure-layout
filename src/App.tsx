@@ -47,6 +47,11 @@ import { HelpDrawerProvider } from './components/HelpDrawer';
 import { ByoFirebaseModal } from './components/ByoFirebaseModal';
 import { ensureFontsForProject } from './utils/fontLoader';
 import {
+  loadPageCountMode,
+  savePageCountMode,
+  type PageCountMode,
+} from './utils/autoPageCount';
+import {
   ManuscriptView,
   type ManuscriptExternalAction,
 } from './components/ManuscriptView';
@@ -487,6 +492,13 @@ function StudioApp() {
 
   const [showGuides, setShowGuides] = useState<boolean>(true);
   const [zoom, setZoom] = useState<number>(1.0);
+  const [previewFont, setPreviewFont] = useState<{
+    scope: 'page' | 'global';
+    fontId: string;
+  } | null>(null);
+  const [pageCountMode, setPageCountMode] = useState<PageCountMode>(() =>
+    loadPageCountMode(project.id)
+  );
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState<boolean>(false);
   const [exportModalOpen, setExportModalOpen] = useState<boolean>(false);
   const [exportModalTab, setExportModalTab] = useState<ExportModalTab>('pdf');
@@ -1028,6 +1040,36 @@ function StudioApp() {
       setSuggestEditorTab(false);
     }
   }, [activeTab]);
+
+  useEffect(() => {
+    setPageCountMode(loadPageCountMode(project.id));
+  }, [project.id]);
+
+  useEffect(() => {
+    setPreviewFont(null);
+  }, [activeTab, activePageNumber]);
+
+  const handleChangePageCountMode = useCallback(
+    (nextMode: PageCountMode) => {
+      setPageCountMode(nextMode);
+      savePageCountMode(project.id, nextMode);
+    },
+    [project.id]
+  );
+
+  const canvasPreviewSettings = useMemo(() => {
+    if (!previewFont || previewFont.scope !== 'global') return project.settings;
+    return { ...project.settings, defaultFont: previewFont.fontId };
+  }, [project.settings, previewFont]);
+
+  const canvasPreviewPages = useMemo(() => {
+    if (!previewFont || previewFont.scope !== 'page') return project.pages;
+    return project.pages.map((p) =>
+      p.pageNumber === activePageNumber
+        ? { ...p, style: { ...p.style, fontFamily: previewFont.fontId } }
+        : p
+    );
+  }, [project.pages, previewFont, activePageNumber]);
 
   const activateProject = useCallback(
     (
@@ -2273,6 +2315,9 @@ function StudioApp() {
         payload.customSheetSize,
         userDefaults
       );
+      const nextMode: PageCountMode = payload.pageCountMode ?? 'auto';
+      savePageCountMode(fresh.id, nextMode);
+      setPageCountMode(nextMode);
       activateProject(fresh, {
         isDemo: false,
         pageNumber: payload.mode === 'import' ? 5 : 1,
@@ -3897,11 +3942,12 @@ function StudioApp() {
             />
 
             <WysiwygPageCanvas
-              pages={project.pages}
-              settings={project.settings}
+              pages={canvasPreviewPages}
+              settings={canvasPreviewSettings}
               activePageNumber={activePageNumber}
               onSelectPage={setActivePageNumber}
               onUpdatePage={handleUpdatePage}
+              onUpdateSettings={handleUpdateSettings}
               viewMode={editorViewMode}
               onViewModeChange={setEditorViewMode}
               showGuides={showGuides}
@@ -3924,6 +3970,7 @@ function StudioApp() {
                 onChangeSheetCount={handleChangeSheetCount}
                 onUpdatePage={handleUpdatePage}
                 onResetPageStyle={handleResetPageStyle}
+                onPreviewFont={setPreviewFont}
                 defaultsCtrl={defaultsCtrl}
               />
             </div>
@@ -3954,6 +4001,7 @@ function StudioApp() {
                       onChangeSheetCount={handleChangeSheetCount}
                       onUpdatePage={handleUpdatePage}
                       onResetPageStyle={handleResetPageStyle}
+                      onPreviewFont={setPreviewFont}
                       defaultsCtrl={defaultsCtrl}
                     />
                   </div>
@@ -3971,6 +4019,8 @@ function StudioApp() {
             aiStatus={aiStatus}
             externalAction={manuscriptAction}
             guidedHintsEnabled={guidedHintsEnabled}
+            pageCountMode={pageCountMode}
+            onChangePageCountMode={handleChangePageCountMode}
             onDisableGuidedHints={() => handleToggleGuidedHints(false)}
             onApplyManuscript={handleApplyManuscript}
             onDraftChange={(text, filename) => setManuscriptDraft({ text, filename })}

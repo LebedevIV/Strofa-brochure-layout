@@ -45,6 +45,7 @@ import {
   FACTORY_DUPLEX_DEFAULTS,
   resolveDuplexDefaults,
 } from '../utils/userDefaults';
+import { projectHasNonWhiteBackground } from '../utils/printPaper';
 import {
   DefaultSettingControl,
   type UserDefaultsController,
@@ -100,6 +101,13 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
       includeSheetLabels: true,
       embedProjectSource: true,
       nupOnA4: project.settings.sheetWidthMm <= 215,
+      printWhiteBackground: (() => {
+        try {
+          return window.localStorage.getItem('strofa_print_white_bg_v1') === '1';
+        } catch {
+          return false;
+        }
+      })(),
     };
   });
 
@@ -171,6 +179,11 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
   const effCut = useMemo(
     () => getEffectiveA4CutSettings(project.settings),
     [project.settings]
+  );
+
+  const hasNonWhitePaper = useMemo(
+    () => projectHasNonWhiteBackground(project),
+    [project]
   );
 
   const nupPlan = useMemo(() => {
@@ -1126,6 +1139,33 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
                     />
                   </label>
                 )}
+
+                <label className="flex items-start justify-between gap-3 pt-2 border-t border-[#E6E3DA] dark:border-[#222228] text-xs cursor-pointer">
+                  <div className="space-y-0.5">
+                    <span className="font-medium">
+                      Белый фон при печати PDF (без тонировки)
+                    </span>
+                    <div className="text-[11px] text-[#6B6760] dark:text-[#9A9AA6]">
+                      {hasNonWhitePaper
+                        ? 'В макете задан цвет бумаги — на ч/б принтере он может дать серый растр. Галочка оставит фон на экране, но выведет чистый белый PDF (светлый текст автоматически станет тёмным).'
+                        : 'Сейчас фон уже белый. Если зададите оттенок бумаги для экрана, эта опция сохранит чистую печать.'}
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(options.printWhiteBackground)}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setOptions((o) => ({ ...o, printWhiteBackground: next }));
+                      try {
+                        window.localStorage.setItem('strofa_print_white_bg_v1', next ? '1' : '0');
+                      } catch {
+                        // ignore storage quota errors
+                      }
+                    }}
+                    className="accent-[#C85A32] w-4 h-4 mt-0.5 shrink-0"
+                  />
+                </label>
 
                 <label className="flex items-start justify-between gap-3 pt-2 border-t border-[#E6E3DA] dark:border-[#222228] text-xs cursor-pointer">
                   <div className="space-y-0.5">

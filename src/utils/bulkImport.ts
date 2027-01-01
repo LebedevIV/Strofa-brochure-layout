@@ -224,7 +224,8 @@ export interface BulkImportApplyResult {
 export function applyImportedPoemsToProject(
   project: ChapbookProject,
   poems: ImportedPoem[],
-  mode: 'replace-poems' | 'append'
+  mode: 'replace-poems' | 'append',
+  options?: { allowShrink?: boolean }
 ): BulkImportApplyResult {
   if (poems.length === 0) {
     return {
@@ -260,10 +261,10 @@ export function applyImportedPoemsToProject(
   const truncatedCount = Math.max(0, poems.length - poemsToPlace.length);
 
   const requiredTotalPages = insertStartPageNumber - 1 + poemsToPlace.length + reserveEndPages;
-  const targetSheetCount = Math.max(
-    project.settings.sheetCount,
-    calculateSheetCountFromPages(requiredTotalPages)
-  );
+  const computedSheets = calculateSheetCountFromPages(Math.max(4, requiredTotalPages));
+  const targetSheetCount = options?.allowShrink
+    ? computedSheets
+    : Math.max(project.settings.sheetCount, computedSheets);
 
   const resizedPages = resizePagesForSheetCount(project.pages, targetSheetCount);
   const nextPages: ChapbookPage[] = resizedPages.map((p) => ({ ...p }));

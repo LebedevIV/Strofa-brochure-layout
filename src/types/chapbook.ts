@@ -390,6 +390,7 @@ export interface PdfExportOptions {
   nupSharedCutInnerLine?: boolean;
   nupSharedCutOuterBleed?: boolean;
   creepMode?: CreepMode;
+  printWhiteBackground?: boolean;
 }
 
 export type CollaboratorRole = 'owner' | 'typesetter' | 'editor' | 'viewer';

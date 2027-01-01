@@ -15,6 +15,7 @@ import {
 import { renderChapbookPageToVectorPdf } from './vectorPdfRenderer';
 import { attachProjectAndApplyNup } from './pdfProjectArchive';
 import { buildCutLineDashPattern, getDefaultCutLineGapPt } from './cutLinePresets';
+import { applyWhitePrintBackground } from './printPaper';
 
 export interface PdfProgress {
   current: number;
@@ -142,7 +143,10 @@ export async function exportChapbookToPdf(
     fontBundle = await loadVectorPdfFonts(preloadedFonts);
   }
 
-  const { settings, pages } = project;
+  const effectiveProject = options.printWhiteBackground
+    ? applyWhitePrintBackground(project)
+    : project;
+  const { settings, pages } = effectiveProject;
   const pxPerMm = options.dpi / 25.4;
   const bleedMm = options.includeBleed ? settings.bleedMm : 0;
 
