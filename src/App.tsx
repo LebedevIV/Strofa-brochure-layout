@@ -30,7 +30,6 @@ import { PageStripSidebar } from './components/PageStripSidebar';
 import { WysiwygPageCanvas } from './components/WysiwygPageCanvas';
 import { InspectorPanel } from './components/InspectorPanel';
 import { ImpositionView } from './components/ImpositionView';
-import { Booklet3DViewer } from './components/Booklet3DViewer';
 import { ProjectsPanel } from './components/ProjectsPanel';
 import { PdfExportModal, type ExportModalTab } from './components/PdfExportModal';
 import { BulkImportModal } from './components/BulkImportModal';
@@ -43,8 +42,13 @@ import type { UserDefaultsController } from './components/DefaultSettingControl'
 import { UserDefaultsModal } from './components/UserDefaultsModal';
 import { ProjectChatDrawer } from './components/ProjectChatDrawer';
 import { ToastNotice } from './components/ToastNotice';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { HelpDrawerProvider } from './components/HelpDrawer';
 import { ByoFirebaseModal } from './components/ByoFirebaseModal';
+
+const Booklet3DViewer = React.lazy(() =>
+  import('./components/Booklet3DViewer').then((m) => ({ default: m.Booklet3DViewer }))
+);
 import { ensureFontsForProject } from './utils/fontLoader';
 import {
   loadPageCountMode,
@@ -183,6 +187,7 @@ import {
 } from './utils/mirrorSync';
 import { requestPersistentStorage } from './utils/localDb';
 import {
+  clearAllLocalProjectData,
   computeUpsertedRecentProjects,
   deduplicateRecentEntries,
   isDemoChapbookProject,
@@ -3038,14 +3043,45 @@ function StudioApp() {
     }
   }, [showToast]);
 
-  const handleSignOut = useCallback(async () => {
-    try {
-      setChatOpen(false);
-      await signOutUser();
-    } catch {
-      showToast('Не удалось выйти из аккаунта. Попробуйте ещё раз.');
-    }
-  }, [showToast]);
+  const handleSignOut = useCallback(
+    async (options?: { clearLocal?: boolean }) => {
+      try {
+        setChatOpen(false);
+        const signedOutUid = user?.uid;
+        if (options?.clearLocal) {
+          if (localDraftTimerRef.current !== null) {
+            window.clearTimeout(localDraftTimerRef.current);
+            localDraftTimerRef.current = null;
+          }
+          userMutatedRecentRef.current = true;
+          hasActiveProjectRef.current = false;
+          setHasActiveProject(false);
+          setActiveCloudId(null);
+          setCurrentProjectIsDemo(false);
+          currentProjectIsDemoRef.current = false;
+          setRecentProjects([]);
+          recentProjectsRef.current = [];
+          setSnapshots([]);
+          snapshotsRef.current = [];
+          setLocalSaveState('idle');
+          const blank = createEmptyChapbookProject('', '', 2, 'local');
+          const nextHist = createHistoryState(blank);
+          historyRef.current = nextHist;
+          setHistory(nextHist);
+          setShowStartScreen(true);
+          setUrlHashSilently('');
+          await clearAllLocalProjectData({ uid: signedOutUid });
+        }
+        await signOutUser();
+        if (options?.clearLocal) {
+          showToast('Вы вышли. Локальные черновики и снимки на этом устройстве очищены.');
+        }
+      } catch {
+        showToast('Не удалось выйти из аккаунта. Попробуйте ещё раз.');
+      }
+    },
+    [showToast, user?.uid]
+  );
 
   const openWorkspaceTab = useCallback(
     (
@@ -4063,16 +4099,25 @@ function StudioApp() {
         )}
 
         {activeTab === 'preview3d' && (
-          <Booklet3DViewer
-            pages={project.pages}
-            settings={project.settings}
-            initialPageNumber={activePageNumber}
-            isDarkTheme={isDark}
-            onOpenPageInEditor={(pageNum) => {
-              setActivePageNumber(pageNum);
-              openWorkspaceTab('editor');
-            }}
-          />
+          <React.Suspense
+            fallback={
+              <div className="flex h-full min-h-[420px] flex-1 flex-col items-center justify-center gap-3 text-sm text-neutral-500 dark:text-neutral-400">
+                <Loader2 className="h-6 w-6 animate-spin text-[#C85A32]" />
+                <span>Загрузка 3D-просмотрщика…</span>
+              </div>
+            }
+          >
+            <Booklet3DViewer
+              pages={project.pages}
+              settings={project.settings}
+              initialPageNumber={activePageNumber}
+              isDarkTheme={isDark}
+              onOpenPageInEditor={(pageNum) => {
+                setActivePageNumber(pageNum);
+                openWorkspaceTab('editor');
+              }}
+            />
+          </React.Suspense>
         )}
 
         {activeTab === 'projects' && (
@@ -4300,6 +4345,7 @@ function StudioApp() {
         onBeforeReloadSignOut={isCloudConfigured && user ? handleSignOut : undefined}
         onNotify={(msg) => showToast(msg)}
       />
+      <OfflineIndicator />
     </HelpDrawerProvider>
   );
 }

@@ -15,6 +15,7 @@ import type { RecentProjectEntry } from '../utils/recentProjects';
 import type { ThemeMode } from '../utils/themePreference';
 import { getStartScreenHintTargets } from '../utils/guidedHints';
 import { AccountMenuButton } from './AccountMenuButton';
+import { PWAInstallButton } from './PWAInstallButton';
 import { ThemeCycleButton } from './ThemeCycleButton';
 
 interface StartScreenProps {
@@ -33,7 +34,7 @@ interface StartScreenProps {
   isCustomFirebaseConfig?: boolean;
   onOpenCustomFirebase?: () => void;
   onSignIn?: () => void | Promise<void>;
-  onSignOut?: () => void | Promise<void>;
+  onSignOut?: (options?: { clearLocal?: boolean }) => void | Promise<void>;
   onCycleTheme: () => void;
   onOpenStandaloneExport: () => void;
   onToggleAutoOpenLastProject: (enabled: boolean) => void;
@@ -168,6 +169,8 @@ export const StartScreen: React.FC<StartScreenProps> = ({
             <span className="hidden md:inline">HTML-копия</span>
             <span className="md:hidden">HTML</span>
           </button>
+
+          <PWAInstallButton size="sm" />
 
           <ThemeCycleButton mode={themeMode} onCycle={onCycleTheme} size="sm" />
         </div>

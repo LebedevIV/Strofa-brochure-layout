@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  clearAllLocalProjectData,
   computeUpsertedRecentProjects,
   isDemoChapbookProject,
   LEGACY_DRAFT_STORAGE_KEY,
@@ -12,12 +13,13 @@ import {
   migrateLegacyDraftIntoRecent,
   persistActiveDraftToIdb,
   persistRecentProjectsToIdb,
+  RECENT_PROJECTS_STORAGE_KEY,
   removeRecentProject,
   saveStartupPrefs,
   upsertRecentProject,
   type StorageLike,
 } from './recentProjects';
-import type { AsyncKeyValueStore } from './localDb';
+import { IDB_KEYS, type AsyncKeyValueStore } from './localDb';
 import {
   createEmptyChapbookProject,
   createSeedChapbookProject,
@@ -290,3 +292,38 @@ test('persistRecentProjectsToIdb keeps all entries in IndexedDB even when localS
   assert.equal(loadedDraft?.id, 'draft_idb');
 });
 
+test('clearAllLocalProjectData clears IDB/localStorage drafts, recents, snapshots, and UID defaults while keeping theme', async () => {
+  const storage = createMemoryStorage();
+  const idb = createMemoryAsyncStore();
+
+  const p = createEmptyChapbookProject('Личный черновик', 'Автор', 2);
+  p.id = 'priv_1';
+  await persistActiveDraftToIdb(p, idb, storage);
+  await persistRecentProjectsToIdb(
+    computeUpsertedRecentProjects([], p, { updatedAtMs: 1234 }),
+    idb,
+    storage
+  );
+  await idb.set(IDB_KEYS.PROJECT_SNAPSHOTS, [{ id: 'snap_1', project: p }]);
+  storage.setItem('strofa_project_snapshots_v1', JSON.stringify([{ id: 'snap_1' }]));
+  storage.setItem('strofa_user_defaults_v1:uid-123', '{"foo":1}');
+  storage.setItem('strofa_user_defaults_v1:other-uid', '{"bar":2}');
+  storage.setItem('strofa_theme_mode_v1', 'dark');
+
+  await clearAllLocalProjectData({
+    uid: 'uid-123',
+    asyncStore: idb,
+    storage,
+  });
+
+  assert.equal(await idb.get(IDB_KEYS.RECENT_PROJECTS), undefined);
+  assert.equal(await idb.get(IDB_KEYS.ACTIVE_DRAFT), undefined);
+  assert.equal(await idb.get(IDB_KEYS.PROJECT_SNAPSHOTS), undefined);
+  assert.equal(storage.getItem(RECENT_PROJECTS_STORAGE_KEY), null);
+  assert.equal(storage.getItem(LEGACY_DRAFT_STORAGE_KEY), null);
+  assert.equal(storage.getItem('strofa_project_snapshots_v1'), null);
+  assert.equal(storage.getItem('strofa_user_defaults_v1:uid-123'), null);
+  // Other UID's prefs and UI theme remain untouched
+  assert.equal(storage.getItem('strofa_user_defaults_v1:other-uid'), '{"bar":2}');
+  assert.equal(storage.getItem('strofa_theme_mode_v1'), 'dark');
+});

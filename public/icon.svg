@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Строфа">
+  <rect width="512" height="512" rx="112" fill="#141418"/>
+  <rect x="20" y="20" width="472" height="472" rx="96" fill="none" stroke="#C85A32" stroke-opacity="0.35" stroke-width="6"/>
+  <!-- Open chapbook spread -->
+  <path d="M110 156 C158 144 210 152 252 178 L252 362 C210 338 158 332 110 344 Z" fill="#FAF7F0"/>
+  <path d="M402 156 C354 144 302 152 260 178 L260 362 C302 338 354 332 402 344 Z" fill="#EFEAE0"/>
+  <!-- Fold spine / terracotta ribbon -->
+  <rect x="250" y="172" width="12" height="196" rx="4" fill="#C85A32"/>
+  <path d="M250 356 L262 356 L262 402 L256 392 L250 402 Z" fill="#C85A32"/>
+  <!-- Verse lines left page -->
+  <rect x="142" y="206" width="76" height="12" rx="6" fill="#C85A32"/>
+  <rect x="142" y="236" width="84" height="9" rx="4.5" fill="#1D1B18" fill-opacity="0.72"/>
+  <rect x="142" y="259" width="68" height="9" rx="4.5" fill="#1D1B18" fill-opacity="0.58"/>
+  <rect x="142" y="282" width="80" height="9" rx="4.5" fill="#1D1B18" fill-opacity="0.65"/>
+  <!-- Verse lines right page -->
+  <rect x="288" y="206" width="80" height="9" rx="4.5" fill="#1D1B18" fill-opacity="0.7"/>
+  <rect x="288" y="229" width="64" height="9" rx="4.5" fill="#1D1B18" fill-opacity="0.55"/>
+  <rect x="288" y="252" width="84" height="9" rx="4.5" fill="#1D1B18" fill-opacity="0.68"/>
+  <rect x="288" y="286" width="58" height="9" rx="4.5" fill="#C85A32" fill-opacity="0.85"/>
+</svg>

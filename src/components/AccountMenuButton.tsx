@@ -9,7 +9,7 @@ export interface AccountMenuButtonProps {
   syncStatus?: string;
   showCloudLink?: boolean;
   onSignIn: () => void | Promise<void>;
-  onSignOut: () => void | Promise<void>;
+  onSignOut: (options?: { clearLocal?: boolean }) => void | Promise<void>;
   onOpenCloudProjects: () => void;
   size?: 'sm' | 'md';
   compactLabelOnMobile?: boolean;
@@ -71,6 +71,8 @@ export const AccountMenuButton: React.FC<AccountMenuButtonProps> = ({
   const [menuOpen, setMenuOpen] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
   const [copiedEmail, setCopiedEmail] = useState(false);
+  const [confirmSignOut, setConfirmSignOut] = useState(false);
+  const [clearLocalOnSignOut, setClearLocalOnSignOut] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
 
@@ -82,7 +84,11 @@ export const AccountMenuButton: React.FC<AccountMenuButtonProps> = ({
   }, [user?.photoURL]);
 
   useEffect(() => {
-    if (!menuOpen) setCopiedEmail(false);
+    if (!menuOpen) {
+      setCopiedEmail(false);
+      setConfirmSignOut(false);
+      setClearLocalOnSignOut(false);
+    }
   }, [menuOpen]);
 
   const displayEmail =
@@ -341,18 +347,54 @@ export const AccountMenuButton: React.FC<AccountMenuButtonProps> = ({
 
             <div className="my-1 border-t border-[#EAE6DC] dark:border-[#23232B]" />
 
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                setMenuOpen(false);
-                void onSignOut();
-              }}
-              className="w-full px-3 py-2 text-left flex items-center gap-2 text-[#A33024] dark:text-[#F28477] hover:bg-[#C43E2F]/10 transition-colors cursor-pointer"
-            >
-              <LogOut className="w-3.5 h-3.5 shrink-0" />
-              <span>Выйти</span>
-            </button>
+            {!confirmSignOut ? (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => setConfirmSignOut(true)}
+                className="w-full px-3 py-2 text-left flex items-center gap-2 text-[#A33024] dark:text-[#F28477] hover:bg-[#C43E2F]/10 transition-colors cursor-pointer"
+              >
+                <LogOut className="w-3.5 h-3.5 shrink-0" />
+                <span>Выйти</span>
+              </button>
+            ) : (
+              <div className="px-3 py-2 space-y-2 bg-[#C43E2F]/[0.06] dark:bg-[#C43E2F]/12">
+                <label className="flex items-start gap-2 text-[11px] text-[#3D3A34] dark:text-[#D5D5DC] leading-snug cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={clearLocalOnSignOut}
+                    onChange={(e) => setClearLocalOnSignOut(e.target.checked)}
+                    className="mt-0.5 accent-[#C85A32] shrink-0"
+                  />
+                  <span>
+                    Очистить локальные черновики, недавние и снимки на этом устройстве
+                  </span>
+                </label>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const shouldClear = clearLocalOnSignOut;
+                      setMenuOpen(false);
+                      void onSignOut({ clearLocal: shouldClear });
+                    }}
+                    className="flex-1 px-2.5 py-1.5 rounded-md bg-[#C43E2F] hover:bg-[#A63023] text-white text-[11px] font-semibold transition-colors cursor-pointer"
+                  >
+                    Выйти
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmSignOut(false);
+                      setClearLocalOnSignOut(false);
+                    }}
+                    className="px-2.5 py-1.5 rounded-md border border-[#DDD9CE] dark:border-[#2E2E38] text-[#4A4741] dark:text-[#C5C5CE] text-[11px] hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer"
+                  >
+                    Отмена
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

@@ -419,3 +419,37 @@ export async function persistActiveDraftToIdb(
   return idbOk;
 }
 
+export async function clearAllLocalProjectData(
+  options?: {
+    uid?: string;
+    asyncStore?: AsyncKeyValueStore;
+    storage?: StorageLike | null;
+  }
+): Promise<void> {
+  const asyncStore = options?.asyncStore ?? defaultAsyncStore;
+  const storage = options?.storage !== undefined ? options.storage : getDefaultStorage();
+
+  await Promise.all([
+    asyncStore.delete(IDB_KEYS.RECENT_PROJECTS),
+    asyncStore.delete(IDB_KEYS.ACTIVE_DRAFT),
+    asyncStore.delete(IDB_KEYS.PROJECT_SNAPSHOTS),
+  ]);
+
+  if (!storage) return;
+  const keysToRemove = [
+    RECENT_PROJECTS_STORAGE_KEY,
+    LEGACY_DRAFT_STORAGE_KEY,
+    'strofa_project_snapshots_v1',
+  ];
+  if (options?.uid) {
+    keysToRemove.push(`strofa_user_defaults_v1:${options.uid}`);
+  }
+  for (const key of keysToRemove) {
+    try {
+      storage.removeItem(key);
+    } catch {
+      // Ignore storage access errors
+    }
+  }
+}
+

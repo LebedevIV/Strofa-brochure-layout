@@ -1,0 +1,60 @@
+name: CI Checks (Types, Rules, Tests, Audit)
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - 'src/**'
+      - 'scripts/**'
+      - 'firestore.rules'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/ci-checks.yml'
+  pull_request:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: '.node-version'
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install --no-audit --no-fund
+          fi
+
+      - name: TypeScript type-check
+        run: npm run lint
+
+      - name: Lint Firestore security rules
+        run: npx eslint firestore.rules
+
+      - name: Run unit tests
+        run: npx tsx --test src/utils/*.test.ts src/agent/*.test.ts
+
+      - name: Audit runtime dependencies (advisory)
+        continue-on-error: true
+        run: npm audit --omit=dev --audit-level=high

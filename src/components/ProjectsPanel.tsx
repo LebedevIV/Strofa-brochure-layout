@@ -52,6 +52,7 @@ import type { ProjectBackupSnapshot } from '../utils/historyStack';
 import { sanitizeImportedChapbookProject } from '../utils/imposition';
 import { triggerBlobDownload } from '../utils/pdfExporter';
 import { extractProjectFromPdfBytes } from '../utils/pdfProjectArchive';
+import { computeSnapshotDiff } from '../utils/snapshotDiff';
 import { isRunningStandaloneHtml } from '../utils/standaloneHtml';
 import {
   formatCloudSaveError,
@@ -87,7 +88,7 @@ interface ProjectsPanelProps {
   initialJoinProjectId?: string;
   initialJoinCode?: string;
   onSignIn: () => Promise<void>;
-  onSignOut: () => Promise<void>;
+  onSignOut: (options?: { clearLocal?: boolean }) => Promise<void>;
   onSaveCurrentToCloud: () => Promise<void>;
   onCreateNewProject: (title: string, author: string, sheetCount: number) => void;
   onLoadDemoProject: () => void;
@@ -212,6 +213,9 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
   const [checkingAccess, setCheckingAccess] = useState(false);
   const [cloudFilter, setCloudFilter] = useState<'all' | 'mine' | 'other'>('all');
   const [deleteTarget, setDeleteTarget] = useState<DeleteProjectTarget | null>(null);
+  const [confirmSignOutOpen, setConfirmSignOutOpen] = useState(false);
+  const [clearLocalOnSignOut, setClearLocalOnSignOut] = useState(false);
+  const [expandedSnapId, setExpandedSnapId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const isCreationRestricted =
@@ -524,14 +528,50 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
                     <span>Google</span>
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={() => void onSignOut()}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-[#DDD9CE] dark:border-[#2B2B34] hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer"
-                >
-                  <LogOut className="w-3.5 h-3.5" />
-                  <span>Выйти</span>
-                </button>
+                {!confirmSignOutOpen ? (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmSignOutOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-[#DDD9CE] dark:border-[#2B2B34] hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    <span>Выйти</span>
+                  </button>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-2 px-3 py-2 rounded-lg border border-[#C43E2F]/35 bg-[#C43E2F]/[0.06] dark:bg-[#C43E2F]/12 text-[11px]">
+                    <label className="inline-flex items-center gap-1.5 text-[#3D3A34] dark:text-[#D5D5DC] cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={clearLocalOnSignOut}
+                        onChange={(e) => setClearLocalOnSignOut(e.target.checked)}
+                        className="accent-[#C85A32]"
+                      />
+                      <span>Очистить локальные черновики</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const shouldClear = clearLocalOnSignOut;
+                        setConfirmSignOutOpen(false);
+                        setClearLocalOnSignOut(false);
+                        void onSignOut({ clearLocal: shouldClear });
+                      }}
+                      className="px-2.5 py-1 rounded bg-[#C43E2F] hover:bg-[#A63023] text-white font-semibold cursor-pointer"
+                    >
+                      Выйти
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmSignOutOpen(false);
+                        setClearLocalOnSignOut(false);
+                      }}
+                      className="px-2 py-1 rounded border border-[#DDD9CE] dark:border-[#2E2E38] cursor-pointer"
+                    >
+                      Отмена
+                    </button>
+                  </div>
+                )}
               </div>
             ) : (
               <button
@@ -903,47 +943,80 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
             </p>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
-              {snapshots.map((snap) => (
-                <div
-                  key={snap.id}
-                  className="p-3 rounded-lg border border-[#E6E3DA] dark:border-[#23232C] bg-[#FAF9F6] dark:bg-[#18181F] flex items-center justify-between gap-2"
-                >
-                  <div className="min-w-0">
-                    <div className="text-xs font-medium truncate">{snap.label}</div>
-                    <div className="text-[11px] font-mono-tabular text-[#6B6760] dark:text-[#9A9AA6]">
-                      {new Date(snap.createdAtMs).toLocaleString('ru-RU', {
-                        day: '2-digit',
-                        month: '2-digit',
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}{' '}
-                      · {snap.pageCount} стр.
+              {snapshots.map((snap) => {
+                const diff = computeSnapshotDiff(currentProject, snap.project);
+                const isExpanded = expandedSnapId === snap.id;
+                return (
+                  <div
+                    key={snap.id}
+                    className="p-3 rounded-lg border border-[#E6E3DA] dark:border-[#23232C] bg-[#FAF9F6] dark:bg-[#18181F] space-y-2"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-xs font-medium truncate">{snap.label}</div>
+                        <div className="text-[11px] font-mono-tabular text-[#6B6760] dark:text-[#9A9AA6]">
+                          {new Date(snap.createdAtMs).toLocaleString('ru-RU', {
+                            day: '2-digit',
+                            month: '2-digit',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}{' '}
+                          · {snap.pageCount} стр.
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onRestoreSnapshot(snap);
+                            setFeedback(`Восстановлен снимок «${snap.label}».`);
+                          }}
+                          title="Восстановить этот снимок"
+                          className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[#DDD9CE] dark:border-[#2D2D38] hover:border-[#C85A32] text-[#171717] dark:text-[#EDEDEA] cursor-pointer"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>Откатить</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onDeleteSnapshot(snap.id)}
+                          aria-label={`Удалить снимок ${snap.label}`}
+                          className="p-1 rounded text-[#6B6760] hover:text-[#C43E2F] cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="pt-1.5 border-t border-[#E6E3DA]/80 dark:border-[#262630] space-y-1">
+                      <button
+                        type="button"
+                        onClick={() => setExpandedSnapId(isExpanded ? null : snap.id)}
+                        aria-expanded={isExpanded}
+                        className={`w-full text-left text-[11px] leading-snug transition-colors cursor-pointer ${
+                          diff.isIdentical
+                            ? 'text-[#2E7D6B] dark:text-[#6AD0B8]'
+                            : 'text-[#5C5952] dark:text-[#A8A8B4] hover:text-[#C85A32] dark:hover:text-[#F08860]'
+                        }`}
+                      >
+                        {diff.isIdentical ? diff.summaryLine : `Отличия: ${diff.summaryLine}`}
+                        {!diff.isIdentical && diff.details.length > 0 && (
+                          <span className="ml-1 text-[10px] underline">
+                            {isExpanded ? 'скрыть' : 'подробнее'}
+                          </span>
+                        )}
+                      </button>
+                      {isExpanded && diff.details.length > 0 && (
+                        <ul className="space-y-0.5 text-[11px] text-[#4A4741] dark:text-[#C5C5CE] list-disc list-inside">
+                          {diff.details.map((line) => (
+                            <li key={line}>{line}</li>
+                          ))}
+                        </ul>
+                      )}
                     </div>
                   </div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onRestoreSnapshot(snap);
-                        setFeedback(`Восстановлен снимок «${snap.label}».`);
-                      }}
-                      title="Восстановить этот снимок"
-                      className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[#DDD9CE] dark:border-[#2D2D38] hover:border-[#C85A32] text-[#171717] dark:text-[#EDEDEA] cursor-pointer"
-                    >
-                      <RotateCcw className="w-3 h-3" />
-                      <span>Откатить</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onDeleteSnapshot(snap.id)}
-                      aria-label={`Удалить снимок ${snap.label}`}
-                      className="p-1 rounded text-[#6B6760] hover:text-[#C43E2F] cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </section>
