@@ -151,6 +151,37 @@ const app: FirebaseApp | null = resolvedFirebaseConfig
   ? initializeApp(toFirebaseAppOptions(resolvedFirebaseConfig))
   : null;
 
+const rawAppCheckSiteKey =
+  typeof import.meta.env.VITE_FIREBASE_APPCHECK_SITE_KEY === 'string'
+    ? import.meta.env.VITE_FIREBASE_APPCHECK_SITE_KEY.trim()
+    : '';
+const isValidAppCheckKey =
+  rawAppCheckSiteKey.length >= 16 &&
+  !/^(YOUR_|MY_|REPLACE_|TODO_|PLACEHOLDER_|-|none|n\/a)/i.test(rawAppCheckSiteKey);
+
+if (
+  app &&
+  isValidAppCheckKey &&
+  typeof window !== 'undefined' &&
+  window.location?.protocol !== 'file:' &&
+  !isRunningStandaloneHtml()
+) {
+  void import('firebase/app-check')
+    .then(({ initializeAppCheck, ReCaptchaEnterpriseProvider }) => {
+      try {
+        initializeAppCheck(app, {
+          provider: new ReCaptchaEnterpriseProvider(rawAppCheckSiteKey),
+          isTokenAutoRefreshEnabled: true,
+        });
+      } catch {
+        // Ignore duplicate App Check initialization in HMR/strict mode
+      }
+    })
+    .catch(() => {
+      // Optional App Check failed to load; Firebase Auth/Firestore continue working normally
+    });
+}
+
 function initResilientFirestore(firebaseApp: FirebaseApp, databaseId?: string): Firestore {
   try {
     return initializeFirestore(
@@ -618,6 +649,15 @@ function sanitizeSettingsForFirestore(s: BookletSettings): BookletSettings {
   }
   if (s.resizeStrategy && VALID_RESIZE_STRATEGIES.includes(s.resizeStrategy)) {
     out.resizeStrategy = s.resizeStrategy;
+  }
+  if (typeof s.headingFont === 'string' && s.headingFont.trim().length > 0) {
+    out.headingFont = s.headingFont.trim().slice(0, 64);
+  }
+  if (
+    typeof s.signatureSizePages === 'number' &&
+    [0, 8, 12, 16, 20, 24].includes(s.signatureSizePages)
+  ) {
+    out.signatureSizePages = s.signatureSizePages;
   }
 
   return out;

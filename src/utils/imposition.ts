@@ -563,6 +563,8 @@ export function resizePagesForSheetCount(
 export interface ResolvedPageStyle {
   fontFamily: string;
   cssFontFamily: string;
+  headingFontFamily: string;
+  cssHeadingFontFamily: string;
   fontSizePt: number;
   titleFontSizePt: number;
   lineHeight: number;
@@ -632,11 +634,14 @@ export function resolvePageStyle(
 ): ResolvedPageStyle {
   const st: PageStyleOverrides = page.style || {};
   const fontFamily = st.fontFamily || settings.defaultFont;
+  const headingFontFamily = st.fontFamily || settings.headingFont || fontFamily;
   const isSpecial = page.kind === 'cover' || page.kind === 'title' || page.kind === 'blank';
 
   return {
     fontFamily,
     cssFontFamily: resolveFontCssFamily(fontFamily),
+    headingFontFamily,
+    cssHeadingFontFamily: resolveFontCssFamily(headingFontFamily),
     fontSizePt: st.fontSizePt ?? settings.defaultFontSizePt,
     titleFontSizePt: st.titleFontSizePt ?? Math.round((st.fontSizePt ?? settings.defaultFontSizePt) * 1.45),
     lineHeight: st.lineHeight ?? settings.defaultLineHeight,
@@ -925,9 +930,93 @@ export function sanitizeImportedChapbookProject<T extends {
         ? { nupSharedCutOuterBleed: safe.settings.nupSharedCutOuterBleed }
         : {}),
       ...(safeResizeStrategy ? { resizeStrategy: safeResizeStrategy } : {}),
+      ...(typeof safe.settings.headingFont === 'string' &&
+      safe.settings.headingFont.trim().length > 0 &&
+      CHAPBOOK_FONTS.some((f) => f.id === safe.settings.headingFont?.trim())
+        ? { headingFont: safe.settings.headingFont.trim() }
+        : {}),
+      ...(typeof safe.settings.signatureSizePages === 'number' &&
+      [0, 8, 12, 16, 20, 24].includes(safe.settings.signatureSizePages)
+        ? { signatureSizePages: safe.settings.signatureSizePages }
+        : {}),
     },
     pages: safePages,
   };
+}
+
+export interface SignatureGroupPlan {
+  signatureIndex: number; // 1-based
+  startPage: number; // first real page in signature
+  endPage: number; // last real page in signature
+  pageCount: number; // padded multiple of 4
+  sheetCount: number; // physical sheets inside this signature
+  trailingBlankPages: number;
+  sheets: ImpositionSheet[];
+}
+
+/**
+ * Splits a booklet of 4..100 pages into multiple thread-sewn signatures
+ * (e.g. 16 pp = 4 sheets each) or returns a single saddle-stitch signature when size <= 0.
+ */
+export function computeSignaturePlan(
+  totalPages: number,
+  signatureSizePages: number | undefined,
+  creepPerSheetMm: number
+): SignatureGroupPlan[] {
+  const safeTotal = Math.max(4, totalPages);
+  const validSigSize =
+    signatureSizePages && [8, 12, 16, 20, 24].includes(signatureSizePages)
+      ? signatureSizePages
+      : 0;
+
+  if (validSigSize === 0 || safeTotal <= validSigSize) {
+    const padded = Math.ceil(safeTotal / 4) * 4;
+    const sheetCount = padded / 4;
+    return [
+      {
+        signatureIndex: 1,
+        startPage: 1,
+        endPage: safeTotal,
+        pageCount: padded,
+        sheetCount,
+        trailingBlankPages: padded - safeTotal,
+        sheets: calculateSaddleStitchImposition(sheetCount, creepPerSheetMm),
+      },
+    ];
+  }
+
+  const groups: SignatureGroupPlan[] = [];
+  let cursor = 1;
+  let sigIdx = 1;
+  while (cursor <= safeTotal) {
+    const endPage = Math.min(safeTotal, cursor + validSigSize - 1);
+    const realCount = endPage - cursor + 1;
+    const paddedCount = Math.ceil(realCount / 4) * 4;
+    const sheetCount = paddedCount / 4;
+    const localSheets = calculateSaddleStitchImposition(sheetCount, creepPerSheetMm).map((s) => {
+      const mapPage = (localNum: number) => {
+        const abs = cursor - 1 + localNum;
+        return abs <= endPage ? abs : 0; // 0 represents virtual blank padding page
+      };
+      return {
+        ...s,
+        front: { leftPage: mapPage(s.front.leftPage), rightPage: mapPage(s.front.rightPage) },
+        back: { leftPage: mapPage(s.back.leftPage), rightPage: mapPage(s.back.rightPage) },
+      };
+    });
+    groups.push({
+      signatureIndex: sigIdx,
+      startPage: cursor,
+      endPage,
+      pageCount: paddedCount,
+      sheetCount,
+      trailingBlankPages: paddedCount - realCount,
+      sheets: localSheets,
+    });
+    cursor = endPage + 1;
+    sigIdx += 1;
+  }
+  return groups;
 }
 
 export function generateShareCode(length = 8): string {

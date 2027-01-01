@@ -17,6 +17,7 @@ import {
 import { PAPER_FORMATS, type ChapbookProject } from '../types/chapbook';
 import { requestSmartManuscriptSplit, type AiStatusResponse } from '../services/aiClient';
 import { joinSmartSplitSegments } from '../utils/voiceCommands';
+import { detectSplitStanzasInManuscript } from '../utils/preflight';
 import {
   applyImportedPoemsToProject,
   extractStructuredTextFromDocx,
@@ -217,6 +218,10 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
     [blocks.length, insertStartPage, project.settings.sheetCount, pageCountMode]
   );
   const estimatedSheets = sheetPlan.sheetCount;
+  const stanzaWarnings = useMemo(
+    () => (rawText.trim() ? detectSplitStanzasInManuscript(rawText, activeDelimiter) : []),
+    [rawText, activeDelimiter]
+  );
 
   const isDirty = rawText.trim().length > 0 && rawText !== lastAppliedText;
 
@@ -1110,11 +1115,24 @@ export const ManuscriptView: React.FC<ManuscriptViewProps> = ({
                 </>
               )}
             </span>
-            <span className="font-mono-tabular">
-              {isDirty ? 'Есть неприменённые правки · ' : ''}
-              {blocks.length > 0 && pageCountMode === 'auto'
-                ? `${sheetPlan.requiredPages} полос${sheetPlan.blankPaddingPages > 0 ? ` + ${sheetPlan.blankPaddingPages} пуст. (кратн. 4)` : ''} = ${estimatedSheets} лист. (${sheetPlan.totalPages} стр.)${sheetPlan.willShrink ? ' ↓ сожмётся' : sheetPlan.willExpand ? ' ↑ расширится' : ''}`
-                : `Объём: ${estimatedSheets} лист. (${estimatedSheets * 4} стр.)`}
+            <span className="font-mono-tabular inline-flex flex-wrap items-center gap-2">
+              {stanzaWarnings.length > 0 && (
+                <span
+                  title={stanzaWarnings
+                    .slice(0, 4)
+                    .map((w) => `Стр. ${w.fromPage}→${w.toPage}: «${w.excerpt}»`)
+                    .join('\n')}
+                  className="text-[11px] font-sans font-medium text-amber-700 dark:text-amber-400"
+                >
+                  ⚠ Разрыв строфы: {stanzaWarnings.length}
+                </span>
+              )}
+              <span>
+                {isDirty ? 'Есть неприменённые правки · ' : ''}
+                {blocks.length > 0 && pageCountMode === 'auto'
+                  ? `${sheetPlan.requiredPages} полос${sheetPlan.blankPaddingPages > 0 ? ` + ${sheetPlan.blankPaddingPages} пуст. (кратн. 4)` : ''} = ${estimatedSheets} лист. (${sheetPlan.totalPages} стр.)${sheetPlan.willShrink ? ' ↓ сожмётся' : sheetPlan.willExpand ? ' ↑ расширится' : ''}`
+                  : `Объём: ${estimatedSheets} лист. (${estimatedSheets * 4} стр.)`}
+              </span>
             </span>
           </div>
         </section>

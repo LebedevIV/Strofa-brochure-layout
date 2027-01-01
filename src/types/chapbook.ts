@@ -200,6 +200,62 @@ export const CHAPBOOK_FONTS: FontOption[] = [
   { id: 'Roboto Mono', name: 'Roboto Mono', category: 'Моноширинный', cssFamily: "'Roboto Mono', 'StrofaSans', monospace", note: 'Ровный компактный' },
 ];
 
+export interface FontPairPreset {
+  id: string;
+  label: string;
+  headingFont: string;
+  bodyFont: string;
+  note: string;
+}
+
+export const FONT_PAIRS: FontPairPreset[] = [
+  {
+    id: 'classic-xix',
+    label: 'Классика XIX в.',
+    headingFont: 'Playfair Display',
+    bodyFont: 'Cormorant Garamond',
+    note: 'Контрастный титул + лёгкая антиква',
+  },
+  {
+    id: 'modern-lyric',
+    label: 'Современная лирика',
+    headingFont: 'Spectral',
+    bodyFont: 'Literata',
+    note: 'Спокойная книжная пара',
+  },
+  {
+    id: 'silver-age',
+    label: 'Серебряный век',
+    headingFont: 'Poiret One',
+    bodyFont: 'Old Standard TT',
+    note: 'Ар-деко + старый стиль',
+  },
+  {
+    id: 'minimal-grotesk',
+    label: 'Минимализм',
+    headingFont: 'Tenor Sans',
+    bodyFont: 'EB Garamond',
+    note: 'Строгий гротеск + классика',
+  },
+  {
+    id: 'editorial',
+    label: 'Журнальная',
+    headingFont: 'Oranienbaum',
+    bodyFont: 'PT Serif',
+    note: 'Неоклассицизм + чёткий текст',
+  },
+  {
+    id: 'samizdat',
+    label: 'Самиздат',
+    headingFont: 'Oswald',
+    bodyFont: 'IBM Plex Mono',
+    note: 'Плакатный заголовок + машинопись',
+  },
+];
+
+export const SIGNATURE_SIZE_OPTIONS = [0, 8, 12, 16, 20, 24] as const;
+export type SignatureSizePages = (typeof SIGNATURE_SIZE_OPTIONS)[number];
+
 export interface PaperTintPreset {
   hex: string;
   label: string;
@@ -259,9 +315,11 @@ export interface BookletSettings {
   footerText: string;
   paperTint: string;
   defaultFont: string;
+  headingFont?: string; // Optional separate font for covers & poem titles (defaults to defaultFont)
   defaultFontSizePt: number;
   defaultLineHeight: number;
   defaultTextColor: string;
+  signatureSizePages?: number; // 0 = single saddle-stitch booklet; 8|12|16|20|24 = multi-signature thread binding
 }
 
 export type PageKind = 'cover' | 'title' | 'poem' | 'epigraph' | 'colophon' | 'blank';

@@ -39,8 +39,8 @@
 - **WebMCP** (W3C Draft): `document.modelContext.registerTool` (с fallback на `navigator.modelContext.registerTool`).
 - **Прямой JS API**: `window.strofa` (`listTools`, `getSchema`, `getState` включая `paperTint`, `defaultFont` и read-only статус `sync`, `call`, `subscribe`).
 - **`postMessage` мост**: только same-origin (`protocol: "strofa.agent.v1"`).
-- **Слой для браузерных и DOM-агентов без коннекторов**: `JSON-LD WebApplication v1.5.0`, `<link rel="alternate">` на `llms.txt` / `llms-full.txt` / `agent-tools.json`, ориентиры `<main id="main-content">` с `aria-label`, прямые `#hash`-маршруты и семантический блок `<noscript>` с картой разделов и ссылками на все 3 `SKILL.md`.
-- **Файлы автообнаружения** (зеркалируются в `public/` и `docs/`): `agent-tools.json`, `llms.txt`, `llms-full.txt`, `agent/AGENTS.md`, `agent/strofa-typesetting-SKILL.md`, `agent/strofa-print-prep-SKILL.md`, `agent/strofa-firebase-ops-SKILL.md`.
+- **Слой для браузерных и DOM-агентов без коннекторов**: `JSON-LD WebApplication v1.5.0`, `<link rel="alternate">` на `llms.txt` / `llms-full.txt` / `agent-tools.json`, ориентиры `<main id="main-content">` с `aria-label`, прямые `#hash`-маршруты и семантический блок `<noscript>` с картой разделов и ссылками на все 5 `SKILL.md`.
+- **Файлы автообнаружения** (зеркалируются в `public/` и `docs/`): `agent-tools.json`, `llms.txt`, `llms-full.txt`, `agent/AGENTS.md`, `agent/strofa-typesetting-SKILL.md`, `agent/strofa-print-prep-SKILL.md`, `agent/strofa-firebase-ops-SKILL.md`, `agent/strofa-appcheck-recaptcha-SKILL.md`, `agent/strofa-dev-deploy-troubleshooting-SKILL.md`.
 
 Документация для агентов находится в [`AGENTS.md`](./AGENTS.md) и кроссинструментальной папке [`.agents/skills/`](./.agents/skills/) (автоматически обнаруживается Codex CLI, Cursor и Gemini CLI; копии также доступны для скачивания внутри раздела **«Справка»**).
 
@@ -93,7 +93,9 @@ npm run build
 │   └── skills/                # Кроссинструментальные навыки для ИИ-агентов (SKILL.md)
 │       ├── strofa-typesetting/#   Вёрстка, форматы A5–A9, импорт, префлайт
 │       ├── strofa-print-prep/ #   Спуск полос, дуплекс A4, калибровка X/Y, экспорт
-│       └── strofa-firebase-ops/#  Firebase Auth/Firestore, allowlist, BYO-Firebase, лимиты правил
+│       ├── strofa-firebase-ops/#  Firebase Auth/Firestore, allowlist, BYO-Firebase, лимиты правил
+│       ├── strofa-appcheck-recaptcha/# App Check, Google Cloud Fraud Defense (reCAPTCHA Enterprise), секреты и CSP
+│       └── strofa-dev-deploy-troubleshooting/# Vite 8 HMR/WebSocket, заголовки, квоты Gemini, PWA/SW и CI
 ├── scripts/
 │   ├── generate-agent-manifest.mjs  # Генерация agent-tools.json, llms-full.txt и копирование public/agent/
 │   └── build-standalone.mjs         # Сборка автономного файла public/strofa-standalone.html и docs/

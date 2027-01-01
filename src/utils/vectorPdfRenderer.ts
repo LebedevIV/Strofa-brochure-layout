@@ -145,6 +145,7 @@ export function renderChapbookPageToVectorPdf(
   const inkRgb = hexToRgb(resolved.textColor);
   const accentRgb = hexToRgb(resolved.accentColor);
   const { pdfFont, preferItalicBody } = resolveVectorPdfFontName(resolved.fontFamily);
+  const { pdfFont: headingPdfFont } = resolveVectorPdfFontName(resolved.headingFontFamily);
   const ptToMm = (pt: number) => pt * 0.352778;
 
   // 1. Paper background fill extending cleanly into bleed region
@@ -266,7 +267,7 @@ export function renderChapbookPageToVectorPdf(
 
   let titleLines: string[] = [];
   if (page.title.trim()) {
-    doc.setFont(pdfFont, 'bold');
+    doc.setFont(headingPdfFont, 'bold');
     doc.setFontSize(titlePt);
     titleLines = splitParagraphsVector(doc, page.title.trim(), contentW);
   }
@@ -367,7 +368,7 @@ export function renderChapbookPageToVectorPdf(
 
   // Draw Title
   if (titleLines.length > 0) {
-    doc.setFont(pdfFont, 'bold');
+    doc.setFont(headingPdfFont, 'bold');
     doc.setFontSize(titlePt);
     doc.setTextColor(...inkRgb);
     for (const line of titleLines) {

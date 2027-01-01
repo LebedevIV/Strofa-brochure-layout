@@ -21,6 +21,7 @@ import {
   Loader2,
   MessageSquare,
   Redo2,
+  Search,
   SlidersHorizontal,
   Undo2,
   X,
@@ -31,10 +32,9 @@ import { WysiwygPageCanvas } from './components/WysiwygPageCanvas';
 import { InspectorPanel } from './components/InspectorPanel';
 import { ImpositionView } from './components/ImpositionView';
 import { ProjectsPanel } from './components/ProjectsPanel';
-import { PdfExportModal, type ExportModalTab } from './components/PdfExportModal';
+import type { ExportModalTab } from './components/PdfExportModal';
 import { BulkImportModal } from './components/BulkImportModal';
 import { NewProjectModal, type NewProjectPayload } from './components/NewProjectModal';
-import { HelpView } from './components/HelpView';
 import { StartScreen } from './components/StartScreen';
 import { AccountMenuButton } from './components/AccountMenuButton';
 import { ThemeCycleButton } from './components/ThemeCycleButton';
@@ -43,11 +43,19 @@ import { UserDefaultsModal } from './components/UserDefaultsModal';
 import { ProjectChatDrawer } from './components/ProjectChatDrawer';
 import { ToastNotice } from './components/ToastNotice';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { CommandPalette } from './components/CommandPalette';
 import { HelpDrawerProvider } from './components/HelpDrawer';
 import { ByoFirebaseModal } from './components/ByoFirebaseModal';
+import { useHistoryAndPaletteShortcuts } from './hooks/useHistoryShortcuts';
 
 const Booklet3DViewer = React.lazy(() =>
   import('./components/Booklet3DViewer').then((m) => ({ default: m.Booklet3DViewer }))
+);
+const HelpView = React.lazy(() =>
+  import('./components/HelpView').then((m) => ({ default: m.HelpView }))
+);
+const PdfExportModal = React.lazy(() =>
+  import('./components/PdfExportModal').then((m) => ({ default: m.PdfExportModal }))
 );
 import { ensureFontsForProject } from './utils/fontLoader';
 import {
@@ -457,6 +465,8 @@ function StudioApp() {
   const [editorViewMode, setEditorViewMode] = useState<'spread' | 'single'>(() =>
     typeof window !== 'undefined' && window.innerWidth < 768 ? 'single' : 'spread'
   );
+  const [grayscalePreview, setGrayscalePreview] = useState<boolean>(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState<boolean>(false);
 
   const [aiStatus, setAiStatus] = useState<AiStatusResponse>({
     available: false,
@@ -1980,32 +1990,20 @@ function StudioApp() {
     syncProjectDiffToCloud(prevHist.present, nextHist.present);
   }, [syncProjectDiffToCloud]);
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      const isTextField =
-        tag === 'INPUT' ||
-        tag === 'TEXTAREA' ||
-        (e.target as HTMLElement | null)?.isContentEditable;
-      if (isTextField) return;
+  const handleOpenCommandPalette = useCallback(() => {
+    setCommandPaletteOpen((prev) => !prev);
+  }, []);
 
-      const key = e.key.toLowerCase();
-      if (key === 'z' && !e.shiftKey) {
-        if (canUndo) {
-          e.preventDefault();
-          handleUndo();
-        }
-      } else if ((key === 'z' && e.shiftKey) || key === 'y') {
-        if (canRedo) {
-          e.preventDefault();
-          handleRedo();
-        }
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [canUndo, canRedo, handleUndo, handleRedo]);
+  useHistoryAndPaletteShortcuts({
+    enabled: canUndo || canRedo,
+    onUndo: () => {
+      if (canUndo) handleUndo();
+    },
+    onRedo: () => {
+      if (canRedo) handleRedo();
+    },
+    onOpenCommandPalette: handleOpenCommandPalette,
+  });
 
   // Conflict Resolution Actions
   const handleKeepLocalConflict = useCallback(
@@ -3500,16 +3498,20 @@ function StudioApp() {
             positionClassName="bottom-5"
           />
         )}
-        <PdfExportModal
-          project={project}
-          hasActiveProject={false}
-          isDarkTheme={isDark}
-          isOpen={exportModalOpen}
-          initialTab="html"
-          guidedHintsEnabled={guidedHintsEnabled}
-          onClose={() => setExportModalOpen(false)}
-          defaultsCtrl={defaultsCtrl}
-        />
+        {exportModalOpen && (
+          <React.Suspense fallback={null}>
+            <PdfExportModal
+              project={project}
+              hasActiveProject={false}
+              isDarkTheme={isDark}
+              isOpen={exportModalOpen}
+              initialTab="html"
+              guidedHintsEnabled={guidedHintsEnabled}
+              onClose={() => setExportModalOpen(false)}
+              defaultsCtrl={defaultsCtrl}
+            />
+          </React.Suspense>
+        )}
         <NewProjectModal
           isOpen={newProjectModalOpen}
           currentProjectTitle={hasActiveProject ? project.title : ''}
@@ -3811,6 +3813,17 @@ function StudioApp() {
 
           <button
             type="button"
+            onClick={() => setCommandPaletteOpen(true)}
+            title="Палитра команд (Ctrl+K / ⌘K)"
+            aria-label="Открыть палитру команд"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-[#DDD9CE] dark:border-[#2A2A33] text-[#5C5952] dark:text-[#A8A8B3] hover:text-[#171717] dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/5 text-xs transition-colors shrink-0 cursor-pointer"
+          >
+            <Search className="w-3.5 h-3.5" />
+            <span className="hidden lg:inline font-mono-tabular text-[10.5px] opacity-75">⌘K</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setNewProjectModalOpen(true)}
             title="Создать новый проект (пустой, из файла или демо)"
             aria-label="Создать новый проект"
@@ -4002,6 +4015,8 @@ function StudioApp() {
               onViewModeChange={setEditorViewMode}
               showGuides={showGuides}
               onToggleGuides={() => setShowGuides((v) => !v)}
+              grayscalePreview={grayscalePreview}
+              onToggleGrayscalePreview={() => setGrayscalePreview((v) => !v)}
               zoom={zoom}
               onZoomChange={setZoom}
               collaborators={collaborators}
@@ -4215,13 +4230,22 @@ function StudioApp() {
         )}
 
         {activeTab === 'help' && (
-          <HelpView
-            isDarkTheme={isDark}
-            targetSection={helpTargetSection}
-            onJumpToEditor={() => openWorkspaceTab('editor')}
-            onJumpTo3D={() => openWorkspaceTab('preview3d')}
-            onOpenStandaloneExport={() => openExportModal('html')}
-          />
+          <React.Suspense
+            fallback={
+              <div className="flex h-full min-h-[320px] flex-1 flex-col items-center justify-center gap-3 text-sm text-neutral-500 dark:text-neutral-400">
+                <Loader2 className="h-5 w-5 animate-spin text-[#C85A32]" />
+                <span>Загрузка справки…</span>
+              </div>
+            }
+          >
+            <HelpView
+              isDarkTheme={isDark}
+              targetSection={helpTargetSection}
+              onJumpToEditor={() => openWorkspaceTab('editor')}
+              onJumpTo3D={() => openWorkspaceTab('preview3d')}
+              onOpenStandaloneExport={() => openExportModal('html')}
+            />
+          </React.Suspense>
         )}
       </main>
 
@@ -4268,20 +4292,24 @@ function StudioApp() {
       </nav>
 
       {/* Unified High-Resolution PDF (Vector + Raster + Preflight) & Standalone HTML Export Modal */}
-      <PdfExportModal
-        project={project}
-        hasActiveProject={hasActiveProject}
-        isDarkTheme={isDark}
-        isOpen={exportModalOpen}
-        initialTab={exportModalTab}
-        guidedHintsEnabled={guidedHintsEnabled}
-        onClose={() => setExportModalOpen(false)}
-        onJumpToPage={(pageNum) => {
-          setActivePageNumber(pageNum);
-          openWorkspaceTab('editor');
-        }}
-        defaultsCtrl={defaultsCtrl}
-      />
+      {exportModalOpen && (
+        <React.Suspense fallback={null}>
+          <PdfExportModal
+            project={project}
+            hasActiveProject={hasActiveProject}
+            isDarkTheme={isDark}
+            isOpen={exportModalOpen}
+            initialTab={exportModalTab}
+            guidedHintsEnabled={guidedHintsEnabled}
+            onClose={() => setExportModalOpen(false)}
+            onJumpToPage={(pageNum) => {
+              setActivePageNumber(pageNum);
+              openWorkspaceTab('editor');
+            }}
+            defaultsCtrl={defaultsCtrl}
+          />
+        </React.Suspense>
+      )}
 
       {/* New Project Wizard Modal */}
       <NewProjectModal
@@ -4344,6 +4372,34 @@ function StudioApp() {
         activeDatabaseId={activeFirestoreDatabaseId}
         onBeforeReloadSignOut={isCloudConfigured && user ? handleSignOut : undefined}
         onNotify={(msg) => showToast(msg)}
+      />
+      <CommandPalette
+        open={commandPaletteOpen}
+        onClose={() => setCommandPaletteOpen(false)}
+        hasActiveProject={hasActiveProject}
+        canUndo={canUndo}
+        canRedo={canRedo}
+        grayscalePreview={grayscalePreview}
+        showGuides={showGuides}
+        chatAvailable={Boolean(activeCloudId && project.isCloud && user && !publicViewMeta)}
+        onNavigate={(tab) => openWorkspaceTab(tab)}
+        onOpenExport={(tab) => openExportModal(tab)}
+        onNewProject={() => setNewProjectModalOpen(true)}
+        onCreateSnapshot={() => {
+          const ts = new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+          handleCreateSnapshot(`Ручной снимок (${ts})`);
+        }}
+        onUndo={handleUndo}
+        onRedo={handleRedo}
+        onToggleGrayscale={() => setGrayscalePreview((v) => !v)}
+        onToggleGuides={() => setShowGuides((v) => !v)}
+        onCycleTheme={handleCycleTheme}
+        onOpenChat={() => setChatOpen(true)}
+        onOpenDefaults={() => setUserDefaultsModalOpen(true)}
+        onApplyFont={(fontId) => handleUpdateSettings({ defaultFont: fontId })}
+        onApplyFontPair={(headingFont, bodyFont) =>
+          handleUpdateSettings({ headingFont, defaultFont: bodyFont })
+        }
       />
       <OfflineIndicator />
     </HelpDrawerProvider>

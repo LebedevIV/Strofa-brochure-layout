@@ -289,7 +289,7 @@ export function renderChapbookPageToCanvas(
 
   const titleLines: string[] = [];
   if (page.title.trim()) {
-    ctx.font = `600 ${titleFontPx}px ${resolved.cssFontFamily}`;
+    ctx.font = `600 ${titleFontPx}px ${resolved.cssHeadingFontFamily}`;
     titleLines.push(...wrapTextLines(ctx, page.title.trim(), contentW));
   }
 
@@ -378,7 +378,7 @@ export function renderChapbookPageToCanvas(
 
   // Draw Title
   if (titleLines.length > 0) {
-    ctx.font = `600 ${titleFontPx}px ${resolved.cssFontFamily}`;
+    ctx.font = `600 ${titleFontPx}px ${resolved.cssHeadingFontFamily}`;
     for (const line of titleLines) {
       ctx.fillText(line, anchorX, cursorY, contentW);
       cursorY += titleLineH;

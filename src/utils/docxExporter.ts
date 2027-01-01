@@ -148,7 +148,7 @@ function buildPageParagraphs(
         children: [
           new TextRun({
             text: page.title.trim(),
-            font,
+            font: style.headingFontFamily || font,
             size: halfPts(style.titleFontSizePt),
             bold: page.kind === 'cover' || page.kind === 'title',
             color: page.kind === 'cover' ? accentColor : color,

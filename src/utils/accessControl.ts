@@ -227,6 +227,8 @@ const SETTINGS_ALLOWED_KEYS = new Set<string>([
   'nupSharedCutInnerLine',
   'nupSharedCutOuterBleed',
   'resizeStrategy',
+  'headingFont',
+  'signatureSizePages',
 ]);
 
 const VALID_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;

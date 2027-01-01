@@ -5,6 +5,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Columns2,
+  Contrast,
   Eye,
   EyeOff,
   FileText,
@@ -40,6 +41,8 @@ interface WysiwygPageCanvasProps {
   onViewModeChange: (mode: 'spread' | 'single') => void;
   showGuides: boolean;
   onToggleGuides: () => void;
+  grayscalePreview?: boolean;
+  onToggleGrayscalePreview?: () => void;
   zoom: number;
   onZoomChange: (zoom: number) => void;
   collaborators: CollaboratorPresence[];
@@ -443,6 +446,7 @@ const EditablePaperSheet: React.FC<EditablePaperSheetProps> = ({
               aria-label={`Заголовок страницы ${page.pageNumber}`}
               className="w-full bg-transparent outline-none font-semibold placeholder:opacity-25 focus:bg-black/[0.03] rounded px-0.5 transition-colors"
               style={{
+                fontFamily: resolved.cssHeadingFontFamily,
                 fontSize: `${titleFontPx}px`,
                 lineHeight: 1.24,
                 textAlign: resolved.align,
@@ -645,6 +649,8 @@ export const WysiwygPageCanvas: React.FC<WysiwygPageCanvasProps> = ({
   onViewModeChange,
   showGuides,
   onToggleGuides,
+  grayscalePreview = false,
+  onToggleGrayscalePreview,
   zoom,
   onZoomChange,
   collaborators,
@@ -847,6 +853,23 @@ export const WysiwygPageCanvas: React.FC<WysiwygPageCanvasProps> = ({
             <span className="hidden sm:inline">Поля и вылет</span>
             <span className="sm:hidden">Поля</span>
           </button>
+
+          {onToggleGrayscalePreview && (
+            <button
+              type="button"
+              onClick={onToggleGrayscalePreview}
+              aria-pressed={grayscalePreview}
+              title="Предпросмотр в оттенках серого (симуляция ч/б печати)"
+              className={`flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                grayscalePreview
+                  ? 'border-[#171717] dark:border-[#EDEDEA] bg-[#171717] text-white dark:bg-[#EDEDEA] dark:text-[#111113]'
+                  : 'border-[#DDD9CE] dark:border-[#27272E] text-[#5C5952] dark:text-[#A1A1AA] hover:text-[#171717] dark:hover:text-white'
+              }`}
+            >
+              <Contrast className="w-3.5 h-3.5" />
+              <span>Ч/Б</span>
+            </button>
+          )}
 
           {(() => {
             const activeBg = activePage?.style?.backgroundColor || settings.paperTint;
@@ -1066,7 +1089,10 @@ export const WysiwygPageCanvas: React.FC<WysiwygPageCanvasProps> = ({
         onTouchEnd={handleDeskTouchEnd}
         className="flex-1 overflow-auto px-3 py-4 sm:p-10 flex flex-col items-center"
       >
-        <div className="my-auto flex flex-col items-center">
+        <div
+          className="my-auto flex flex-col items-center transition-[filter] duration-200"
+          style={grayscalePreview ? { filter: 'grayscale(1) contrast(1.06)' } : undefined}
+        >
           {viewMode === 'single' && activePage ? (
             <EditablePaperSheet
               page={activePage}

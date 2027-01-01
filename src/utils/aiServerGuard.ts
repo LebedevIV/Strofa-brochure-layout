@@ -414,12 +414,42 @@ export function createAiAccessChecker(options?: {
   };
 }
 
+export interface DailyQuotaTrackerOptions {
+  maxEntries?: number;
+  persistFilePath?: string | null;
+  baseDir?: string;
+}
+
+function resolveConfinedQuotaPath(
+  rawPath: string | null | undefined,
+  baseDir?: string
+): string | null {
+  if (!rawPath || typeof rawPath !== 'string' || !rawPath.trim()) return null;
+  const resolvedBase = path.resolve(baseDir || process.cwd());
+  const candidate = path.resolve(resolvedBase, rawPath.trim());
+  if (!candidate.startsWith(resolvedBase + path.sep)) {
+    return null;
+  }
+  return candidate;
+}
+
 export class DailyQuotaTracker {
   private readonly buckets = new Map<string, { dayKey: string; count: number }>();
   private readonly maxEntries: number;
+  private readonly persistPath: string | null;
 
-  constructor(maxEntries = 5000) {
-    this.maxEntries = maxEntries;
+  constructor(maxEntriesOrOptions: number | DailyQuotaTrackerOptions = 5000) {
+    if (typeof maxEntriesOrOptions === 'number') {
+      this.maxEntries = maxEntriesOrOptions;
+      this.persistPath = null;
+    } else {
+      this.maxEntries = maxEntriesOrOptions.maxEntries ?? 5000;
+      this.persistPath = resolveConfinedQuotaPath(
+        maxEntriesOrOptions.persistFilePath,
+        maxEntriesOrOptions.baseDir
+      );
+    }
+    this.loadFromDisk();
   }
 
   private getDayInfo(nowMs: number): { dayKey: string; resetAtIso: string } {
@@ -435,6 +465,49 @@ export class DailyQuotaTracker {
       0
     );
     return { dayKey, resetAtIso: new Date(nextUtcMidnight).toISOString() };
+  }
+
+  private loadFromDisk(nowMs = Date.now()): void {
+    if (!this.persistPath) return;
+    try {
+      if (!fs.existsSync(this.persistPath)) return;
+      const raw = JSON.parse(fs.readFileSync(this.persistPath, 'utf8')) as unknown;
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
+      const currentDayKey = this.getDayInfo(nowMs).dayKey;
+      const entries = Object.entries(raw as Record<string, unknown>);
+      for (const [uid, value] of entries) {
+        if (!UID_REGEX.test(uid)) continue;
+        if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+        const rec = value as { dayKey?: unknown; count?: unknown };
+        if (rec.dayKey !== currentDayKey) continue;
+        if (typeof rec.count !== 'number' || !Number.isFinite(rec.count) || rec.count < 1) {
+          continue;
+        }
+        this.buckets.set(uid, {
+          dayKey: currentDayKey,
+          count: Math.min(100_000, Math.floor(rec.count)),
+        });
+      }
+    } catch {
+      // Gracefully continue with empty in-memory quota state
+    }
+  }
+
+  private saveToDisk(): void {
+    if (!this.persistPath) return;
+    try {
+      const dir = path.dirname(this.persistPath);
+      fs.mkdirSync(dir, { recursive: true });
+      const payload: Record<string, { dayKey: string; count: number }> = {};
+      for (const [uid, val] of this.buckets.entries()) {
+        payload[uid] = val;
+      }
+      const tmpPath = `${this.persistPath}.${process.pid}.${Date.now()}.tmp`;
+      fs.writeFileSync(tmpPath, JSON.stringify(payload), 'utf8');
+      fs.renameSync(tmpPath, this.persistPath);
+    } catch {
+      // Gracefully fall back to in-memory tracking on read-only filesystems
+    }
   }
 
   private prune(currentDayKey: string): void {
@@ -466,6 +539,7 @@ export class DailyQuotaTracker {
     const used = prev + 1;
     this.buckets.set(uid, { dayKey, count: used });
     this.prune(dayKey);
+    this.saveToDisk();
     return {
       allowed: true,
       limit,

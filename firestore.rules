@@ -215,7 +215,8 @@ service cloud.firestore {
           'nupAnchorOffsetYMm', 'nupCutMode', 'nupSharedCutInnerLine',
           'nupSharedCutOuterBleed', 'resizeStrategy',
           'headerText', 'footerText', 'paperTint',
-          'defaultFont', 'defaultFontSizePt', 'defaultLineHeight', 'defaultTextColor'
+          'defaultFont', 'headingFont', 'defaultFontSizePt', 'defaultLineHeight',
+          'defaultTextColor', 'signatureSizePages'
         ])
         && s.formatId is string && s.formatId.size() >= 1 && s.formatId.size() <= 32
         && s.sheetWidthMm >= 45 && s.sheetWidthMm <= 600
@@ -253,9 +254,11 @@ service cloud.firestore {
         && s.footerText is string && s.footerText.size() <= 120
         && isValidHexColor(s.paperTint)
         && s.defaultFont is string && s.defaultFont.size() >= 1 && s.defaultFont.size() <= 64
+        && s.get('headingFont', '') is string && s.get('headingFont', '').size() <= 64
         && s.defaultFontSizePt >= 3.5 && s.defaultFontSizePt <= 36
         && s.defaultLineHeight >= 1.0 && s.defaultLineHeight <= 3.0
-        && isValidHexColor(s.defaultTextColor);
+        && isValidHexColor(s.defaultTextColor)
+        && s.get('signatureSizePages', 0) in [0, 8, 12, 16, 20, 24];
     }
 
     function isValidSettings(s) {

@@ -27,6 +27,7 @@ async function buildStandaloneHtml() {
     },
     define: {
       'process.env.NODE_ENV': JSON.stringify('production'),
+      'import.meta.resolve': 'undefined',
     },
     build: {
       write: false,
@@ -159,6 +160,8 @@ async function buildStandaloneHtml() {
             <li><a href="./agent/strofa-typesetting-SKILL.md">Skill: strofa-typesetting — вёрстка и рукопись</a></li>
             <li><a href="./agent/strofa-print-prep-SKILL.md">Skill: strofa-print-prep — спуск полос, печать A4 и экспорт</a></li>
             <li><a href="./agent/strofa-firebase-ops-SKILL.md">Skill: strofa-firebase-ops — Firebase, BYO-Firebase, права и квоты</a></li>
+            <li><a href="./agent/strofa-appcheck-recaptcha-SKILL.md">Skill: strofa-appcheck-recaptcha — App Check и Fraud Defense (reCAPTCHA Enterprise)</a></li>
+            <li><a href="./agent/strofa-dev-deploy-troubleshooting-SKILL.md">Skill: strofa-dev-deploy-troubleshooting — Vite 8 HMR/WebSocket, заголовки, PWA и CI</a></li>
           </ul>
         </section>
       </main>
@@ -189,6 +192,8 @@ async function buildStandaloneHtml() {
     ['agent/strofa-typesetting-SKILL.md', 'agent/strofa-typesetting-SKILL.md'],
     ['agent/strofa-print-prep-SKILL.md', 'agent/strofa-print-prep-SKILL.md'],
     ['agent/strofa-firebase-ops-SKILL.md', 'agent/strofa-firebase-ops-SKILL.md'],
+    ['agent/strofa-appcheck-recaptcha-SKILL.md', 'agent/strofa-appcheck-recaptcha-SKILL.md'],
+    ['agent/strofa-dev-deploy-troubleshooting-SKILL.md', 'agent/strofa-dev-deploy-troubleshooting-SKILL.md'],
   ];
   for (const [pubRel, docRel] of docsCopyPairs) {
     const src = path.resolve(publicDir, pubRel);

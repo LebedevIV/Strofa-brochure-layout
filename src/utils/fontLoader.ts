@@ -26,6 +26,9 @@ export function isExtendedFont(fontId: string | undefined): boolean {
 
 export function projectUsesExtendedFonts(project: Pick<ChapbookProject, 'settings' | 'pages'>): boolean {
   if (KNOWN_EXTENDED_FONT_IDS.has(project.settings.defaultFont)) return true;
+  if (project.settings.headingFont && KNOWN_EXTENDED_FONT_IDS.has(project.settings.headingFont)) {
+    return true;
+  }
   for (const page of project.pages) {
     const ff = page.style?.fontFamily;
     if (ff && KNOWN_EXTENDED_FONT_IDS.has(ff)) return true;

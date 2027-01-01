@@ -10,6 +10,7 @@ import {
   Type,
 } from 'lucide-react';
 import {
+  FONT_PAIRS,
   PAPER_TINTS,
   type BookletSettings,
   type ChapbookPage,
@@ -1142,6 +1143,70 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   compact
                   ariaLabel="Основной шрифт книги"
                 />
+              </div>
+
+              {/* Separate Heading Font + Curated Literary Font Pairs */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="heading-font-select"
+                    className="block text-[11px] text-[#6B6760] dark:text-[#9A9AA6]"
+                  >
+                    Шрифт заголовков
+                  </label>
+                  {settings.headingFont && settings.headingFont !== settings.defaultFont && (
+                    <button
+                      type="button"
+                      onClick={() => onUpdateSettings({ headingFont: undefined })}
+                      className="text-[10.5px] text-[#C85A32] hover:underline cursor-pointer"
+                    >
+                      Как основной
+                    </button>
+                  )}
+                </div>
+                <FontPicker
+                  id="heading-font-select"
+                  value={settings.headingFont || settings.defaultFont}
+                  onChange={(fontId) => onUpdateSettings({ headingFont: fontId })}
+                  sampleText={activePage.title || 'Название сборника'}
+                  compact
+                  ariaLabel="Шрифт заголовков книги"
+                />
+                <div className="pt-1">
+                  <div className="text-[10.5px] text-[#6B6760] dark:text-[#8E8E9B] mb-1">
+                    Шрифтовые пары:
+                  </div>
+                  <div className="grid grid-cols-2 gap-1">
+                    {FONT_PAIRS.map((pair) => {
+                      const active =
+                        (settings.headingFont || settings.defaultFont) === pair.headingFont &&
+                        settings.defaultFont === pair.bodyFont;
+                      return (
+                        <button
+                          key={pair.id}
+                          type="button"
+                          onClick={() =>
+                            onUpdateSettings({
+                              headingFont: pair.headingFont,
+                              defaultFont: pair.bodyFont,
+                            })
+                          }
+                          title={`${pair.headingFont} + ${pair.bodyFont} — ${pair.note}`}
+                          className={`text-left px-2 py-1 rounded-md border text-[10.5px] transition-colors cursor-pointer ${
+                            active
+                              ? 'border-[#C85A32] bg-[#C85A32]/10 text-[#C85A32] dark:text-[#F08860] font-medium'
+                              : 'border-[#DDD9CE] dark:border-[#27272E] text-[#4A4741] dark:text-[#B4B4BE] hover:border-[#C85A32]/50'
+                          }`}
+                        >
+                          <div className="truncate">{pair.label}</div>
+                          <div className="text-[9.5px] opacity-65 truncate">
+                            {pair.headingFont} + {pair.bodyFont}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
 
               {/* Global Font Size (per-format) & Line Height (global) */}

@@ -20,7 +20,8 @@ export interface PreflightIssue {
     | 'missing-bleed'
     | 'low-dpi'
     | 'cramped-margins'
-    | 'vector-script-font';
+    | 'vector-script-font'
+    | 'stanza-break';
   pageNumber?: number;
   title: string;
   detail: string;
@@ -350,6 +351,19 @@ export function runPreflightChecks(
     });
   }
 
+  // 8. Soft stanza-break check across consecutive poem pages
+  const stanzaBreaks = detectSplitStanzas(project.pages);
+  for (const sb of stanzaBreaks) {
+    issues.push({
+      id: `stanza-break-${sb.fromPage}-${sb.toPage}`,
+      severity: 'info',
+      code: 'stanza-break',
+      pageNumber: sb.fromPage,
+      title: `Возможен разрыв строфы: стр. ${sb.fromPage} → ${sb.toPage}`,
+      detail: `В конце стр. ${sb.fromPage} осталось ${sb.trailingLines} стр. без финального знака препинания, а на стр. ${sb.toPage} начинается ${sb.leadingLines} стр. Проверьте разделитель «---», чтобы не разрывать короткую строфу.`,
+    });
+  }
+
   const errorCount = issues.filter((i) => i.severity === 'error').length;
   const warningCount = issues.filter((i) => i.severity === 'warning').length;
   const infoCount = issues.filter((i) => i.severity === 'info').length;
@@ -362,3 +376,108 @@ export function runPreflightChecks(
     isPrintReady: errorCount === 0,
   };
 }
+
+export interface StanzaBreakWarning {
+  fromPage: number;
+  toPage: number;
+  trailingLines: number;
+  leadingLines: number;
+  excerpt: string;
+}
+
+const SENTENCE_END_RE = /[.!?…»)"'\]*]\s*$/;
+
+function getStanzaBlocks(text: string): string[][] {
+  const normalized = text.replace(/\r\n/g, '\n');
+  const rawBlocks = normalized.split(/\n\s*\n+/);
+  return rawBlocks
+    .map((block) =>
+      block
+        .split('\n')
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0)
+    )
+    .filter((lines) => lines.length > 0);
+}
+
+/**
+ * Flags probable accidental breaks inside a short 2–4 line stanza across consecutive poem pages.
+ */
+export function detectSplitStanzas(pages: ChapbookPage[]): StanzaBreakWarning[] {
+  const warnings: StanzaBreakWarning[] = [];
+  for (let i = 0; i < pages.length - 1; i += 1) {
+    const cur = pages[i];
+    const next = pages[i + 1];
+    if (cur.kind !== 'poem' || next.kind !== 'poem') continue;
+    // A titled next page clearly starts a new poem
+    if (next.title.trim().length > 0) continue;
+    const curBlocks = getStanzaBlocks(cur.body);
+    const nextBlocks = getStanzaBlocks(next.body);
+    if (curBlocks.length === 0 || nextBlocks.length === 0) continue;
+    const lastBlock = curBlocks[curBlocks.length - 1];
+    const firstBlock = nextBlocks[0];
+    const lastLine = lastBlock[lastBlock.length - 1] || '';
+    const firstLine = firstBlock[0] || '';
+    const combined = lastBlock.length + firstBlock.length;
+    if (
+      lastBlock.length <= 3 &&
+      firstBlock.length <= 3 &&
+      combined <= 5 &&
+      lastLine.length > 0 &&
+      !SENTENCE_END_RE.test(lastLine) &&
+      /^[a-zа-яё—–,]/u.test(firstLine)
+    ) {
+      warnings.push({
+        fromPage: cur.pageNumber,
+        toPage: next.pageNumber,
+        trailingLines: lastBlock.length,
+        leadingLines: firstBlock.length,
+        excerpt: `${lastLine} / ${firstLine}`.slice(0, 120),
+      });
+    }
+  }
+  return warnings;
+}
+
+/**
+ * Flags probable broken 2–4 line stanzas across manual `---` page breaks inside a manuscript draft.
+ */
+export function detectSplitStanzasInManuscript(
+  text: string,
+  delimiter = '---'
+): StanzaBreakWarning[] {
+  const cleanDelim = delimiter.trim() || '---';
+  const escaped = cleanDelim.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const segments = text
+    .replace(/\r\n/g, '\n')
+    .split(new RegExp(`^\\s*${escaped}\\s*$`, 'm'));
+  const warnings: StanzaBreakWarning[] = [];
+  for (let i = 0; i < segments.length - 1; i += 1) {
+    const curBlocks = getStanzaBlocks(segments[i]);
+    const nextBlocks = getStanzaBlocks(segments[i + 1]);
+    if (curBlocks.length === 0 || nextBlocks.length === 0) continue;
+    const lastBlock = curBlocks[curBlocks.length - 1];
+    const firstBlock = nextBlocks[0];
+    const lastLine = lastBlock[lastBlock.length - 1] || '';
+    const firstLine = firstBlock[0] || '';
+    const combined = lastBlock.length + firstBlock.length;
+    if (
+      lastBlock.length <= 3 &&
+      firstBlock.length <= 3 &&
+      combined <= 5 &&
+      lastLine.length > 0 &&
+      !SENTENCE_END_RE.test(lastLine) &&
+      /^[a-zа-яё—–,]/u.test(firstLine)
+    ) {
+      warnings.push({
+        fromPage: i + 1,
+        toPage: i + 2,
+        trailingLines: lastBlock.length,
+        leadingLines: firstBlock.length,
+        excerpt: `${lastLine} / ${firstLine}`.slice(0, 120),
+      });
+    }
+  }
+  return warnings;
+}
+

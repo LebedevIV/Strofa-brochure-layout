@@ -1,9 +1,9 @@
 import { jsPDF } from 'jspdf';
 import type { ChapbookProject, CutLineStyle, PdfExportOptions } from '../types/chapbook';
 import {
-  calculateSaddleStitchImposition,
   computePrintGeometry,
   computeSheetTrimDimensions,
+  computeSignaturePlan,
   getEffectiveA4CutSettings,
 } from './imposition';
 import { renderChapbookPageToCanvasAsync } from './pageRenderer';
@@ -275,7 +275,12 @@ export async function exportChapbookToPdf(
     includeCropMarks: isNupMode ? false : options.includeCropMarks,
   });
 
-  const sheets = calculateSaddleStitchImposition(settings.sheetCount, settings.creepPerSheetMm);
+  const signatureGroups = computeSignaturePlan(
+    pages.length,
+    settings.signatureSizePages,
+    settings.creepPerSheetMm
+  );
+  const sheets = signatureGroups.flatMap((g) => g.sheets);
   const totalSides = sheets.length * 2;
   const firstSheetTrim = computeSheetTrimDimensions(
     settings,
@@ -340,8 +345,17 @@ export async function exportChapbookToPdf(
         label: `${isVector ? 'Векторный лист' : 'Лист'} ${sheet.sheetIndex}/${sheets.length} (${sideInfo.kind === 'front' ? 'лицо' : 'оборот'} · стр. ${sideInfo.leftNum} | ${sideInfo.rightNum})…`,
       });
 
-      const leftPage = pageMap.get(sideInfo.leftNum) || pages[0];
-      const rightPage = pageMap.get(sideInfo.rightNum) || pages[0];
+      const makeVirtualBlank = () => ({
+        pageNumber: 0,
+        kind: 'blank' as const,
+        title: '',
+        epigraph: '',
+        body: '',
+        footerNote: '',
+        style: {},
+      });
+      const leftPage = sideInfo.leftNum > 0 ? pageMap.get(sideInfo.leftNum) || makeVirtualBlank() : makeVirtualBlank();
+      const rightPage = sideInfo.rightNum > 0 ? pageMap.get(sideInfo.rightNum) || makeVirtualBlank() : makeVirtualBlank();
 
       if (isVector) {
         if (sideInfo.rotate180) {

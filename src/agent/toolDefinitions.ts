@@ -968,6 +968,8 @@ export function buildAgentManifest(): AgentManifest {
           '/agent/strofa-typesetting-SKILL.md',
           '/agent/strofa-print-prep-SKILL.md',
           '/agent/strofa-firebase-ops-SKILL.md',
+          '/agent/strofa-appcheck-recaptcha-SKILL.md',
+          '/agent/strofa-dev-deploy-troubleshooting-SKILL.md',
         ],
       },
     },

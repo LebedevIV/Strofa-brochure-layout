@@ -22,6 +22,8 @@ const copyPairs = [
   ['.agents/skills/strofa-typesetting/SKILL.md', 'agent/strofa-typesetting-SKILL.md'],
   ['.agents/skills/strofa-print-prep/SKILL.md', 'agent/strofa-print-prep-SKILL.md'],
   ['.agents/skills/strofa-firebase-ops/SKILL.md', 'agent/strofa-firebase-ops-SKILL.md'],
+  ['.agents/skills/strofa-appcheck-recaptcha/SKILL.md', 'agent/strofa-appcheck-recaptcha-SKILL.md'],
+  ['.agents/skills/strofa-dev-deploy-troubleshooting/SKILL.md', 'agent/strofa-dev-deploy-troubleshooting-SKILL.md'],
 ];
 
 for (const [srcRel, dstRel] of copyPairs) {

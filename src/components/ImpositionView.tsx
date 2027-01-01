@@ -2,13 +2,14 @@ import React, { useMemo } from 'react';
 import { Printer, Scissors } from 'lucide-react';
 import {
   PAPER_FORMATS,
+  SIGNATURE_SIZE_OPTIONS,
   type BookletSettings,
   type ChapbookPage,
 } from '../types/chapbook';
 import {
-  calculateSaddleStitchImposition,
   computePrintGeometry,
   computeSheetTrimDimensions,
+  computeSignaturePlan,
   getEffectiveCreepMode,
   resolvePageStyle,
 } from '../utils/imposition';
@@ -119,9 +120,25 @@ export const ImpositionView: React.FC<ImpositionViewProps> = ({
   defaultsCtrl,
 }) => {
   const creepMode = getEffectiveCreepMode(settings);
+  const signaturePlan = useMemo(
+    () =>
+      computeSignaturePlan(
+        pages.length,
+        settings.signatureSizePages,
+        settings.creepPerSheetMm
+      ),
+    [pages.length, settings.signatureSizePages, settings.creepPerSheetMm]
+  );
   const sheets = useMemo(
-    () => calculateSaddleStitchImposition(settings.sheetCount, settings.creepPerSheetMm),
-    [settings.sheetCount, settings.creepPerSheetMm]
+    () =>
+      signaturePlan.flatMap((group) =>
+        group.sheets.map((s) => ({
+          ...s,
+          signatureIndex: group.signatureIndex,
+          signatureCount: signaturePlan.length,
+        }))
+      ),
+    [signaturePlan]
   );
 
   const geom = useMemo(
@@ -232,6 +249,39 @@ export const ImpositionView: React.FC<ImpositionViewProps> = ({
             collapsibleMargins
             defaultsCtrl={defaultsCtrl}
           />
+          <div className="pt-3 border-t border-[#E6E3DA] dark:border-[#24242E] flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <div className="text-xs font-medium text-[#171717] dark:text-[#EDEDEA]">
+                Сшивка тетрадями (многотетрадный блок)
+              </div>
+              <div className="text-[11px] text-[#6B6760] dark:text-[#8E8E98]">
+                {signaturePlan.length > 1
+                  ? `${signaturePlan.length} тетрад.: ${signaturePlan
+                      .map((g) => `Т${g.signatureIndex} (стр. ${g.startPage}–${g.endPage})`)
+                      .join(', ')}`
+                  : 'Одна тетрадь на скобу (рекомендуется до 48–60 стр.)'}
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {SIGNATURE_SIZE_OPTIONS.map((size) => {
+                const active = (settings.signatureSizePages || 0) === size;
+                return (
+                  <button
+                    key={size}
+                    type="button"
+                    onClick={() => onUpdateSettings({ signatureSizePages: size })}
+                    className={`px-2.5 py-1 text-[11px] font-medium rounded-md border transition-colors cursor-pointer ${
+                      active
+                        ? 'border-[#C85A32] bg-[#C85A32]/12 text-[#C85A32] dark:text-[#F08860]'
+                        : 'border-[#DDD9CE] dark:border-[#2A2A34] text-[#5C5952] dark:text-[#A1A1AA] hover:border-[#C85A32]/50'
+                    }`}
+                  >
+                    {size === 0 ? '1 тетрадь' : `по ${size} стр.`}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </section>
 
         {/* Interactive A4 Fit Studio & Cut Lines Configurator */}
@@ -245,29 +295,40 @@ export const ImpositionView: React.FC<ImpositionViewProps> = ({
 
         {/* Physical Sheets List */}
         <div className="space-y-6">
-          {sheets.map((sheet) => {
-            const frontLeft = pageMap.get(sheet.front.leftPage) || pages[0];
-            const frontRight = pageMap.get(sheet.front.rightPage) || pages[0];
-            const backLeft = pageMap.get(sheet.back.leftPage) || pages[0];
-            const backRight = pageMap.get(sheet.back.rightPage) || pages[0];
+          {sheets.map((sheet, idx) => {
+            const makeBlankFallback = (num: number): ChapbookPage => ({
+              pageNumber: num,
+              kind: 'blank',
+              title: '',
+              epigraph: '',
+              body: '',
+              footerNote: '',
+              style: {},
+            });
+            const frontLeft = sheet.front.leftPage > 0 ? pageMap.get(sheet.front.leftPage) || makeBlankFallback(sheet.front.leftPage) : makeBlankFallback(0);
+            const frontRight = sheet.front.rightPage > 0 ? pageMap.get(sheet.front.rightPage) || makeBlankFallback(sheet.front.rightPage) : makeBlankFallback(0);
+            const backLeft = sheet.back.leftPage > 0 ? pageMap.get(sheet.back.leftPage) || makeBlankFallback(sheet.back.leftPage) : makeBlankFallback(0);
+            const backRight = sheet.back.rightPage > 0 ? pageMap.get(sheet.back.rightPage) || makeBlankFallback(sheet.back.rightPage) : makeBlankFallback(0);
             const sheetTrim = computeSheetTrimDimensions(settings, sheet.creepOffsetMm, creepMode);
 
             return (
               <section
-                key={sheet.sheetIndex}
+                key={`${sheet.signatureIndex}-${sheet.sheetIndex}-${idx}`}
                 className="p-4 sm:p-5 rounded-xl border border-[#DDD9CE] dark:border-[#24242C] bg-white dark:bg-[#131317] space-y-4"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <div className="flex items-center gap-2">
                     <span className="font-semibold text-sm text-[#171717] dark:text-[#F4F4F2]">
-                      Лист {sheet.sheetIndex} из {sheets.length}
+                      {sheet.signatureCount > 1
+                        ? `Тетрадь ${sheet.signatureIndex} · лист ${sheet.sheetIndex}`
+                        : `Лист ${sheet.sheetIndex} из ${sheets.length}`}
                     </span>
                     <span aria-hidden="true" className="text-[#8E8E98]">·</span>
                     <span className="text-[#6B6760] dark:text-[#9A9AA6]">
                       {sheet.sheetIndex === 1
-                        ? 'Внешний лист (обложка)'
+                        ? 'Внешний лист тетради'
                         : sheet.isCenterfold
-                          ? 'Центральный разворот (под скобу)'
+                          ? 'Центральный разворот (под скобу/нить)'
                           : 'Внутренний лист'}
                     </span>
                   </div>

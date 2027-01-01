@@ -28,7 +28,10 @@ const AI_ADMIN_DAILY_LIMIT = parseDailyLimit(process.env.AI_ADMIN_DAILY_LIMIT, 1
 const serverFirebaseConfig = loadServerFirebaseConfig(process.env, __dirname);
 const getGoogleCerts = createGoogleCertProvider();
 const checkAiAccess = createAiAccessChecker();
-const aiDailyQuota = new DailyQuotaTracker();
+const aiDailyQuota = new DailyQuotaTracker({
+  persistFilePath: process.env.AI_QUOTA_STATE_FILE || '.data/ai-daily-quota.json',
+  baseDir: __dirname,
+});
 
 interface AuthenticatedAiLocals {
   uid?: string;
@@ -268,6 +271,19 @@ async function callWithRetry<T>(fn: () => Promise<T>, maxRetries = 1): Promise<T
 async function createApp() {
   const app = express();
   app.disable('x-powered-by');
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'microphone=(self), camera=(), geolocation=()');
+    if (IS_PROD) {
+      res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+      res.setHeader(
+        'Content-Security-Policy-Report-Only',
+        "default-src 'self'; script-src 'self' 'unsafe-inline' https://apis.google.com https://accounts.google.com https://www.google.com https://www.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://*.firebaseapp.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com https://www.google.com; frame-src 'self' blob: https://*.firebaseapp.com https://accounts.google.com https://www.google.com; object-src 'none'; base-uri 'self'; form-action 'self'"
+      );
+    }
+    next();
+  });
   app.use(express.json({ limit: '256kb' }));
 
   app.get('/api/ai/status', (_req, res) => {
@@ -581,7 +597,11 @@ async function createApp() {
   } else {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        ws: false,
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);

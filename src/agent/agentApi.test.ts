@@ -126,8 +126,10 @@ test('agent manifest defines 19 unique validated tools with strict safety guaran
   assert.equal(manifest.safety.noEval, true);
   assert.equal(manifest.safety.cloudDestructiveActionsExcluded, true);
   assert.equal(manifest.transports.discovery.llmsFullTxt, '/llms-full.txt');
-  assert.equal(manifest.transports.discovery.skills.length, 3);
+  assert.equal(manifest.transports.discovery.skills.length, 5);
   assert.ok(manifest.transports.discovery.skills.includes('/agent/strofa-firebase-ops-SKILL.md'));
+  assert.ok(manifest.transports.discovery.skills.includes('/agent/strofa-appcheck-recaptcha-SKILL.md'));
+  assert.ok(manifest.transports.discovery.skills.includes('/agent/strofa-dev-deploy-troubleshooting-SKILL.md'));
 
   const names = new Set<string>();
   for (const tool of manifest.tools) {
@@ -554,7 +556,13 @@ test('AGENTS.md and AAIF SKILL.md files exist and follow agentskills.io frontmat
   assert.ok(fs.existsSync(path.join(root, 'AGENTS.md')));
   assert.ok(fs.existsSync(path.join(root, 'public/llms.txt')));
 
-  for (const skillDir of ['strofa-typesetting', 'strofa-print-prep', 'strofa-firebase-ops']) {
+  for (const skillDir of [
+    'strofa-typesetting',
+    'strofa-print-prep',
+    'strofa-firebase-ops',
+    'strofa-appcheck-recaptcha',
+    'strofa-dev-deploy-troubleshooting',
+  ]) {
     const content = fs.readFileSync(path.join(root, '.agents', 'skills', skillDir, 'SKILL.md'), 'utf8');
     const fmMatch = content.match(/^---\n([\s\S]*?)\n---/);
     assert.ok(fmMatch, `${skillDir}/SKILL.md missing YAML frontmatter`);

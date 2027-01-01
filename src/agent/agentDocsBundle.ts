@@ -2,6 +2,8 @@ import agentsMdContent from '../../AGENTS.md?raw';
 import typesettingSkillContent from '../../.agents/skills/strofa-typesetting/SKILL.md?raw';
 import printPrepSkillContent from '../../.agents/skills/strofa-print-prep/SKILL.md?raw';
 import firebaseOpsSkillContent from '../../.agents/skills/strofa-firebase-ops/SKILL.md?raw';
+import appcheckRecaptchaSkillContent from '../../.agents/skills/strofa-appcheck-recaptcha/SKILL.md?raw';
+import devDeployTroubleshootingSkillContent from '../../.agents/skills/strofa-dev-deploy-troubleshooting/SKILL.md?raw';
 import llmsTxtContent from '../../public/llms.txt?raw';
 import { buildAgentManifest, STROFA_AGENT_API_VERSION } from './toolDefinitions';
 
@@ -91,5 +93,21 @@ export const AGENT_DOWNLOADABLE_DOCS: readonly AgentDownloadableDoc[] = [
     mimeType: 'text/markdown;charset=utf-8',
     description: 'Настройка форков, BYO-Firebase, правил доступа, лимита 1 000 выражений и квот.',
     getContent: () => firebaseOpsSkillContent,
+  },
+  {
+    id: 'skill-appcheck',
+    label: 'Skill: App Check и reCAPTCHA (SKILL.md)',
+    filename: 'strofa-appcheck-recaptcha-SKILL.md',
+    mimeType: 'text/markdown;charset=utf-8',
+    description: 'Настройка Google Cloud Fraud Defense (reCAPTCHA Enterprise), TTL/App risk и секретов.',
+    getContent: () => appcheckRecaptchaSkillContent,
+  },
+  {
+    id: 'skill-dev-deploy',
+    label: 'Skill: HMR, сборка и деплой (SKILL.md)',
+    filename: 'strofa-dev-deploy-troubleshooting-SKILL.md',
+    mimeType: 'text/markdown;charset=utf-8',
+    description: 'Диагностика Vite 8 WebSocket/HMR, заголовков, квот Gemini, PWA/SW, CI и lock-файла сборки.',
+    getContent: () => devDeployTroubleshootingSkillContent,
   },
 ];

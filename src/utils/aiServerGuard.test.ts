@@ -306,3 +306,39 @@ test('DailyQuotaTracker enforces per-user daily limit and resets at UTC midnight
   assert.equal(qNext.used, 1);
   assert.equal(qNext.remaining, 1);
 });
+
+test('DailyQuotaTracker persists counters across restarts inside baseDir and rejects traversal paths', async () => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'strofa-quota-test-'));
+  try {
+    const nowMs = Date.now();
+    const t1 = new DailyQuotaTracker({
+      persistFilePath: '.data/quota.json',
+      baseDir: tmpDir,
+    });
+    assert.equal(t1.consume('alice', 2, nowMs).used, 1);
+
+    // Reload fresh instance — should preserve count for the same UTC day
+    const t2 = new DailyQuotaTracker({
+      persistFilePath: '.data/quota.json',
+      baseDir: tmpDir,
+    });
+    assert.equal(t2.peek('alice', 2, nowMs).used, 1);
+    assert.equal(t2.consume('alice', 2, nowMs).used, 2);
+    assert.equal(t2.consume('alice', 2, nowMs).allowed, false);
+
+    // Path traversal outside baseDir must be ignored safely
+    const escapedPath = path.join(tmpDir, '..', 'should-not-exist-quota.json');
+    const tEscape = new DailyQuotaTracker({
+      persistFilePath: '../should-not-exist-quota.json',
+      baseDir: tmpDir,
+    });
+    tEscape.consume('bob', 5, nowMs);
+    assert.equal(fs.existsSync(escapedPath), false);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+

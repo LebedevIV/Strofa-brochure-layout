@@ -7,6 +7,7 @@ import {
   Code2,
   Download,
   FileText,
+  FolderArchive,
   Info,
   Printer,
   Smartphone,
@@ -35,6 +36,7 @@ import {
   type PdfProgress,
 } from '../utils/pdfExporter';
 import { computeA4SheetsLayout } from '../utils/pdfProjectArchive';
+import { exportPrintArchiveZip } from '../utils/zipBundleExporter';
 import { runPreflightChecks } from '../utils/preflight';
 import {
   exportFullAppAsStandaloneHtml,
@@ -286,6 +288,32 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
       );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Не удалось сформировать PDF.');
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const handleGenerateZipBundle = async () => {
+    setExporting(true);
+    setErrorMsg(null);
+    setDoneMessage(null);
+    try {
+      const actionOpts = buildPdfOptionsForAction('all', options.embedProjectSource !== false);
+      const { blob, filename, byteSize } = await exportPrintArchiveZip(
+        project,
+        actionOpts,
+        (p) => setProgress({ current: p.percent, total: 100, label: p.stage })
+      );
+      triggerBlobDownload(blob, filename);
+      const sizeStr =
+        byteSize >= 1024 * 1024
+          ? `${(byteSize / (1024 * 1024)).toFixed(2)} МБ`
+          : `${Math.max(1, Math.round(byteSize / 1024))} КБ`;
+      setDoneMessage(
+        `Архив ${filename} (${sizeStr}) готов: двусторонний PDF, попостраничный PDF, project.json и памятка.`
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Не удалось собрать ZIP-комплект.');
     } finally {
       setExporting(false);
     }
@@ -1343,6 +1371,16 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
 
           {activeTab === 'pdf' ? (
             <>
+              <button
+                type="button"
+                onClick={() => void handleGenerateZipBundle()}
+                disabled={exporting}
+                title="Скачать ZIP: двусторонний PDF + попостраничный PDF + project.json + памятка"
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-[#DDD9CE] dark:border-[#2B2B34] hover:bg-black/5 dark:hover:bg-white/5 disabled:opacity-50 transition-colors cursor-pointer"
+              >
+                <FolderArchive className="w-3.5 h-3.5" />
+                <span>ZIP-комплект</span>
+              </button>
               <button
                 type="button"
                 onClick={() => void handleDirectPrint('all')}
