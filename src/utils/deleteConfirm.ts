@@ -9,6 +9,8 @@ export interface DeleteConfirmationSpec {
   requiredText: string;
   /** True when an admin is deleting someone else's project (requires typing its title). */
   requiresProjectTitle: boolean;
+  /** True when an admin is removing an email from the creator allowlist (requires typing that email). */
+  requiresEmail?: boolean;
 }
 
 /**
@@ -31,6 +33,26 @@ export function getDeleteConfirmationSpec(
   return {
     requiredText: DELETE_CONFIRM_WORD_RU,
     requiresProjectTitle: false,
+  };
+}
+
+/**
+ * Pure confirmation resolver for removing a creator from the admin allowlist:
+ * admin must type the exact creator email to prevent accidental removal.
+ */
+export function getCreatorDeleteConfirmationSpec(email: string): DeleteConfirmationSpec {
+  const cleanEmail = email.trim().toLowerCase();
+  if (cleanEmail.length > 0) {
+    return {
+      requiredText: cleanEmail,
+      requiresProjectTitle: false,
+      requiresEmail: true,
+    };
+  }
+  return {
+    requiredText: DELETE_CONFIRM_WORD_RU,
+    requiresProjectTitle: false,
+    requiresEmail: false,
   };
 }
 

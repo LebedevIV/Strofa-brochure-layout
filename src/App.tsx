@@ -3644,8 +3644,22 @@ function StudioApp() {
         <div className="hidden sm:flex items-center gap-2 min-w-0 text-[#5C5952] dark:text-[#9A9AA6]">
           {hasActiveProject ? (
             <>
-              <span className="font-medium text-[#171717] dark:text-[#E8E8EE] truncate">
-                {project.title}
+              <span
+                className="flex items-baseline gap-1 min-w-0 truncate"
+                title={
+                  project.isCloud && project.ownerName
+                    ? `${project.title} (${project.ownerName})`
+                    : project.title
+                }
+              >
+                <span className="font-medium text-[#171717] dark:text-[#E8E8EE] truncate">
+                  {project.title}
+                </span>
+                {project.isCloud && project.ownerName && (
+                  <span className="text-[#6B6760] dark:text-[#9A9AA6] shrink-0 max-w-[140px] truncate">
+                    ({project.ownerName})
+                  </span>
+                )}
               </span>
               <span aria-hidden="true" className="hidden sm:inline">·</span>
               <span className="hidden sm:inline font-mono-tabular whitespace-nowrap">

@@ -10,6 +10,7 @@ import {
   normalizeCreatorEmail,
 } from '../utils/accessControl';
 import { ContextualHelpButton } from './ContextualHelpButton';
+import { DeleteCreatorConfirmModal } from './DeleteCreatorConfirmModal';
 
 interface AdminAccessCardProps {
   creationMode: CloudCreationMode;
@@ -37,7 +38,7 @@ export const AdminAccessCard: React.FC<AdminAccessCardProps> = ({
   const [creators, setCreators] = useState<AllowedCreatorEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [busyKey, setBusyKey] = useState<string | null>(null);
-  const [confirmDeleteEmail, setConfirmDeleteEmail] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<AllowedCreatorEntry | null>(null);
   const [editingNoteEmail, setEditingNoteEmail] = useState<string | null>(null);
   const [editingNoteValue, setEditingNoteValue] = useState('');
   const [emailInput, setEmailInput] = useState('');
@@ -148,7 +149,7 @@ export const AdminAccessCard: React.FC<AdminAccessCardProps> = ({
   };
 
   const handleStartEditNote = (entry: AllowedCreatorEntry) => {
-    setConfirmDeleteEmail(null);
+    setDeleteTarget(null);
     setLocalError(null);
     setEditingNoteEmail(entry.email);
     setEditingNoteValue(entry.note);
@@ -190,18 +191,18 @@ export const AdminAccessCard: React.FC<AdminAccessCardProps> = ({
   };
 
   const handleDeleteConfirmed = async (email: string) => {
-    if (busyKey) return;
     setBusyKey(`delete:${email}`);
     setLocalError(null);
     try {
       await onDeleteCreator(email);
       setCreators((prev) => prev.filter((item) => item.email !== email));
-      setConfirmDeleteEmail(null);
+      setDeleteTarget(null);
       onNotify?.(`Адрес ${email} удалён из белого списка.`);
-    } catch {
+    } catch (err) {
       const msg = 'Не удалось удалить адрес из белого списка.';
       setLocalError(msg);
       onError?.(msg);
+      throw err instanceof Error ? err : new Error(msg);
     } finally {
       setBusyKey(null);
     }
@@ -379,7 +380,6 @@ export const AdminAccessCard: React.FC<AdminAccessCardProps> = ({
         ) : (
           <div className="divide-y divide-[#ECE9DF] dark:divide-[#202029] rounded-lg border border-[#E6E3DA] dark:border-[#24242D] bg-[#FAF9F6] dark:bg-[#16161C]">
             {creators.map((entry) => {
-              const isConfirming = confirmDeleteEmail === entry.email;
               const isEditingNote = editingNoteEmail === entry.email;
               const typoSuggestion = detectEmailDomainTypo(entry.email);
               return (
@@ -478,7 +478,7 @@ export const AdminAccessCard: React.FC<AdminAccessCardProps> = ({
                       {entry.enabled ? 'Активен' : 'Приостановлен'}
                     </button>
 
-                    {!isEditingNote && !isConfirming && (
+                    {!isEditingNote && (
                       <button
                         type="button"
                         disabled={busyKey !== null}
@@ -491,38 +491,19 @@ export const AdminAccessCard: React.FC<AdminAccessCardProps> = ({
                       </button>
                     )}
 
-                    {isConfirming ? (
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          disabled={busyKey !== null}
-                          onClick={() => void handleDeleteConfirmed(entry.email)}
-                          className="px-2 py-1 text-[11px] font-medium rounded-md bg-[#C43E2F] text-white hover:bg-[#A83326] cursor-pointer disabled:opacity-50"
-                        >
-                          Удалить
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteEmail(null)}
-                          className="px-2 py-1 text-[11px] rounded-md border border-[#DDD9CE] dark:border-[#2D2D38] cursor-pointer"
-                        >
-                          Отмена
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled={busyKey !== null}
-                        onClick={() => {
-                          handleCancelEditNote();
-                          setConfirmDeleteEmail(entry.email);
-                        }}
-                        aria-label={`Удалить ${entry.email} из белого списка`}
-                        className="p-1.5 rounded-md text-[#6B6760] hover:text-[#C43E2F] transition-colors cursor-pointer disabled:opacity-50"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      disabled={busyKey !== null}
+                      onClick={() => {
+                        handleCancelEditNote();
+                        setDeleteTarget(entry);
+                      }}
+                      aria-label={`Удалить ${entry.email} из белого списка`}
+                      title="Удалить из белого списка"
+                      className="p-1.5 rounded-md text-[#6B6760] hover:text-[#C43E2F] transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
                   </div>
                 </div>
               );
@@ -530,6 +511,12 @@ export const AdminAccessCard: React.FC<AdminAccessCardProps> = ({
           </div>
         )}
       </div>
+
+      <DeleteCreatorConfirmModal
+        target={deleteTarget}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirmDelete={handleDeleteConfirmed}
+      />
     </section>
   );
 };

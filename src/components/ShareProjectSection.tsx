@@ -20,6 +20,7 @@ import {
   formatManualCode,
   isInviteActive,
   ROLE_LABELS_RU,
+  roleRank,
   ROLE_SHORT_DESCRIPTIONS_RU,
   SHAREABLE_ROLES,
   type InviteKind,
@@ -79,6 +80,9 @@ interface ShareProjectSectionProps {
   projectId: string;
   currentRole: CollaboratorRole;
   currentUid: string | null;
+  isAdmin?: boolean;
+  ownerId?: string;
+  ownerName?: string;
   invites: ProjectInvite[];
   loadingInvites: boolean;
   collaborators: CollaboratorPresence[];
@@ -111,6 +115,8 @@ export const ShareProjectSection: React.FC<ShareProjectSectionProps> = ({
   projectId,
   currentRole,
   currentUid,
+  isAdmin = false,
+  ownerId,
   invites,
   loadingInvites,
   collaborators,
@@ -132,6 +138,8 @@ export const ShareProjectSection: React.FC<ShareProjectSectionProps> = ({
   onError,
 }) => {
   const isOwner = currentRole === 'owner';
+  const isForeignAdminView = Boolean(isAdmin && ownerId && currentUid && ownerId !== currentUid);
+  const canManageAccess = isOwner || Boolean(isAdmin);
   const [role, setRole] = useState<ShareableRole>('viewer');
   const [kind, setKind] = useState<InviteKind>('link');
   const [ttl, setTtl] = useState<InviteTtlPreset>('7d');
@@ -139,9 +147,19 @@ export const ShareProjectSection: React.FC<ShareProjectSectionProps> = ({
   const [oneTimeLink, setOneTimeLink] = useState(false);
   const [allowAnonymous, setAllowAnonymous] = useState(false);
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [busyMemberUid, setBusyMemberUid] = useState<string | null>(null);
+  const [confirmRemoveUid, setConfirmRemoveUid] = useState<string | null>(null);
   const [expandedQrKey, setExpandedQrKey] = useState<string | null>(null);
   const [showPublicQr, setShowPublicQr] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const sortedCollaborators = useMemo(() => {
+    return [...collaborators].sort((a, b) => {
+      const rankDiff = roleRank(b.role) - roleRank(a.role);
+      if (rankDiff !== 0) return rankDiff;
+      return a.displayName.localeCompare(b.displayName, 'ru');
+    });
+  }, [collaborators]);
 
   const copyText = async (text: string, markKey: string, notice: string) => {
     try {
@@ -199,11 +217,17 @@ export const ShareProjectSection: React.FC<ShareProjectSectionProps> = ({
         <div className="flex items-center gap-2 text-xs font-medium">
           <ShieldCheck className="w-3.5 h-3.5 text-[#2E7D6B]" />
           <span>Ваша роль:</span>
-          <span className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${ROLE_BADGE_STYLE[currentRole]}`}>
-            {ROLE_LABELS_RU[currentRole]}
-          </span>
+          {isForeignAdminView ? (
+            <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-[#C85A32]/14 text-[#A63F1E] dark:text-[#F49A74]">
+              Администратор
+            </span>
+          ) : (
+            <span className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${ROLE_BADGE_STYLE[currentRole]}`}>
+              {ROLE_LABELS_RU[currentRole]}
+            </span>
+          )}
         </div>
-        {!isOwner && (
+        {!canManageAccess && (
           <span className="text-[11px] text-[#6B6760] dark:text-[#9A9AA6]">
             {currentRole === 'viewer'
               ? 'Только просмотр и экспорт'
@@ -213,6 +237,12 @@ export const ShareProjectSection: React.FC<ShareProjectSectionProps> = ({
           </span>
         )}
       </div>
+
+      {isForeignAdminView && (
+        <div className="px-3 py-2 rounded-lg border border-[#C85A32]/30 bg-[#C85A32]/8 text-[11px] text-[#8A4A1C] dark:text-[#F0B482] leading-snug">
+          Режим администратора: вы можете изменять роли, управлять приглашениями и отзывать доступ у участников этого проекта.
+        </div>
+      )}
 
       {/* Owner: Unauthenticated Read-Only Published Snapshot */}
       {isOwner && (
@@ -388,7 +418,7 @@ export const ShareProjectSection: React.FC<ShareProjectSectionProps> = ({
         </div>
       )}
 
-      {isOwner && (
+      {canManageAccess && (
         <form
           onSubmit={(e) => void handleCreate(e)}
           className="p-3.5 rounded-xl bg-[#F4F2EC] dark:bg-[#1A1A21] border border-[#E4E0D6] dark:border-[#272732] space-y-3"
@@ -521,8 +551,8 @@ export const ShareProjectSection: React.FC<ShareProjectSectionProps> = ({
         </form>
       )}
 
-      {/* Owner's Active Invites List */}
-      {isOwner && (
+      {/* Owner / Admin Active Invites List */}
+      {canManageAccess && (
         <div className="space-y-2">
           <div className="flex items-center justify-between text-xs font-medium text-[#4A4741] dark:text-[#C5C5CE]">
             <span>Ключи и приглашения ({invites.length})</span>
@@ -748,13 +778,16 @@ export const ShareProjectSection: React.FC<ShareProjectSectionProps> = ({
           <span>Участники ({collaborators.length})</span>
         </div>
         <div className="space-y-1.5">
-          {collaborators.map((m) => {
+          {sortedCollaborators.map((m) => {
             const isSelf = m.uid === currentUid;
-            const canManageThisMember = isOwner && m.role !== 'owner' && !isSelf;
+            const isMemberBusy = busyMemberUid === m.uid;
+            const isConfirmingRemove = confirmRemoveUid === m.uid;
+            const canManageThisMember = canManageAccess && m.role !== 'owner' && !isSelf;
+            const roleLabel = m.role === 'owner' ? 'Создатель' : ROLE_LABELS_RU[m.role];
             return (
               <div
                 key={m.uid}
-                className="flex items-center justify-between gap-2 text-xs py-1.5 border-b border-[#EFECE5] dark:border-[#1E1E25] last:border-none"
+                className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 text-xs py-1.5 border-b border-[#EFECE5] dark:border-[#1E1E25] last:border-none"
               >
                 <div className="flex items-center gap-2 min-w-0">
                   <span
@@ -772,27 +805,33 @@ export const ShareProjectSection: React.FC<ShareProjectSectionProps> = ({
                   )}
                   {!canManageThisMember && (
                     <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 ${ROLE_BADGE_STYLE[m.role]}`}>
-                      {ROLE_LABELS_RU[m.role]}
+                      {roleLabel}
                     </span>
                   )}
                 </div>
 
-                <div className="flex items-center gap-1.5 shrink-0">
+                <div className="flex items-center gap-1.5 shrink-0 ml-auto">
                   {canManageThisMember && (
                     <>
                       <select
                         value={m.role}
+                        disabled={isMemberBusy}
                         aria-label={`Роль участника ${m.displayName}`}
                         onChange={async (e) => {
                           const nextRole = e.target.value as ShareableRole;
+                          if (nextRole === m.role) return;
+                          setBusyMemberUid(m.uid);
+                          setConfirmRemoveUid(null);
                           try {
                             await onChangeMemberRole(m.uid, nextRole);
                             onNotify(`Роль участника ${m.displayName}: ${ROLE_LABELS_RU[nextRole]}.`);
                           } catch {
                             onError('Не удалось сменить роль участника.');
+                          } finally {
+                            setBusyMemberUid(null);
                           }
                         }}
-                        className="px-1.5 py-0.5 text-[11px] rounded border border-[#DDD9CE] dark:border-[#2D2D38] bg-[#FAF9F6] dark:bg-[#1A1A20]"
+                        className="px-1.5 py-0.5 text-[11px] rounded border border-[#DDD9CE] dark:border-[#2D2D38] bg-[#FAF9F6] dark:bg-[#1A1A20] disabled:opacity-50"
                       >
                         {SHAREABLE_ROLES.map((r) => (
                           <option key={r} value={r}>
@@ -800,22 +839,48 @@ export const ShareProjectSection: React.FC<ShareProjectSectionProps> = ({
                           </option>
                         ))}
                       </select>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          try {
-                            await onRemoveMember(m.uid);
-                            onNotify(`Доступ для ${m.displayName} отозван.`);
-                          } catch {
-                            onError('Не удалось отозвать доступ.');
-                          }
-                        }}
-                        title="Отозвать доступ"
-                        aria-label={`Отозвать доступ для ${m.displayName}`}
-                        className="p-1 rounded text-[#6B6760] hover:text-[#C43E2F] cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      {isConfirmingRemove ? (
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={isMemberBusy}
+                            onClick={async () => {
+                              setBusyMemberUid(m.uid);
+                              try {
+                                await onRemoveMember(m.uid);
+                                setConfirmRemoveUid(null);
+                                onNotify(`Доступ для ${m.displayName} отозван.`);
+                              } catch {
+                                onError('Не удалось отозвать доступ.');
+                              } finally {
+                                setBusyMemberUid(null);
+                              }
+                            }}
+                            className="px-2 py-0.5 text-[11px] font-medium rounded bg-[#C43E2F] text-white hover:bg-[#A83326] disabled:opacity-50 cursor-pointer"
+                          >
+                            Отозвать
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isMemberBusy}
+                            onClick={() => setConfirmRemoveUid(null)}
+                            className="px-1.5 py-0.5 text-[11px] rounded border border-[#DDD9CE] dark:border-[#2D2D38] cursor-pointer"
+                          >
+                            Отмена
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={isMemberBusy}
+                          onClick={() => setConfirmRemoveUid(m.uid)}
+                          title="Отозвать доступ"
+                          aria-label={`Отозвать доступ для ${m.displayName}`}
+                          className="p-1 rounded text-[#6B6760] hover:text-[#C43E2F] disabled:opacity-50 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                     </>
                   )}
                   <span className="text-[11px] font-mono-tabular text-[#6B6760] dark:text-[#9A9AA6]">
@@ -826,7 +891,7 @@ export const ShareProjectSection: React.FC<ShareProjectSectionProps> = ({
             );
           })}
         </div>
-        {isOwner && collaborators.some((m) => m.role !== 'owner') && (
+        {canManageAccess && collaborators.some((m) => m.role !== 'owner') && (
           <p className="text-[11px] text-[#6B6760] dark:text-[#8E8E98] leading-snug">
             Отзыв доступа сразу блокирует облачные правки и новые загрузки, но не стирает копию, уже сохранённую в офлайн-кэше чужого браузера.
           </p>

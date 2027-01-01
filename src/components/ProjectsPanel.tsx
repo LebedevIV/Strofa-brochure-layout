@@ -12,6 +12,7 @@ import {
   FileText,
   FolderOpen,
   History,
+  Info,
   Link2,
   Lock,
   LogIn,
@@ -33,10 +34,13 @@ import type {
 import { PAPER_FORMATS } from '../types/chapbook';
 import {
   formatManualCode,
+  formatProjectTitleWithCreator,
+  getProjectCreatorName,
   normalizeInviteKey,
   parseInviteFromUserInput,
   ROLE_LABELS_RU,
   ROLE_SHORT_DESCRIPTIONS_RU,
+  summarizeCollaboratorRoles,
   type InviteKind,
   type InvitePreview,
   type ProjectInvite,
@@ -947,19 +951,193 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
         {/* Current Project Cloud & Collaboration Section */}
         <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <div className="p-5 rounded-xl border border-[#DDD9CE] dark:border-[#24242C] bg-white dark:bg-[#131317] space-y-4">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <div className="text-xs text-[#6B6760] dark:text-[#8E8E98]">Текущий открытый проект</div>
-                <h2 className="font-editorial text-xl font-semibold mt-0.5">
-                  {currentProject.title}
-                </h2>
-                <div className="text-xs text-[#6B6760] dark:text-[#9A9AA6] mt-1 font-mono-tabular">
-                  {currentProject.author || 'Без автора'} · {currentProject.settings.sheetCount} лист. ({currentProject.pages.length} стр.) ·{' '}
-                  {currentProject.isCloud ? 'В облаке' : 'Локальный черновик'}
-                </div>
-              </div>
-              <Cloud className={`w-5 h-5 shrink-0 ${currentProject.isCloud ? 'text-[#2E7D6B]' : 'text-[#8E8E98]'}`} />
-            </div>
+            {(() => {
+              const currentSummary = cloudProjects.find((p) => p.id === currentProject.id);
+              const ownerMember = collaborators.find((m) => m.role === 'owner');
+              const currentOwnerName = getProjectCreatorName(
+                currentProject.ownerName || currentSummary?.ownerName,
+                ownerMember?.displayName
+              );
+              const currentFormatName =
+                PAPER_FORMATS.find((f) => f.id === currentProject.settings.formatId)?.shortLabel ||
+                'Свой';
+              const roleSummary = summarizeCollaboratorRoles(collaborators.map((m) => m.role));
+              const updatedAtLabel =
+                currentProject.updatedAtMs > 0
+                  ? new Date(currentProject.updatedAtMs).toLocaleString('ru-RU', {
+                      day: '2-digit',
+                      month: '2-digit',
+                      year: 'numeric',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })
+                  : '—';
+              const canSeeOwnerUid =
+                Boolean(currentProject.isCloud && currentProject.ownerId) &&
+                (currentCloudRole === 'owner' || Boolean(cloudAccess?.isAdmin));
+
+              const copyInfoValue = async (val: string, label: string) => {
+                try {
+                  await navigator.clipboard.writeText(val);
+                  setFeedback(`${label} скопирован в буфер обмена.`);
+                } catch {
+                  setFeedback(`${label}: ${val}`);
+                }
+              };
+
+              return (
+                <>
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs text-[#6B6760] dark:text-[#8E8E98]">
+                        Текущий открытый проект
+                      </div>
+                      <h2
+                        className="font-editorial text-xl font-semibold mt-0.5 flex items-baseline gap-x-1.5 flex-wrap min-w-0"
+                        title={formatProjectTitleWithCreator(
+                          currentProject.title,
+                          currentProject.isCloud ? currentOwnerName : undefined
+                        )}
+                      >
+                        <span className="truncate max-w-full">{currentProject.title}</span>
+                        {currentProject.isCloud && currentOwnerName && (
+                          <span className="font-sans text-sm font-normal text-[#6B6760] dark:text-[#9A9AA6] truncate max-w-full">
+                            ({currentOwnerName})
+                          </span>
+                        )}
+                      </h2>
+                      <div className="text-xs text-[#6B6760] dark:text-[#9A9AA6] mt-1 font-mono-tabular">
+                        {currentProject.author || 'Без автора'} · {currentFormatName} ·{' '}
+                        {currentProject.settings.sheetCount} лист. ({currentProject.pages.length} стр.) ·{' '}
+                        {currentProject.isCloud ? 'В облаке' : 'Локальный черновик'}
+                      </div>
+                    </div>
+                    <Cloud
+                      className={`w-5 h-5 shrink-0 ${
+                        currentProject.isCloud ? 'text-[#2E7D6B]' : 'text-[#8E8E98]'
+                      }`}
+                    />
+                  </div>
+
+                  {/* Full Project Info Summary Block */}
+                  <div className="p-3.5 rounded-xl border border-[#E6E3DA] dark:border-[#23232C] bg-[#FAF9F6] dark:bg-[#17171D] space-y-2.5 text-xs">
+                    <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[#6B6760] dark:text-[#9494A0]">
+                      <Info className="w-3.5 h-3.5 text-[#C85A32] shrink-0" />
+                      <span>Информация о проекте</span>
+                    </div>
+
+                    <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2">
+                      <div className="min-w-0">
+                        <dt className="text-[11px] text-[#6B6760] dark:text-[#8E8E98]">Создатель</dt>
+                        <dd className="font-medium text-[#171717] dark:text-[#EDEDEA] flex items-center gap-1.5 flex-wrap">
+                          <span className="truncate">
+                            {currentProject.isCloud
+                              ? currentOwnerName || 'Не указан'
+                              : user?.displayName || 'Вы (локально)'}
+                          </span>
+                          {canSeeOwnerUid && currentProject.ownerId && (
+                            <button
+                              type="button"
+                              onClick={() => void copyInfoValue(currentProject.ownerId, 'UID создателя')}
+                              title={`Скопировать UID создателя: ${currentProject.ownerId}`}
+                              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-black/5 dark:bg-white/8 text-[10px] font-mono-tabular text-[#5C5952] dark:text-[#B4B4C0] hover:text-[#C85A32] cursor-pointer"
+                            >
+                              <Copy className="w-2.5 h-2.5" />
+                              <span>UID</span>
+                            </button>
+                          )}
+                        </dd>
+                      </div>
+
+                      <div className="min-w-0">
+                        <dt className="text-[11px] text-[#6B6760] dark:text-[#8E8E98]">Автор книги</dt>
+                        <dd className="font-medium text-[#171717] dark:text-[#EDEDEA] truncate">
+                          {currentProject.author || 'Не указан'}
+                        </dd>
+                      </div>
+
+                      <div className="min-w-0">
+                        <dt className="text-[11px] text-[#6B6760] dark:text-[#8E8E98]">Формат и объём</dt>
+                        <dd className="font-mono-tabular text-[#171717] dark:text-[#EDEDEA]">
+                          {currentFormatName} · {currentProject.settings.sheetCount} лист. ·{' '}
+                          {currentProject.pages.length} стр.
+                        </dd>
+                      </div>
+
+                      <div className="min-w-0">
+                        <dt className="text-[11px] text-[#6B6760] dark:text-[#8E8E98]">Хранение</dt>
+                        <dd className="text-[#171717] dark:text-[#EDEDEA] truncate">
+                          {currentProject.isCloud ? `В облаке · ${syncStatus}` : 'Локальный черновик'}
+                        </dd>
+                      </div>
+
+                      {currentProject.isCloud && (
+                        <div className="min-w-0">
+                          <dt className="text-[11px] text-[#6B6760] dark:text-[#8E8E98]">ID проекта</dt>
+                          <dd className="flex items-center gap-1.5 min-w-0">
+                            <span className="font-mono-tabular text-[11px] text-[#4A4741] dark:text-[#C8C8D2] truncate">
+                              {currentProject.id}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => void copyInfoValue(currentProject.id, 'ID проекта')}
+                              aria-label="Скопировать ID проекта"
+                              title="Скопировать ID проекта"
+                              className="p-0.5 rounded text-[#6B6760] hover:text-[#C85A32] cursor-pointer shrink-0"
+                            >
+                              <Copy className="w-3 h-3" />
+                            </button>
+                          </dd>
+                        </div>
+                      )}
+
+                      <div className="min-w-0">
+                        <dt className="text-[11px] text-[#6B6760] dark:text-[#8E8E98]">Обновлён</dt>
+                        <dd className="font-mono-tabular text-[#171717] dark:text-[#EDEDEA]">
+                          {updatedAtLabel}
+                        </dd>
+                      </div>
+
+                      {currentProject.isCloud && (
+                        <div className="min-w-0 sm:col-span-2">
+                          <dt className="text-[11px] text-[#6B6760] dark:text-[#8E8E98]">
+                            Публичный снимок (#view)
+                          </dt>
+                          <dd className="text-[#171717] dark:text-[#EDEDEA]">
+                            {publishedView
+                              ? `Опубликован · ${new Date(publishedView.updatedAtMs).toLocaleString('ru-RU', {
+                                  day: '2-digit',
+                                  month: '2-digit',
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                })}`
+                              : 'Не опубликован'}
+                          </dd>
+                        </div>
+                      )}
+
+                      {currentProject.isCloud && collaborators.length > 0 && (
+                        <div className="min-w-0 sm:col-span-2 pt-1.5 border-t border-[#ECE9DF] dark:border-[#24242E]">
+                          <dt className="text-[11px] text-[#6B6760] dark:text-[#8E8E98] mb-1">
+                            Участники и роли ({collaborators.length})
+                          </dt>
+                          <dd className="flex flex-wrap gap-1.5">
+                            {roleSummary.map((item) => (
+                              <span
+                                key={item.role}
+                                className="px-2 py-0.5 rounded-md text-[11px] bg-black/5 dark:bg-white/8 text-[#3F3C36] dark:text-[#D4D4DE] font-mono-tabular"
+                              >
+                                {item.role === 'owner' ? 'Создатель' : item.label}: {item.count}
+                              </span>
+                            ))}
+                          </dd>
+                        </div>
+                      )}
+                    </dl>
+                  </div>
+                </>
+              );
+            })()}
 
             {!currentProject.isCloud ? (
               <div className="space-y-3 pt-2 border-t border-[#E6E3DA] dark:border-[#222228]">
@@ -1041,6 +1219,9 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
                   projectId={currentProject.id}
                   currentRole={currentCloudRole}
                   currentUid={user?.uid || null}
+                  isAdmin={Boolean(cloudAccess?.isAdmin)}
+                  ownerId={currentProject.ownerId}
+                  ownerName={currentProject.ownerName}
                   invites={projectInvites}
                   loadingInvites={loadingInvites}
                   collaborators={collaborators}
@@ -1307,11 +1488,21 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
                     }`}
                   >
                     <div className="space-y-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <h3 className="font-editorial text-lg font-semibold truncate">
-                          {item.title}
+                      <div className="flex items-start justify-between gap-2">
+                        <h3
+                          className="min-w-0 flex items-baseline gap-x-1.5 overflow-hidden"
+                          title={formatProjectTitleWithCreator(item.title, item.ownerName)}
+                        >
+                          <span className="font-editorial text-lg font-semibold truncate">
+                            {item.title}
+                          </span>
+                          {item.ownerName && (
+                            <span className="shrink-0 max-w-[45%] truncate text-xs font-normal text-[#6B6760] dark:text-[#9A9AA6]">
+                              ({item.ownerName})
+                            </span>
+                          )}
                         </h3>
-                        <span className="text-[11px] text-[#6B6760] dark:text-[#8E8E98] shrink-0">
+                        <span className="text-[11px] text-[#6B6760] dark:text-[#8E8E98] shrink-0 pt-1">
                           {item.isAdminView ? 'Админ' : ROLE_LABELS_RU[item.role]}
                         </span>
                       </div>
@@ -1320,7 +1511,7 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
                       </div>
                       {item.isAdminView && item.ownerName && (
                         <div className="text-[11px] text-[#8A4A1C] dark:text-[#F0B482] truncate">
-                          Владелец: {item.ownerName}
+                          Чужой проект · создатель: {item.ownerName}
                         </div>
                       )}
                     </div>

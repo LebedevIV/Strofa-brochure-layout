@@ -310,3 +310,47 @@ export function computeExpiresAtMs(preset: InviteTtlPreset, nowMs: number = Date
       return null;
   }
 }
+
+export function getProjectCreatorName(
+  ownerName?: string | null,
+  ownerMemberName?: string | null
+): string {
+  const primary = String(ownerName || '').trim();
+  if (primary) return primary;
+  const fallback = String(ownerMemberName || '').trim();
+  return fallback;
+}
+
+export function formatProjectTitleWithCreator(
+  title: string,
+  ownerName?: string | null
+): string {
+  const cleanTitle = String(title || '').trim();
+  const cleanOwner = String(ownerName || '').trim();
+  if (!cleanOwner) return cleanTitle;
+  if (!cleanTitle) return `(${cleanOwner})`;
+  return `${cleanTitle} (${cleanOwner})`;
+}
+
+const ROLE_SUMMARY_ORDER: readonly CollaboratorRole[] = ['owner', 'typesetter', 'editor', 'viewer'];
+
+export function summarizeCollaboratorRoles(
+  roles: CollaboratorRole[]
+): Array<{ role: CollaboratorRole; label: string; count: number }> {
+  const counts: Record<CollaboratorRole, number> = {
+    owner: 0,
+    typesetter: 0,
+    editor: 0,
+    viewer: 0,
+  };
+  for (const r of roles) {
+    if (isValidCollaboratorRole(r)) {
+      counts[r] += 1;
+    }
+  }
+  return ROLE_SUMMARY_ORDER.filter((role) => counts[role] > 0).map((role) => ({
+    role,
+    label: ROLE_LABELS_RU[role],
+    count: counts[role],
+  }));
+}
