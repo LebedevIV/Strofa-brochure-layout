@@ -28,13 +28,30 @@ Use this skill for runtime, dev-server, CI/CD, PWA, quota-persistence, and build
 3. Even when `server.ts` passes `hmr: false, ws: false`, Vite 8's bundled `/@vite/client` can still log a failed connection attempt to port `24678` in development mode.
 
 ### Rules & Fix
-- **Keep `server.ts` middleware config clean**:
+- **Keep `server.ts` middleware config clean and neutralize the dead WS transport in `/@vite/client` (dev-only)**:
   ```ts
   const vite = await createViteServer({
     server: { middlewareMode: true, hmr: false, ws: false },
     appType: 'spa',
   });
+  // Before app.use(vite.middlewares):
+  app.get('/@vite/client', async (_req, res, next) => {
+    const result = await vite.transformRequest('/@vite/client');
+    if (!result?.code) { next(); return; }
+    const patched = result.code
+      .replace(
+        'transport.connect(createHMRHandler(handleMessage));',
+        '/* [strofa] HMR WebSocket disabled in middlewareMode */'
+      )
+      .replace('wsTransport.send(data);', '/* [strofa] HMR WebSocket send disabled */')
+      .replace(
+        'else throw new SendBeforeConnectError("send was called before connect");',
+        'else return;'
+      );
+    res.setHeader('Cache-Control', 'no-store').type('application/javascript').send(patched);
+  });
   ```
+  - This eliminates both `WebSocket closed without opened.` and `SendBeforeConnectError` (from `@vite-plugin-pwa`'s dev SW registration).
 - **Do NOT strip `<script type="module" src="/@vite/client"></script>` in dev middleware**: Vite relies on `/@vite/client` exports (`updateStyle`, `removeStyle`) to apply CSS modules and Tailwind styles in development.
 - **Do NOT modify the `DISABLE_HMR` guard in `vite.config.ts`**: it prevents file-watching flicker during automated edits.
 - **Production impact**: None. `dist/`, `docs/index.html`, and `public/strofa-standalone.html` never include `/@vite/client`.

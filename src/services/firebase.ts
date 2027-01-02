@@ -203,6 +203,9 @@ export const db: Firestore = app
   : (null as unknown as Firestore);
 export const auth: Auth = app ? getAuth(app) : (null as unknown as Auth);
 const googleProvider = app ? new GoogleAuthProvider() : null;
+if (googleProvider) {
+  googleProvider.setCustomParameters({ prompt: 'select_account' });
+}
 
 export function subscribeToAuthState(callback: (user: User | null) => void): () => void {
   if (!app || !auth) {

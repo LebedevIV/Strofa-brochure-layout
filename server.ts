@@ -604,6 +604,34 @@ async function createApp() {
       },
       appType: 'spa',
     });
+    // Vite 8 still executes transport.connect(...) unconditionally in /@vite/client
+    // even when hmr: false and ws: false. Neutralize only the dead WS transport calls
+    // while keeping /@vite/client intact for CSS style updates (updateStyle/removeStyle).
+    app.get('/@vite/client', async (_req, res, next) => {
+      try {
+        const result = await vite.transformRequest('/@vite/client');
+        if (!result?.code) {
+          next();
+          return;
+        }
+        const patched = result.code
+          .replace(
+            'transport.connect(createHMRHandler(handleMessage));',
+            '/* [strofa] HMR WebSocket disabled in middlewareMode */'
+          )
+          .replace('wsTransport.send(data);', '/* [strofa] HMR WebSocket send disabled */')
+          .replace(
+            'else throw new SendBeforeConnectError("send was called before connect");',
+            'else return;'
+          );
+        res
+          .setHeader('Cache-Control', 'no-store')
+          .type('application/javascript')
+          .send(patched);
+      } catch (err) {
+        next(err);
+      }
+    });
     app.use(vite.middlewares);
   }
 
