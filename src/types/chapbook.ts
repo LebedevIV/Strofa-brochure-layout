@@ -472,6 +472,7 @@ export interface CloudProjectSummary {
   role: CollaboratorRole;
   isShared: boolean;
   shareCode?: string;
+  createdAtMs?: number;
   updatedAtMs: number;
   ownerId?: string;
   ownerName?: string;

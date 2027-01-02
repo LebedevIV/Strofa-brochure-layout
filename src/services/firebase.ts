@@ -754,6 +754,7 @@ export async function listUserCloudProjects(
           ownerId,
           ownerName: String(d.ownerName || ''),
           ...(ownerId !== uid ? { isAdminView: true } : {}),
+          createdAtMs: toMillis(d.createdAt),
           updatedAtMs: toMillis(d.updatedAt),
         });
       });
@@ -783,6 +784,7 @@ export async function listUserCloudProjects(
         isShared: Boolean(d.isShared),
         ownerId: String(d.ownerId || uid),
         ownerName: String(d.ownerName || ''),
+        createdAtMs: toMillis(d.createdAt),
         updatedAtMs: toMillis(d.updatedAt),
       });
     });
@@ -817,6 +819,7 @@ export async function listUserCloudProjects(
             isShared: Boolean(d.isShared),
             ownerId: String(d.ownerId || ''),
             ownerName: String(d.ownerName || ''),
+            createdAtMs: toMillis(d.createdAt),
             updatedAtMs: toMillis(d.updatedAt),
           });
         }

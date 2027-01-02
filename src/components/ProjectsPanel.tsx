@@ -1035,9 +1035,9 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
                 PAPER_FORMATS.find((f) => f.id === currentProject.settings.formatId)?.shortLabel ||
                 'Свой';
               const roleSummary = summarizeCollaboratorRoles(collaborators.map((m) => m.role));
-              const updatedAtLabel =
-                currentProject.updatedAtMs > 0
-                  ? new Date(currentProject.updatedAtMs).toLocaleString('ru-RU', {
+              const formatDateTime = (ms?: number) =>
+                ms && ms > 0
+                  ? new Date(ms).toLocaleString('ru-RU', {
                       day: '2-digit',
                       month: '2-digit',
                       year: 'numeric',
@@ -1045,6 +1045,8 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
                       minute: '2-digit',
                     })
                   : '—';
+              const createdAtLabel = formatDateTime(currentSummary?.createdAtMs);
+              const updatedAtLabel = formatDateTime(currentProject.updatedAtMs);
               const canSeeOwnerUid =
                 Boolean(currentProject.isCloud && currentProject.ownerId) &&
                 (currentCloudRole === 'owner' || Boolean(cloudAccess?.isAdmin));
@@ -1164,8 +1166,17 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
                         </div>
                       )}
 
+                      {currentProject.isCloud && currentSummary?.createdAtMs ? (
+                        <div className="min-w-0">
+                          <dt className="text-[11px] text-[#6B6760] dark:text-[#8E8E98]">Создан</dt>
+                          <dd className="font-mono-tabular text-[#171717] dark:text-[#EDEDEA]">
+                            {createdAtLabel}
+                          </dd>
+                        </div>
+                      ) : null}
+
                       <div className="min-w-0">
-                        <dt className="text-[11px] text-[#6B6760] dark:text-[#8E8E98]">Обновлён</dt>
+                        <dt className="text-[11px] text-[#6B6760] dark:text-[#8E8E98]">Изменён</dt>
                         <dd className="font-mono-tabular text-[#171717] dark:text-[#EDEDEA]">
                           {updatedAtLabel}
                         </dd>
@@ -1582,6 +1593,36 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
                       <div className="text-xs text-[#6B6760] dark:text-[#9A9AA6] font-mono-tabular">
                         {formatName} · {item.sheetCount} лист. ({item.sheetCount * 4} стр.)
                       </div>
+                      <dl className="pt-1 space-y-0.5 text-[11px] text-[#6B6760] dark:text-[#8E8E98] font-mono-tabular">
+                        <div className="flex items-center justify-between gap-2">
+                          <dt className="font-sans">Создан</dt>
+                          <dd className="text-[#4A4741] dark:text-[#C8C8D2]">
+                            {item.createdAtMs && item.createdAtMs > 0
+                              ? new Date(item.createdAtMs).toLocaleString('ru-RU', {
+                                  day: '2-digit',
+                                  month: '2-digit',
+                                  year: 'numeric',
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                })
+                              : '—'}
+                          </dd>
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <dt className="font-sans">Изменён</dt>
+                          <dd className="text-[#4A4741] dark:text-[#C8C8D2]">
+                            {item.updatedAtMs > 0
+                              ? new Date(item.updatedAtMs).toLocaleString('ru-RU', {
+                                  day: '2-digit',
+                                  month: '2-digit',
+                                  year: 'numeric',
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                })
+                              : '—'}
+                          </dd>
+                        </div>
+                      </dl>
                       {item.isAdminView && item.ownerName && (
                         <div className="text-[11px] text-[#8A4A1C] dark:text-[#F0B482] truncate">
                           Чужой проект · создатель: {item.ownerName}
