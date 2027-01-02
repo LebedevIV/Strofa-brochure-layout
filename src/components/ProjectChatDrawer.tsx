@@ -1,25 +1,34 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
+  Check,
+  ChevronDown,
+  ChevronUp,
   MessageSquare,
   Send,
   ShieldCheck,
   Trash2,
+  Users,
   X,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
+import type { CollaboratorPresence } from '../types/chapbook';
 import {
   deleteProjectMessage,
   sendProjectMessage,
   subscribeToProjectMessages,
 } from '../services/firebase';
 import { formatCloudSaveError } from '../utils/accessControl';
+import { ROLE_LABELS_RU } from '../utils/collabRoles';
 import {
   canDeleteChatMessage,
   formatChatRoleLabel,
   formatChatTimestamp,
+  formatRecipientNames,
+  isMessageAddressedToUser,
   MAX_CHAT_HISTORY,
   MAX_CHAT_MESSAGE_LENGTH,
+  MAX_CHAT_RECIPIENTS,
   type ChatAuthorRole,
   type ProjectChatMessage,
 } from '../utils/projectChat';
@@ -30,6 +39,7 @@ export interface ProjectChatDrawerProps {
   projectId: string | null;
   projectTitle: string;
   user: User | null;
+  collaborators?: CollaboratorPresence[];
   authorRole: ChatAuthorRole;
   isAdmin: boolean;
   isOwner: boolean;
@@ -44,6 +54,7 @@ export const ProjectChatDrawer: React.FC<ProjectChatDrawerProps> = ({
   projectId,
   projectTitle,
   user,
+  collaborators = [],
   authorRole,
   isAdmin,
   isOwner,
@@ -56,6 +67,9 @@ export const ProjectChatDrawer: React.FC<ProjectChatDrawerProps> = ({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [attachPageRef, setAttachPageRef] = useState(false);
+  const [selectedRecipients, setSelectedRecipients] = useState<string[]>([]);
+  const [recipientPickerOpen, setRecipientPickerOpen] = useState(false);
+  const [messageFilter, setMessageFilter] = useState<'all' | 'for-me'>('all');
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -65,6 +79,32 @@ export const ProjectChatDrawer: React.FC<ProjectChatDrawerProps> = ({
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const prevCountRef = useRef<number>(0);
 
+  const otherParticipants = useMemo(() => {
+    const uid = user?.uid ?? null;
+    const seen = new Set<string>();
+    const list: CollaboratorPresence[] = [];
+    for (const member of collaborators) {
+      if (!member.uid || member.uid === uid || seen.has(member.uid)) continue;
+      seen.add(member.uid);
+      list.push(member);
+    }
+    return list.sort((a, b) => {
+      if (a.role === 'owner' && b.role !== 'owner') return -1;
+      if (b.role === 'owner' && a.role !== 'owner') return 1;
+      return (a.displayName || '').localeCompare(b.displayName || '', 'ru');
+    });
+  }, [collaborators, user?.uid]);
+
+  // Drop selected recipients who left the project.
+  useEffect(() => {
+    if (selectedRecipients.length === 0) return;
+    const validIds = new Set(otherParticipants.map((p) => p.uid));
+    setSelectedRecipients((prev) => {
+      const next = prev.filter((id) => validIds.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [otherParticipants, selectedRecipients.length]);
+
   // Subscribe only while the drawer is open to keep Firestore read quota low.
   useEffect(() => {
     if (!open || !projectId || !user) {
@@ -72,6 +112,7 @@ export const ProjectChatDrawer: React.FC<ProjectChatDrawerProps> = ({
       setLoadError(null);
       setLoading(false);
       setConfirmDeleteId(null);
+      setRecipientPickerOpen(false);
       prevCountRef.current = 0;
       return;
     }
@@ -87,9 +128,7 @@ export const ProjectChatDrawer: React.FC<ProjectChatDrawerProps> = ({
       },
       (err) => {
         setLoading(false);
-        setLoadError(
-          formatCloudSaveError(err, { isAdmin })
-        );
+        setLoadError(formatCloudSaveError(err, { isAdmin }));
       }
     );
 
@@ -98,26 +137,44 @@ export const ProjectChatDrawer: React.FC<ProjectChatDrawerProps> = ({
     };
   }, [open, projectId, user, isAdmin]);
 
+  const forMeCount = useMemo(
+    () => messages.filter((m) => isMessageAddressedToUser(m, user?.uid)).length,
+    [messages, user?.uid]
+  );
+
+  const visibleMessages = useMemo(() => {
+    if (messageFilter === 'for-me') {
+      return messages.filter((m) => isMessageAddressedToUser(m, user?.uid));
+    }
+    return messages;
+  }, [messages, messageFilter, user?.uid]);
+
   // Auto-scroll to bottom when opening or receiving new messages.
   useEffect(() => {
     if (!open) return;
-    if (messages.length > 0 && messages.length !== prevCountRef.current) {
-      listEndRef.current?.scrollIntoView({ behavior: prevCountRef.current === 0 ? 'auto' : 'smooth' });
+    if (visibleMessages.length > 0 && visibleMessages.length !== prevCountRef.current) {
+      listEndRef.current?.scrollIntoView({
+        behavior: prevCountRef.current === 0 ? 'auto' : 'smooth',
+      });
     }
-    prevCountRef.current = messages.length;
-  }, [open, messages.length]);
+    prevCountRef.current = visibleMessages.length;
+  }, [open, visibleMessages.length]);
 
   useEffect(() => {
     if (!open) return;
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
-        onClose();
+        if (recipientPickerOpen) {
+          setRecipientPickerOpen(false);
+        } else {
+          onClose();
+        }
       }
     };
     document.addEventListener('keydown', handleKey);
     return () => document.removeEventListener('keydown', handleKey);
-  }, [open, onClose]);
+  }, [open, onClose, recipientPickerOpen]);
 
   useEffect(() => {
     if (open) {
@@ -126,6 +183,23 @@ export const ProjectChatDrawer: React.FC<ProjectChatDrawerProps> = ({
   }, [open]);
 
   if (!open) return null;
+
+  const toggleRecipient = (uid: string) => {
+    setSelectedRecipients((prev) => {
+      if (prev.includes(uid)) {
+        return prev.filter((id) => id !== uid);
+      }
+      if (prev.length >= MAX_CHAT_RECIPIENTS) return prev;
+      return [...prev, uid];
+    });
+  };
+
+  const selectedNamesLabel = (() => {
+    if (selectedRecipients.length === 0) return 'Всем';
+    const names = formatRecipientNames(selectedRecipients, otherParticipants, user?.uid);
+    if (names.length <= 2) return names.join(', ');
+    return `${names[0]}, ${names[1]} +${names.length - 2}`;
+  })();
 
   const handleSend = async (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -142,10 +216,12 @@ export const ProjectChatDrawer: React.FC<ProjectChatDrawerProps> = ({
         authorRole,
         isAdminAuthor: isAdmin,
         pageRef: attachPageRef ? activePageNumber : undefined,
+        recipientUids: selectedRecipients.length > 0 ? selectedRecipients : undefined,
         maxPages: totalPages,
       });
       setDraft('');
       setAttachPageRef(false);
+      setRecipientPickerOpen(false);
     } catch (err) {
       setSendError(formatCloudSaveError(err, { isAdmin }));
     } finally {
@@ -192,6 +268,11 @@ export const ProjectChatDrawer: React.FC<ProjectChatDrawerProps> = ({
             <div className="flex items-center gap-2 text-sm font-semibold text-[#171717] dark:text-[#F4F4F2]">
               <MessageSquare className="w-4 h-4 text-[#C85A32] shrink-0" />
               <span>Чат проекта</span>
+              {collaborators.length > 1 && (
+                <span className="text-[11px] font-normal font-mono-tabular text-[#6B6760] dark:text-[#9696A2]">
+                  · {collaborators.length} уч.
+                </span>
+              )}
             </div>
             <p className="text-[11px] text-[#6B6760] dark:text-[#9696A2] truncate mt-0.5">
               {projectTitle || 'Без названия'}
@@ -207,6 +288,39 @@ export const ProjectChatDrawer: React.FC<ProjectChatDrawerProps> = ({
           </button>
         </div>
 
+        {/* Subtle filter bar when there are addressed messages or multiple collaborators */}
+        {(otherParticipants.length > 0 || forMeCount > 0) && (
+          <div className="px-4 py-2 border-b border-[#EAE6DC] dark:border-[#23232B] bg-[#F5F2EB]/70 dark:bg-[#14141A]/70 flex items-center justify-between gap-2 shrink-0">
+            <div className="inline-flex items-center rounded-lg border border-[#DDD9CE] dark:border-[#2A2A34] bg-white/80 dark:bg-[#1A1A22] p-0.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setMessageFilter('all')}
+                className={`px-2.5 py-0.5 rounded-md font-medium transition-colors cursor-pointer ${
+                  messageFilter === 'all'
+                    ? 'bg-[#C85A32] text-white'
+                    : 'text-[#6B6760] dark:text-[#9A9AA6] hover:text-[#171717] dark:hover:text-white'
+                }`}
+              >
+                Все
+              </button>
+              <button
+                type="button"
+                onClick={() => setMessageFilter('for-me')}
+                className={`px-2.5 py-0.5 rounded-md font-medium transition-colors cursor-pointer ${
+                  messageFilter === 'for-me'
+                    ? 'bg-[#C85A32] text-white'
+                    : 'text-[#6B6760] dark:text-[#9A9AA6] hover:text-[#171717] dark:hover:text-white'
+                }`}
+              >
+                Мне{forMeCount > 0 ? ` (${forMeCount})` : ''}
+              </button>
+            </div>
+            <span className="text-[10px] text-[#7A756B] dark:text-[#868694] truncate">
+              Виден всем участникам
+            </span>
+          </div>
+        )}
+
         {/* Message list */}
         <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3">
           {loading && messages.length === 0 && (
@@ -221,26 +335,36 @@ export const ProjectChatDrawer: React.FC<ProjectChatDrawerProps> = ({
             </div>
           )}
 
-          {!loading && !loadError && messages.length === 0 && (
+          {!loading && !loadError && visibleMessages.length === 0 && (
             <div className="py-10 text-center space-y-1.5 px-4">
               <MessageSquare className="w-6 h-6 text-[#C85A32]/50 mx-auto" />
               <p className="text-xs font-medium text-[#3D3A34] dark:text-[#D5D5DC]">
-                Сообщений пока нет
+                {messageFilter === 'for-me'
+                  ? 'Сообщений лично для вас пока нет'
+                  : 'Сообщений пока нет'}
               </p>
               <p className="text-[11px] text-[#6B6760] dark:text-[#9696A2] leading-relaxed">
-                Обсуждайте правки, вёрстку и подготовку к печати прямо здесь — переписка видна участникам проекта и администратору.
+                {messageFilter === 'for-me'
+                  ? 'Переключитесь на «Все», чтобы увидеть общую переписку по проекту.'
+                  : 'Обсуждайте правки, вёрстку и подготовку к печати прямо здесь — при нескольких участниках можно адресовать сообщение конкретным коллегам.'}
               </p>
             </div>
           )}
 
-          {messages.length >= MAX_CHAT_HISTORY && (
+          {messages.length >= MAX_CHAT_HISTORY && messageFilter === 'all' && (
             <div className="text-[10px] text-center text-[#8A857A] dark:text-[#787886] pb-1">
               Показаны последние {MAX_CHAT_HISTORY} сообщений
             </div>
           )}
 
-          {messages.map((msg) => {
+          {visibleMessages.map((msg) => {
             const isMine = user?.uid === msg.authorUid;
+            const addressedToMe = !isMine && isMessageAddressedToUser(msg, user?.uid);
+            const recipientNames = formatRecipientNames(
+              msg.recipientUids,
+              collaborators,
+              user?.uid
+            );
             const deletable = canDeleteChatMessage(msg, {
               uid: user?.uid ?? null,
               isOwner,
@@ -255,7 +379,9 @@ export const ProjectChatDrawer: React.FC<ProjectChatDrawerProps> = ({
                 className={`rounded-xl border px-3 py-2.5 text-xs space-y-1.5 ${
                   isMine
                     ? 'bg-white dark:bg-[#191922] border-[#C85A32]/30 ml-5'
-                    : 'bg-[#F3F0E8] dark:bg-[#15151C] border-[#E5E1D6] dark:border-[#24242E] mr-5'
+                    : addressedToMe
+                      ? 'bg-[#C85A32]/8 dark:bg-[#C85A32]/12 border-[#C85A32]/45 mr-5'
+                      : 'bg-[#F3F0E8] dark:bg-[#15151C] border-[#E5E1D6] dark:border-[#24242E] mr-5'
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
@@ -297,6 +423,19 @@ export const ProjectChatDrawer: React.FC<ProjectChatDrawerProps> = ({
                     )}
                   </div>
                 </div>
+
+                {recipientNames.length > 0 && (
+                  <div
+                    className={`text-[10px] font-medium truncate ${
+                      addressedToMe
+                        ? 'text-[#A63F1E] dark:text-[#F49A74]'
+                        : 'text-[#6B6760] dark:text-[#9696A2]'
+                    }`}
+                    title={`Адресовано: ${recipientNames.join(', ')}`}
+                  >
+                    → {recipientNames.join(', ')}
+                  </div>
+                )}
 
                 <p className="text-[#262420] dark:text-[#E6E6EC] whitespace-pre-wrap break-words leading-relaxed">
                   {msg.text}
@@ -357,6 +496,91 @@ export const ProjectChatDrawer: React.FC<ProjectChatDrawerProps> = ({
             </div>
           )}
 
+          {/* Recipient multi-select picker when other collaborators exist */}
+          {otherParticipants.length > 0 && (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => setRecipientPickerOpen((v) => !v)}
+                  aria-expanded={recipientPickerOpen}
+                  className={`inline-flex items-center gap-1.5 max-w-full rounded-lg border px-2.5 py-1 text-[11px] transition-colors cursor-pointer ${
+                    selectedRecipients.length > 0
+                      ? 'border-[#C85A32]/60 bg-[#C85A32]/10 text-[#A63F1E] dark:text-[#F49A74] font-medium'
+                      : 'border-[#DDD9CE] dark:border-[#2A2A34] bg-white/80 dark:bg-[#1A1A22] text-[#4E4A42] dark:text-[#B4B4C0] hover:border-[#C85A32]'
+                  }`}
+                >
+                  <Users className="w-3 h-3 shrink-0" />
+                  <span className="truncate">Кому: {selectedNamesLabel}</span>
+                  {recipientPickerOpen ? (
+                    <ChevronUp className="w-3 h-3 shrink-0" />
+                  ) : (
+                    <ChevronDown className="w-3 h-3 shrink-0" />
+                  )}
+                </button>
+                {selectedRecipients.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedRecipients([])}
+                    className="text-[11px] text-[#6B6760] dark:text-[#9696A2] hover:text-[#C85A32] cursor-pointer shrink-0"
+                  >
+                    Всем
+                  </button>
+                )}
+              </div>
+
+              {recipientPickerOpen && (
+                <div
+                  role="group"
+                  aria-label="Выбор адресатов сообщения"
+                  className="max-h-36 overflow-y-auto rounded-lg border border-[#DDD9CE] dark:border-[#2A2A34] bg-white dark:bg-[#0F0F15] p-1 space-y-0.5"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setSelectedRecipients([])}
+                    className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-md text-left text-[11px] transition-colors cursor-pointer ${
+                      selectedRecipients.length === 0
+                        ? 'bg-[#C85A32]/12 text-[#A63F1E] dark:text-[#F49A74] font-medium'
+                        : 'text-[#3D3A34] dark:text-[#D5D5DC] hover:bg-black/5 dark:hover:bg-white/5'
+                    }`}
+                  >
+                    <span>Всем участникам проекта</span>
+                    {selectedRecipients.length === 0 && <Check className="w-3.5 h-3.5 shrink-0" />}
+                  </button>
+                  {otherParticipants.map((member) => {
+                    const checked = selectedRecipients.includes(member.uid);
+                    return (
+                      <button
+                        key={member.uid}
+                        type="button"
+                        onClick={() => toggleRecipient(member.uid)}
+                        aria-pressed={checked}
+                        className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-md text-left text-[11px] transition-colors cursor-pointer ${
+                          checked
+                            ? 'bg-[#C85A32]/12 text-[#A63F1E] dark:text-[#F49A74] font-medium'
+                            : 'text-[#3D3A34] dark:text-[#D5D5DC] hover:bg-black/5 dark:hover:bg-white/5'
+                        }`}
+                      >
+                        <span className="flex items-center gap-1.5 min-w-0">
+                          <span
+                            aria-hidden="true"
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ backgroundColor: member.color }}
+                          />
+                          <span className="truncate">{member.displayName || 'Участник'}</span>
+                          <span className="text-[10px] text-[#7A756B] dark:text-[#868694] shrink-0">
+                            · {member.role === 'owner' ? 'Создатель' : ROLE_LABELS_RU[member.role]}
+                          </span>
+                        </span>
+                        {checked && <Check className="w-3.5 h-3.5 shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
           <textarea
             ref={inputRef}
             value={draft}
@@ -369,7 +593,11 @@ export const ProjectChatDrawer: React.FC<ProjectChatDrawerProps> = ({
             }}
             rows={2}
             maxLength={MAX_CHAT_MESSAGE_LENGTH}
-            placeholder="Напишите сообщение участникам…"
+            placeholder={
+              selectedRecipients.length > 0
+                ? `Сообщение для: ${selectedNamesLabel}…`
+                : 'Напишите сообщение участникам…'
+            }
             aria-label="Текст сообщения"
             className="w-full rounded-lg border border-[#DDD9CE] dark:border-[#2A2A34] bg-white dark:bg-[#0E0E13] px-3 py-2 text-xs text-[#171717] dark:text-[#F4F4F2] placeholder:text-[#8A857A] dark:placeholder:text-[#6E6E7C] focus:outline-none focus:border-[#C85A32] resize-none"
           />

@@ -4351,6 +4351,7 @@ function StudioApp() {
         projectId={activeCloudId}
         projectTitle={project.title}
         user={user}
+        collaborators={collaborators}
         authorRole={isVerifiedAdmin ? 'admin' : currentCloudRole}
         isAdmin={isVerifiedAdmin}
         isOwner={Boolean(user && project.ownerId === user.uid)}

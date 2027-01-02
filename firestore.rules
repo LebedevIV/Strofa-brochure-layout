@@ -408,7 +408,7 @@ service cloud.firestore {
           'id', 'authorUid', 'authorName', 'authorRole', 'isAdminAuthor', 'authorColor', 'text', 'createdAt'
         ])
         && data.keys().hasOnly([
-          'id', 'authorUid', 'authorName', 'authorRole', 'isAdminAuthor', 'authorColor', 'text', 'pageRef', 'createdAt'
+          'id', 'authorUid', 'authorName', 'authorRole', 'isAdminAuthor', 'authorColor', 'text', 'pageRef', 'recipientUids', 'createdAt'
         ])
         && isValidId(data.id)
         && data.id == messageId
@@ -420,6 +420,7 @@ service cloud.firestore {
         && isValidHexColor(data.authorColor)
         && data.text is string && data.text.size() >= 1 && data.text.size() <= 2000
         && (!('pageRef' in data) || (data.pageRef is int && data.pageRef >= 1 && data.pageRef <= 100))
+        && (!('recipientUids' in data) || (data.recipientUids is list && data.recipientUids.size() >= 1 && data.recipientUids.size() <= 20))
         && data.createdAt is timestamp;
     }
 

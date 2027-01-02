@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   BookPlus,
+  Camera,
   Check,
   Clock,
   Cloud,
@@ -19,6 +20,7 @@ import {
   LogOut,
   MessageSquare,
   Plus,
+  QrCode,
   RefreshCw,
   RotateCcw,
   Trash2,
@@ -54,6 +56,12 @@ import { triggerBlobDownload } from '../utils/pdfExporter';
 import { extractProjectFromPdfBytes } from '../utils/pdfProjectArchive';
 import { computeSnapshotDiff } from '../utils/snapshotDiff';
 import { isRunningStandaloneHtml } from '../utils/standaloneHtml';
+import {
+  decodeQrFromImageFile,
+  isLiveCameraSupported,
+  parseScannedQrInvite,
+} from '../utils/qrInviteScanner';
+import { QrScannerModal } from './QrScannerModal';
 import {
   formatCloudSaveError,
   type AllowedCreatorEntry,
@@ -216,7 +224,11 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
   const [confirmSignOutOpen, setConfirmSignOutOpen] = useState(false);
   const [clearLocalOnSignOut, setClearLocalOnSignOut] = useState(false);
   const [expandedSnapId, setExpandedSnapId] = useState<string | null>(null);
+  const [qrScannerOpen, setQrScannerOpen] = useState(false);
+  const [decodingQrFile, setDecodingQrFile] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const qrFileInputRef = useRef<HTMLInputElement | null>(null);
+  const liveCameraAvailable = isLiveCameraSupported();
 
   const isCreationRestricted =
     isCloudConfigured &&
@@ -373,6 +385,39 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
     }
     setJoinId(raw);
     setJoinPreview(null);
+  };
+
+  const applyScannedQrText = (rawText: string, sourceLabel: string) => {
+    const parsed = parseScannedQrInvite(rawText);
+    if (!parsed.ok) {
+      setErrorText(parsed.error);
+      return;
+    }
+    setJoinId(parsed.projectId);
+    setJoinCode(parsed.key);
+    setJoinPreview(null);
+    setErrorText(null);
+    setFeedback(`QR-код (${sourceLabel}) распознан — проверьте ключ и подключитесь.`);
+  };
+
+  const handleQrFileSelected = async (file: File | undefined) => {
+    if (!file || decodingQrFile) return;
+    setDecodingQrFile(true);
+    setErrorText(null);
+    try {
+      const decoded = await decodeQrFromImageFile(file);
+      if (!decoded) {
+        setErrorText(
+          'На изображении не удалось найти QR-код. Попробуйте более чёткий скриншот или фото без бликов.'
+        );
+        return;
+      }
+      applyScannedQrText(decoded, 'изображение');
+    } catch (err) {
+      setErrorText(err instanceof Error ? err.message : 'Не удалось прочитать QR-код с изображения.');
+    } finally {
+      setDecodingQrFile(false);
+    }
   };
 
   const handlePreviewInvite = async () => {
@@ -1436,6 +1481,42 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
                 />
               </div>
 
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  ref={qrFileInputRef}
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    void handleQrFileSelected(file);
+                  }}
+                />
+                <button
+                  type="button"
+                  disabled={decodingQrFile}
+                  onClick={() => qrFileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-[#DDD9CE] dark:border-[#2B2B34] bg-[#FAF9F6] dark:bg-[#1A1A20] hover:border-[#C85A32] disabled:opacity-45 transition-colors cursor-pointer"
+                >
+                  <QrCode className="w-3.5 h-3.5 text-[#C85A32]" />
+                  <span>{decodingQrFile ? 'Чтение QR…' : 'Загрузить QR'}</span>
+                </button>
+                {liveCameraAvailable && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setErrorText(null);
+                      setQrScannerOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-[#DDD9CE] dark:border-[#2B2B34] bg-[#FAF9F6] dark:bg-[#1A1A20] hover:border-[#C85A32] transition-colors cursor-pointer"
+                  >
+                    <Camera className="w-3.5 h-3.5 text-[#C85A32]" />
+                    <span>Сканировать камерой</span>
+                  </button>
+                )}
+              </div>
+
               {joinPreview && (
                 <div className="p-3 rounded-lg border border-[#2E7D6B]/30 bg-[#2E7D6B]/10 text-xs space-y-1">
                   <div className="font-medium text-[#206656] dark:text-[#7CD3BE]">
@@ -1673,6 +1754,16 @@ export const ProjectsPanel: React.FC<ProjectsPanelProps> = ({
         target={deleteTarget}
         onCancel={() => setDeleteTarget(null)}
         onConfirmDelete={onDeleteCloudProject}
+      />
+
+      <QrScannerModal
+        open={qrScannerOpen}
+        onClose={() => setQrScannerOpen(false)}
+        onDetected={(rawText) => {
+          setQrScannerOpen(false);
+          applyScannedQrText(rawText, 'камера');
+        }}
+        onRequestFileUpload={() => qrFileInputRef.current?.click()}
       />
     </div>
   );

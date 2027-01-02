@@ -3,10 +3,14 @@ import test from 'node:test';
 import {
   canDeleteChatMessage,
   formatChatRoleLabel,
+  formatRecipientNames,
   generateChatMessageId,
+  isMessageAddressedToUser,
   MAX_CHAT_MESSAGE_LENGTH,
+  MAX_CHAT_RECIPIENTS,
   normalizeChatPageRef,
   sanitizeChatMessageText,
+  sanitizeRecipientUids,
   sortChatMessagesChronological,
   validateChatDraft,
   type ProjectChatMessage,
@@ -69,4 +73,32 @@ test('formatChatRoleLabel and generateChatMessageId behave consistently', () => 
   const id2 = generateChatMessageId();
   assert.match(id1, /^msg_[a-z0-9]+_[a-f0-9]{12}$/);
   assert.notEqual(id1, id2);
+});
+
+test('sanitizeRecipientUids deduplicates, excludes sender, filters bad IDs, and caps length', () => {
+  const many = Array.from({ length: 30 }, (_, i) => `user_${i}`);
+  const result = sanitizeRecipientUids(
+    ['self_uid', 'u_1', 'u_1', 'bad/uid', '', 42, ...many],
+    'self_uid'
+  );
+  assert.equal(result.includes('self_uid'), false);
+  assert.equal(result.includes('bad/uid'), false);
+  assert.equal(result[0], 'u_1');
+  assert.equal(result.length, MAX_CHAT_RECIPIENTS);
+});
+
+test('isMessageAddressedToUser and formatRecipientNames handle self and departed members', () => {
+  assert.equal(isMessageAddressedToUser({ recipientUids: undefined }, 'u_1'), false);
+  assert.equal(isMessageAddressedToUser({ recipientUids: ['u_2'] }, 'u_1'), false);
+  assert.equal(isMessageAddressedToUser({ recipientUids: ['u_1', 'u_2'] }, 'u_1'), true);
+
+  const names = formatRecipientNames(
+    ['u_1', 'u_2', 'u_gone'],
+    [
+      { uid: 'u_1', displayName: 'Анна' },
+      { uid: 'u_2', displayName: 'Пётр' },
+    ],
+    'u_1'
+  );
+  assert.deepEqual(names, ['Вы', 'Пётр', 'Участник']);
 });

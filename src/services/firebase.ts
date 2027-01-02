@@ -97,6 +97,7 @@ import {
   MAX_CHAT_AUTHOR_NAME_LENGTH,
   MAX_CHAT_HISTORY,
   normalizeChatPageRef,
+  sanitizeRecipientUids,
   sortChatMessagesChronological,
   validateChatDraft,
   type ChatAuthorRole,
@@ -1982,6 +1983,7 @@ export function subscribeToProjectMessages(
           ? (d.authorRole as ChatAuthorRole)
           : 'viewer';
         const pageRef = normalizeChatPageRef(d.pageRef, 100);
+        const recipientUids = sanitizeRecipientUids(d.recipientUids);
         list.push({
           id: String(d.id || docSnap.id),
           authorUid: String(d.authorUid || ''),
@@ -1993,6 +1995,7 @@ export function subscribeToProjectMessages(
             : '#C85A32',
           text: String(d.text || ''),
           ...(pageRef !== undefined ? { pageRef } : {}),
+          ...(recipientUids.length > 0 ? { recipientUids } : {}),
           createdAtMs: toMillis(d.createdAt),
         });
       });
@@ -2016,6 +2019,7 @@ export async function sendProjectMessage(
     authorRole: ChatAuthorRole;
     isAdminAuthor: boolean;
     pageRef?: number;
+    recipientUids?: string[];
     maxPages?: number;
   }
 ): Promise<ProjectChatMessage> {
@@ -2034,6 +2038,7 @@ export async function sendProjectMessage(
   ).slice(0, MAX_CHAT_AUTHOR_NAME_LENGTH);
   const authorColor = pickCollaboratorColor(input.user.uid);
   const safePageRef = normalizeChatPageRef(input.pageRef, input.maxPages ?? 100);
+  const safeRecipientUids = sanitizeRecipientUids(input.recipientUids, input.user.uid);
 
   const payload: Record<string, unknown> = {
     id,
@@ -2047,6 +2052,9 @@ export async function sendProjectMessage(
   };
   if (safePageRef !== undefined) {
     payload.pageRef = safePageRef;
+  }
+  if (safeRecipientUids.length > 0) {
+    payload.recipientUids = safeRecipientUids;
   }
 
   try {
@@ -2064,6 +2072,7 @@ export async function sendProjectMessage(
     authorColor,
     text: validation.text,
     ...(safePageRef !== undefined ? { pageRef: safePageRef } : {}),
+    ...(safeRecipientUids.length > 0 ? { recipientUids: safeRecipientUids } : {}),
     createdAtMs: Date.now(),
   };
 }

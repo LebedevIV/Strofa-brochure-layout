@@ -274,7 +274,7 @@ async function createApp() {
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-    res.setHeader('Permissions-Policy', 'microphone=(self), camera=(), geolocation=()');
+    res.setHeader('Permissions-Policy', 'microphone=(self), camera=(self), geolocation=()');
     if (IS_PROD) {
       res.setHeader('X-Robots-Tag', 'noindex, nofollow');
       res.setHeader(

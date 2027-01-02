@@ -75,7 +75,7 @@ Keep HTTP headers aligned between Cloudflare Pages (`public/_headers`) and Expre
 
 - **`X-Content-Type-Options: nosniff`**
 - **`Referrer-Policy: strict-origin-when-cross-origin`**
-- **`Permissions-Policy: microphone=(self), camera=(), geolocation=()`**
+- **`Permissions-Policy: microphone=(self), camera=(self), geolocation=()`**
 - **`Content-Security-Policy-Report-Only`**: include `frame-src 'self'` (for same-origin PDF direct printing), Google Fonts (`fonts.googleapis.com`, `fonts.gstatic.com`), Firebase domains, and `https://www.google.com https://www.gstatic.com` (for Fraud Defense / App Check).
 - **`X-Robots-Tag: noindex, nofollow`** (in production).
 - **NEVER add `X-Frame-Options: DENY` or `SAMEORIGIN`** blindly if it conflicts with same-origin PDF printing iframes or embedded preview workflows.

@@ -12,12 +12,57 @@ export interface ProjectChatMessage {
   authorColor: string;
   text: string;
   pageRef?: number;
+  recipientUids?: string[];
   createdAtMs: number;
 }
 
 export const MAX_CHAT_MESSAGE_LENGTH = 2000;
 export const MAX_CHAT_HISTORY = 60;
 export const MAX_CHAT_AUTHOR_NAME_LENGTH = 80;
+export const MAX_CHAT_RECIPIENTS = 20;
+
+const SAFE_UID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+
+export function sanitizeRecipientUids(raw: unknown, excludeUid?: string | null): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const uid = item.trim();
+    if (!SAFE_UID_RE.test(uid)) continue;
+    if (excludeUid && uid === excludeUid) continue;
+    if (seen.has(uid)) continue;
+    seen.add(uid);
+    out.push(uid);
+    if (out.length >= MAX_CHAT_RECIPIENTS) break;
+  }
+  return out;
+}
+
+export function isMessageAddressedToUser(
+  msg: Pick<ProjectChatMessage, 'recipientUids'>,
+  uid: string | null | undefined
+): boolean {
+  if (!uid || !msg.recipientUids || msg.recipientUids.length === 0) return false;
+  return msg.recipientUids.includes(uid);
+}
+
+export function formatRecipientNames(
+  recipientUids: string[] | undefined,
+  participants: ReadonlyArray<{ uid: string; displayName: string }>,
+  currentUid?: string | null
+): string[] {
+  if (!recipientUids || recipientUids.length === 0) return [];
+  const map = new Map<string, string>();
+  for (const p of participants) {
+    map.set(p.uid, p.displayName.trim() || 'Участник');
+  }
+  return recipientUids.map((uid) => {
+    if (currentUid && uid === currentUid) return 'Вы';
+    return map.get(uid) || 'Участник';
+  });
+}
 
 export function sanitizeChatMessageText(raw: string): string {
   return String(raw || '')
